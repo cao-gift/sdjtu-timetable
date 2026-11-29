@@ -465,7 +465,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
                     android:fontFamily="monospace"
-                    android:text="官方网站 · 检查更新 · 联系与赞赏  ›"
+                    android:text="官方网站 · 检查更新 · 隐私与联系  ›"
                     android:textColor="?attr/gInk"
                     android:textSize="12sp" />
 

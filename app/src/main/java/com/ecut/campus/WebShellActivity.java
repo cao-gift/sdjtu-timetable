@@ -79,12 +79,13 @@ public class WebShellActivity extends AppCompatActivity {
                 SdjtuAutoLogin.isPaused(ctx));
     }
 
-    /** 设置页「手动登录」：先弹框提示操作步骤，再打开统一门户。 */
+    /** 设置页「手动登录」：先弹框提示操作步骤与隐私说明，再打开统一门户。 */
     static void openManualPortal(Activity caller) {
         if (caller.isFinishing() || caller.isDestroyed()) return;
         new androidx.appcompat.app.AlertDialog.Builder(caller)
                 .setTitle("登录提示")
-                .setMessage(MANUAL_PORTAL_PROMPT)
+                .setMessage(MANUAL_PORTAL_PROMPT + "\n\n登录后数据仅保存在本机，继续即表示您已阅读并同意《隐私政策》。")
+                .setNeutralButton("隐私政策", (dialog, which) -> PrivacyConsent.showFullPolicy(caller))
                 .setNegativeButton("取消", null)
                 .setPositiveButton("前往登录", (dialog, which) -> {
                     Intent portal = new Intent(caller, WebShellActivity.class);
@@ -136,6 +137,7 @@ public class WebShellActivity extends AppCompatActivity {
     private SdjtuAcademicPages.Feature academicFeature = SdjtuAcademicPages.Feature.PORTAL;
     private boolean webResumed;
     private boolean loginForStudySync, locatingStudy, academicNotified;
+    private boolean ipBlockDialogShown;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -328,7 +330,19 @@ public class WebShellActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 progress.setVisibility(View.GONE);
-                if (webResumed && SdjtuPortal.isSchoolUrl(url)) sdjtuPages.start(false);
+                if (webResumed && SdjtuPortal.isSchoolUrl(url)) {
+                    sdjtuPages.start(false);
+                    checkIpBlockedNotice(view);
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            android.webkit.WebResourceResponse errorResponse) {
+                if (request.isForMainFrame() && errorResponse != null && errorResponse.getStatusCode() == 403
+                        && SdjtuPortal.isSchoolUrl(request.getUrl().toString())) {
+                    showIpBlockedNotice();
+                }
             }
 
             @Override
@@ -558,6 +572,33 @@ public class WebShellActivity extends AppCompatActivity {
             }
             return trimmed;
         }
+    }
+
+    private void checkIpBlockedNotice(WebView view) {
+        if (view == null || ipBlockDialogShown || isFinishing() || isDestroyed()) return;
+        view.evaluateJavascript(
+                "(function(){return document.body&&document.body.innerText?document.body.innerText.slice(0,480):'';})()",
+                raw -> {
+                    if (isFinishing() || isDestroyed() || ipBlockDialogShown) return;
+                    if (com.ecut.campus.data.PortalError.isIpBlocked(unwrapJsString(raw))) {
+                        showIpBlockedNotice();
+                    }
+                });
+    }
+
+    private void showIpBlockedNotice() {
+        if (ipBlockDialogShown || isFinishing() || isDestroyed()) return;
+        ipBlockDialogShown = true;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(com.ecut.campus.data.PortalError.IP_BLOCKED_TITLE)
+                .setMessage(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE)
+                .setNegativeButton("返回", (d, w) -> finish())
+                .setPositiveButton("重新加载", (d, w) -> {
+                    ipBlockDialogShown = false;
+                    if (webView != null) webView.loadUrl(targetUrl);
+                })
+                .setOnCancelListener(d -> ipBlockDialogShown = false)
+                .show();
     }
 
     private void retryOnce() {

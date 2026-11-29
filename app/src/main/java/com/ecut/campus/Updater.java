@@ -240,7 +240,7 @@ public final class Updater {
         box.addView(meta);
 
         android.widget.TextView msg = new android.widget.TextView(a);
-        msg.setText(notes.isEmpty() ? "包含常规稳定性改进与体验优化。" : notes);
+        msg.setText(notes.isEmpty() ? "包含常规稳定性改进与体验优化。" : formatNotes(notes));
         msg.setTextSize(14f);
         msg.setTextColor(G.INK);
         msg.setLineSpacing(0f, 1.25f);
@@ -260,12 +260,26 @@ public final class Updater {
         }
         android.widget.ScrollView sv = new android.widget.ScrollView(a);
         sv.addView(box);
+        android.widget.FrameLayout wrapper = new android.widget.FrameLayout(a);
+        int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.48f);
+        wrapper.addView(sv, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
+        sv.addOnLayoutChangeListener((v, l, t, r2, b, ol, ot, or2, ob) -> {
+            if (b - t > maxH) {
+                android.view.ViewGroup.LayoutParams lp = sv.getLayoutParams();
+                if (lp.height != maxH) {
+                    lp.height = maxH;
+                    sv.setLayoutParams(lp);
+                }
+            }
+        });
 
         boolean hasApk = (r.apkUrl != null && !r.apkUrl.isEmpty())
                 || (r.fallbackApkUrl != null && !r.fallbackApkUrl.isEmpty());
         MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(a)
                 .setTitle("发现新版本 " + r.tag)
-                .setView(sv)
+                .setView(wrapper)
                 .setPositiveButton(ready ? "立即安装" : "更新", (d, w) -> {
                     if (hasApk) UpdateInstaller.start(a, r);
                     else open(a, r.pageUrl == null || r.pageUrl.isEmpty() ? defaultDownloadPageUrl() : r.pageUrl);
@@ -283,6 +297,24 @@ public final class Updater {
             });
         }
         builder.show();
+    }
+
+    private static CharSequence formatNotes(String notes) {
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        for (com.ecut.campus.data.ReleaseNotesFormat.Segment seg :
+                com.ecut.campus.data.ReleaseNotesFormat.parse(notes)) {
+            int start = sb.length();
+            sb.append(seg.text);
+            int end = sb.length();
+            if (seg.kind == com.ecut.campus.data.ReleaseNotesFormat.BOLD) {
+                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else if (seg.kind == com.ecut.campus.data.ReleaseNotesFormat.CODE) {
+                sb.setSpan(new android.text.style.TypefaceSpan("monospace"),
+                        start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return sb;
     }
 
     public static void open(Context c, String url) {

@@ -130,14 +130,30 @@ public class MainActivity extends AppCompatActivity {
         }
         ThemeReveal.play(this);
         refreshUpdateBadges();
-        // 首帧画完再静默查更新（Wi-Fi 与流量均可，不弹框，仅刷新红点角标）
-        container.postDelayed(() -> {
-            if (!isFinishing()) Updater.autoCheck(this, this::refreshUpdateBadges);
-        }, 1500);
+        // 首次启动先征得用户同意隐私政策，同意前不触发任何联网或后台任务。
+        if (Prefs.isPrivacyAccepted(this)) {
+            // 首帧画完再静默查更新（Wi-Fi 与流量均可，不弹框，仅刷新红点角标）
+            container.postDelayed(() -> {
+                if (!isFinishing() && Prefs.isPrivacyAccepted(this)) {
+                    Updater.autoCheck(this, this::refreshUpdateBadges);
+                }
+            }, 1500);
+        } else {
+            container.post(() -> PrivacyConsent.showFirstLaunchIfNeeded(this, this::onPrivacyAccepted));
+        }
         Intent launch = getIntent();
         if (launch != null && launch.hasExtra(EXTRA_ACTION)) {
             container.post(() -> handleExternalIntent(launch));
         }
+    }
+
+    private void onPrivacyAccepted() {
+        if (isFinishing() || isDestroyed()) return;
+        App.scheduleBackgroundWorkers(this);
+        RainWeather.refreshIfNeeded(this, false, () -> {
+            if (!isFinishing() && timetableView != null) timetableView.invalidate();
+        });
+        Updater.autoCheck(this, this::refreshUpdateBadges);
     }
 
     void refreshUpdateBadges() {
@@ -561,9 +577,11 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         if (dockBlur != null) dockBlur.markDirty();
-        RainWeather.refreshIfNeeded(this, false, () -> {
-            if (!isFinishing() && timetableView != null) timetableView.invalidate();
-        });
+        if (Prefs.isPrivacyAccepted(this)) {
+            RainWeather.refreshIfNeeded(this, false, () -> {
+                if (!isFinishing() && timetableView != null) timetableView.invalidate();
+            });
+        }
     }
 
     private void openCourseEditor(@Nullable Timetable.Course course, Timetable.Session session) {
@@ -733,7 +751,9 @@ public class MainActivity extends AppCompatActivity {
         refreshUpdateBadges();
         boolean justCreated = skipNextResumeRefresh;
         skipNextResumeRefresh = false;
-        if (!justCreated) {
+        if (!Prefs.isPrivacyAccepted(this)) {
+            PrivacyConsent.showFirstLaunchIfNeeded(this, this::onPrivacyAccepted);
+        } else if (!justCreated) {
             Updater.autoCheck(this, this::refreshUpdateBadges);
         }
         // onCreate 刚刷新过一遍，冷启动不重复读盘重绘

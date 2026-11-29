@@ -187,9 +187,14 @@ final class SdjtuStudySync {
 
         @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
             if (!request.isForMainFrame() || response.getStatusCode() < 400) return;
-            boolean login = response.getStatusCode() == 401;
+            int code = response.getStatusCode();
+            if (code == 403) {
+                fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                return;
+            }
+            boolean login = code == 401;
             navigationFailed(request, login ? "请先登录山东交通学院统一门户" :
-                    "学校教务返回错误（HTTP " + response.getStatusCode() + "），请稍后重试", login);
+                    "学校教务返回错误（HTTP " + code + "），请稍后重试", login);
         }
 
         private void navigationFailed(WebResourceRequest request, String message, boolean login) {
@@ -342,6 +347,7 @@ final class SdjtuStudySync {
             }
             if (!base.equals(Prefs.sdjtuAcademicBase(activity))) Prefs.setSdjtuAcademicBase(activity, base);
         } else if (SdjtuPortal.isDashboard(web.getUrl()) && !"login".equals(stage) && !"error".equals(stage)
+                && !"ip_blocked".equals(stage)
                 && !stage.isEmpty() && !ssoOpened) {
             autoLogin.onSuccess();
             ssoOpened = true;
@@ -370,6 +376,9 @@ final class SdjtuStudySync {
                     cancel();
                     callback.onChoose(result.optString("message","请选择查询条件后同步"), data);
                 }
+                return;
+            case "ip_blocked":
+                fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
                 return;
             case "error":
                 if (entry == Entry.SAVED_PAGE && !submitted) useNextEntry();

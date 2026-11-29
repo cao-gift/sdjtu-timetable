@@ -13,12 +13,20 @@ public class App extends Application {
         applyNightMode(Prefs.nightMode(this));
         G.init(this);
         purgeDemoGrades();
-        // 冷启动只做必须的事：后台任务登记延迟 1.2 秒放进统一线程池，避免和课表绘制抢 CPU。
+        // 严格遵守「先同意隐私政策、再启动后台联网任务」原则。
+        if (Prefs.isPrivacyAccepted(this)) {
+            scheduleBackgroundWorkers(this);
+        }
+    }
+
+    static void scheduleBackgroundWorkers(android.content.Context ctx) {
+        android.content.Context app = ctx.getApplicationContext();
         Bg.runDelayed(1200L, () -> {
             try {
-                GradeCheckWorker.schedule(this);
-                TimetableCheckWorker.schedule(this);
-                if (ClassWidget.placedCount(this) > 0) WidgetRefreshWorker.schedule(this);
+                if (!Prefs.isPrivacyAccepted(app)) return;
+                GradeCheckWorker.schedule(app);
+                TimetableCheckWorker.schedule(app);
+                if (ClassWidget.placedCount(app) > 0) WidgetRefreshWorker.schedule(app);
             } catch (Throwable ignored) {
             }
         });

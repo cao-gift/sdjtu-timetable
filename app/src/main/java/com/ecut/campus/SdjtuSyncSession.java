@@ -190,6 +190,10 @@ final class SdjtuSyncSession {
                 else requireLogin("门户需要你完成身份验证，请打开统一门户继续");
                 return;
             }
+            if ("ip_blocked".equals(stage)) {
+                listener.fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                return;
+            }
             if ("error".equals(stage)) {
                 if (!portalOpened && !autoLogin.attempted()) openPortal();
                 else listener.fail("学校教务暂时无法提供查询，请稍后重试", false);
@@ -259,6 +263,8 @@ final class SdjtuSyncSession {
             openPortal();
         } else if (status == 401) {
             requireLogin("门户需要重新登录，请打开统一门户继续");
+        } else if (status == 403) {
+            listener.fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
         } else {
             listener.fail(status > 0 ? "学校门户返回 HTTP " + status + "，请稍后重试"
                     : "无法连接学校门户，请检查网络后重试", false);

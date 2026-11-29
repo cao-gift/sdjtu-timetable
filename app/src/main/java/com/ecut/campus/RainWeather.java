@@ -130,7 +130,7 @@ public final class RainWeather {
 
     /** 需要时在后台刷新天气（默认约 3 小时一次），成功后刷新桌面小组件并回调 UI。 */
     public static void refreshIfNeeded(Context ctx, boolean force, @Nullable Runnable onUiUpdated) {
-        if (ctx == null || !active(ctx)) return;
+        if (ctx == null || !active(ctx) || !Prefs.isPrivacyAccepted(ctx)) return;
         Context app = ctx.getApplicationContext();
         RainForecast cur = current(app);
         long now = System.currentTimeMillis();
@@ -154,7 +154,7 @@ public final class RainWeather {
 
     /** 后台 Worker 调用：已满 3 小时时静默更新一次缓存。 */
     public static void refreshInWorkerIfNeeded(Context ctx) {
-        if (ctx == null || !active(ctx)) return;
+        if (ctx == null || !active(ctx) || !Prefs.isPrivacyAccepted(ctx)) return;
         Context app = ctx.getApplicationContext();
         RainForecast cur = current(app);
         if (cur != null && !cur.needsRefresh(System.currentTimeMillis())) return;

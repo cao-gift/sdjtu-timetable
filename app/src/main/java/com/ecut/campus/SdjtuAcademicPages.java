@@ -201,6 +201,7 @@ final class SdjtuAcademicPages {
             SdjtuStudyRoute.remember(view.getContext(), feature, result.optString("entryPage"));
             String stage = result.optString("stage");
             if (navigate && dashboard && base.isEmpty() && !"login".equals(stage) && !"error".equals(stage)
+                    && !"ip_blocked".equals(stage)
                     && !stage.isEmpty() && !ssoFallbackUsed && SystemClock.elapsedRealtime() - pageSince > 3_500L) {
                 ssoFallbackUsed = true;
                 view.loadUrl(SdjtuPortal.ACADEMIC_SSO);

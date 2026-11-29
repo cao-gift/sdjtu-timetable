@@ -159,6 +159,8 @@
         })) return {stage:"login",message:"请先登录山东交通学院统一门户。"};
         for (var i=0; i<pages.length; i++) {
             var message = plain(pages[i].body.innerText);
+            if (message.length < 300 && /(?:当前IP被禁止|IP被禁止|禁止该IP|IP地址被禁止|IP受限|当前IP不允许|对不起.*禁止访问)/i.test(message))
+                return {stage:"ip_blocked",message:"学校统一门户（WebVPN）限制了当前网络 IP 访问，请切换至手机移动数据（4G/5G）或校园网并关闭代理后重试。"};
             if (message.length < 240 && /(?:登录已过期|请重新登录|会话已过期|用户未登录)/.test(message))
                 return {stage:"login",message:"教务登录已过期，请重新登录。"};
             if (message.length < 180 && /(?:系统维护中|系统异常|查询失败|服务暂不可用|访问被拒绝|没有访问权限|无权访问)/.test(message))

@@ -16,6 +16,13 @@ final class SdjtuCredentialsDialog {
         View form = activity.getLayoutInflater().inflate(R.layout.dialog_sdjtu_credentials, null);
         EditText username = form.findViewById(R.id.sdjtu_login_username);
         EditText password = form.findViewById(R.id.sdjtu_login_password);
+        android.widget.TextView privacyTv = form.findViewById(R.id.sdjtu_login_privacy_notice);
+        if (privacyTv != null) {
+            privacyTv.setText(PrivacyConsent.clickableNotice(
+                    activity, "登录或保存凭据即表示您已阅读并同意", "《隐私政策》", "。"));
+            privacyTv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+            privacyTv.setHighlightColor(0x00000000);
+        }
         SdjtuCredentials.Account existing = SdjtuCredentials.load(activity);
         if (existing != null) {
             username.setText(existing.username);

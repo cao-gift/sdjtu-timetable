@@ -26,6 +26,15 @@ public final class Prefs {
         return ctx.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
+    // ===== 1.6.2：隐私政策同意状态 =====
+    public static boolean isPrivacyAccepted(Context ctx) {
+        return sp(ctx).getBoolean("privacy_policy_accepted_v1", false);
+    }
+
+    public static void setPrivacyAccepted(Context ctx, boolean accepted) {
+        sp(ctx).edit().putBoolean("privacy_policy_accepted_v1", accepted).apply();
+    }
+
     // ===== 1.0：检查更新 =====
     public static boolean updateAutoCheck(Context ctx) {
         return sp(ctx).getBoolean("update_auto", true);
