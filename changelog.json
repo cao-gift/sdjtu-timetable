@@ -1,7 +1,33 @@
 {
-  "generatedAt": "2026-11-29T03:47:12.560Z",
-  "count": 8,
+  "generatedAt": "2026-11-29T04:45:59.621Z",
+  "count": 9,
   "releases": [
+    {
+      "version": "1.7.1",
+      "date": "2026-11-29",
+      "items": [
+        {
+          "type": "heading",
+          "text": "速度与直连优化"
+        },
+        {
+          "type": "item",
+          "text": "**自动登录全链路提速与双通道直连**：新增纯 HTTP 试探登录通道（`SdjtuDirectLogin` + `data/SdjtuCasHttp`，按路径隔离补齐 WebVPN / CAS `TGC` / 强智 Cookie，支持轻量跳转与防锁号冷却，遇指纹或前端加密无缝回退隐藏 WebView）；隐藏同步 WebView 接入静态资源过滤（`data/SdjtuWebResourceFilter`，跳过无关装饰图、字体与音视频并严格保留验证码与样式）、登录后跳过 WebVPN 首页渲染抢跳 `ACADEMIC_SSO`、SSO 落地并行轻量校验、后台异步预解密凭据、空闲预热 WebView 与前台静默会话保活/预续期；新增分阶段耗时打点（`data/SyncTiming`）写入诊断日志便于真机定位。"
+        },
+        {
+          "type": "item",
+          "text": "**课表、查空教室、培养方案与考试安排全面直连秒出**：新增 `SdjtuDirectTimetable` 与 `SdjtuDirectStudy` / `data/SdjtuDirectStudyParser`，复用 WebView Cookie 直接通过 HTTP 拉取课表（实测亚秒级完成）、培养方案、查空教室与考试安排（期末与提前期末双路并发合并，并记住真实菜单路由）；遇到跨校区 JS 联动或非常规表单自动无缝回退 WebView。"
+        },
+        {
+          "type": "heading",
+          "text": "界面美化与文案精简"
+        },
+        {
+          "type": "item",
+          "text": "**重构「管理自动登录」弹窗**：弃用系统原生 `AlertDialog`，按「刻度 Gauge / 纸墨 & 磨砂玻璃」规范重绘居中弹窗（保留 `FLAG_SECURE` 防截屏保护），新增等宽序号微标签、聚焦描边输入框、学号等宽字体、密码右侧「显示 / 隐藏」切换、行内错误提示与清晰主次/危险按钮层级；大幅精简弹窗与全应用同步状态提示文案。"
+        }
+      ]
+    },
     {
       "version": "1.7.0",
       "date": "2026-11-29",
