@@ -7,39 +7,52 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.ecut.campus.G;
+import com.ecut.campus.GaugeDialog;
 import com.ecut.campus.R;
+import com.ecut.campus.SdjtuStudyStore;
 import com.ecut.campus.Ui;
+import com.ecut.campus.data.CourseTodo;
 import com.ecut.campus.data.GpaSimulator;
 import com.ecut.campus.data.Grades;
 import com.ecut.campus.data.GradesStore;
+import com.ecut.campus.data.Timetable;
+import com.ecut.campus.data.TimetableStore;
+import com.ecut.campus.view.RulerDialView;
+
+import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * 小工具：GPA 目标模拟器（纸墨 Gauge 风格）。
- * - TARGET · 目标反推：输入目标 GPA 与剩余学分，实时算出所需均分与均绩。
- * - SIMULATE · 预估课程：添加多门预估成绩课程，实时查看总 GPA 变化。
+ * 小工具：GPA 目标模拟器（纸墨 / 玻璃 Gauge 风格）。
+ * - TARGET · 目标反推：支持横向刻度尺拨盘（0.05 步进）与输入双向联动，实时反推所需均分与均绩。
+ * - SIMULATE · 预估课程：支持「一键导入本学期在读课程」，轻点课程行用刻度尺调预估分，实时推算总 GPA 变化。
  */
 public class GpaSimulatorActivity extends AppCompatActivity {
 
     private GpaSimulator.Baseline baseline;
+    private Grades cachedGrades;
     private boolean customBaseline;
+    private boolean syncingDial;
     private final List<GpaSimulator.PlannedCourse> planned = new ArrayList<>();
 
     private TextView tvBaseGpa, tvBaseMeta;
     private EditText etTargetGpa, etRemainCredits;
+    private RulerDialView targetGpaDial;
     private TextView tvTargetHeadline, tvTargetDetail;
     private EditText etCourseName, etCourseCredit, etCourseScore;
     private TextView tvProjGpa, tvProjMeta;
@@ -49,11 +62,11 @@ public class GpaSimulatorActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         G.init(this);
-        Grades grades = GradesStore.load(this);
-        grades.recomputeAll();
-        baseline = GpaSimulator.Baseline.fromGrades(grades);
+        cachedGrades = GradesStore.load(this);
+        cachedGrades.recomputeAll();
+        baseline = GpaSimulator.Baseline.fromGrades(cachedGrades);
 
-        LinearLayout col = Ui.page(this, "小工具", "GPA 目标模拟器", "反推目标均分 · 预估课程绩点变化");
+        LinearLayout col = Ui.page(this, "小工具", "GPA 目标模拟器", "刻度反推目标均分 · 一键导入在读课测算");
 
         // ===== 顶部基准卡 =====
         LinearLayout hero = Ui.card(this, col);
@@ -84,8 +97,27 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         LinearLayout targetPad = paddedBox(18, 16, 18, 16);
         targetCard.addView(targetPad);
 
+        // 刻度尺拨盘微调目标 GPA（1.00–5.00，每格 0.05）
+        TextView dialHint = monoText("DIAL · 左右拨动刻度微调目标 GPA", 10.5f, G.MUTE, false);
+        targetPad.addView(dialHint);
+        targetGpaDial = new RulerDialView(this);
+        targetGpaDial.setCompact(true);
+        double defTarget = parseDouble(defaultTargetText(), 3.50);
+        int defStep = Math.max(20, Math.min(100, (int) Math.round(defTarget * 20.0)));
+        targetGpaDial.configureScaled(20, 100, defStep, 20, 5, 10, "GPA");
+        targetGpaDial.setOnValueChanged(step -> {
+            syncingDial = true;
+            String txt = String.format(Locale.US, "%.2f", step / 20.0);
+            etTargetGpa.setText(txt);
+            etTargetGpa.setSelection(txt.length());
+            syncingDial = false;
+            refreshTarget();
+        });
+        targetPad.addView(targetGpaDial, new LinearLayout.LayoutParams(-1, -2));
+
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setPadding(0, Ui.dp(this, 6), 0, 0);
         etTargetGpa = inputBox("目标 GPA", "如 3.20");
         etRemainCredits = inputBox("剩余学分", "如 20");
         etTargetGpa.setText(defaultTargetText());
@@ -112,6 +144,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             cbg.setColor(G.CHIP);
             chip.setBackground(cbg);
             chip.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 etTargetGpa.setText(val);
                 etTargetGpa.setSelection(val.length());
             });
@@ -135,14 +168,42 @@ public class GpaSimulatorActivity extends AppCompatActivity {
 
         TextWatcher recalc = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refreshTarget(); }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!syncingDial && targetGpaDial != null) {
+                    double t = parseDouble(etTargetGpa.getText().toString(), -1);
+                    if (t >= 1.0 && t <= 5.0) {
+                        targetGpaDial.setValueQuiet((int) Math.round(t * 20.0));
+                    }
+                }
+                refreshTarget();
+            }
             @Override public void afterTextChanged(Editable s) {}
         };
         etTargetGpa.addTextChangedListener(recalc);
         etRemainCredits.addTextChangedListener(recalc);
 
         // ===== 02 预估课程 =====
-        Ui.label(this, col, "SIMULATE · 预估课程成绩");
+        LinearLayout simHeadRow = new LinearLayout(this);
+        simHeadRow.setOrientation(LinearLayout.HORIZONTAL);
+        simHeadRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(-1, -2);
+        shLp.topMargin = Ui.dp(this, 22);
+        shLp.bottomMargin = Ui.dp(this, 8);
+        TextView simLbl = monoText("SIMULATE · 预估课程成绩", 11f, G.MUTE, false);
+        simLbl.setLetterSpacing(0.08f);
+        simHeadRow.addView(simLbl, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView importCurBtn = monoText("＋ 导入在读课", 11.5f, G.INK, true);
+        importCurBtn.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
+        GradientDrawable ibg = new GradientDrawable();
+        ibg.setCornerRadius(Ui.dp(this, G.SMALL_RADIUS));
+        ibg.setColor(G.CARD);
+        ibg.setStroke(Math.max(1, Ui.dp(this, 1)), G.CARD_STROKE);
+        importCurBtn.setBackground(ibg);
+        importCurBtn.setOnClickListener(v -> importCurrentSemesterCourses());
+        simHeadRow.addView(importCurBtn);
+        col.addView(simHeadRow, shLp);
+
         LinearLayout simCard = Ui.card(this, col);
         LinearLayout simPad = paddedBox(18, 16, 18, 16);
         simCard.addView(simPad);
@@ -194,6 +255,73 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         simPad.addView(plannedListBox);
 
         refreshAll();
+    }
+
+    /** 一键导入本学期在读且未出分课程，学分自动从课表/培养方案反查，默认预估 85 分（轻点行可用刻度尺微调）。 */
+    private void importCurrentSemesterCourses() {
+        Timetable tt = TimetableStore.load(this);
+        JSONObject planData = SdjtuStudyStore.loadPlanData(this);
+        List<GpaSimulator.PlannedCourse> extracted = GpaSimulator.extractCurrentCourses(tt, planData, cachedGrades, 85.0);
+        if (extracted.isEmpty()) {
+            Toast.makeText(this, "当前学期课表为空，或本学期课程已全部出分", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Set<String> existing = new HashSet<>();
+        for (GpaSimulator.PlannedCourse c : planned) {
+            existing.add(CourseTodo.normalizeCourseKey(c.name));
+        }
+        int added = 0;
+        double sumCr = 0.0;
+        for (GpaSimulator.PlannedCourse c : extracted) {
+            String nk = CourseTodo.normalizeCourseKey(c.name);
+            if (!existing.add(nk)) continue;
+            planned.add(c);
+            sumCr += c.credit;
+            added++;
+        }
+        if (added == 0) {
+            Toast.makeText(this, "本学期在读课程已在预估列表中", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 同步把导入总学分带入上方剩余学分，方便联动反推
+        if (sumCr > 0) {
+            etRemainCredits.setText(formatNum(sumCr));
+        }
+        refreshProjection();
+        Toast.makeText(this, "已导入 " + added + " 门在读课（轻点任意行可拨刻度改预估分）", Toast.LENGTH_LONG).show();
+    }
+
+    /** 轻点已添加的预估课程行：弹出纸墨刻度尺拨盘调预估分数与学分。 */
+    private void editPlannedCourse(int index) {
+        if (index < 0 || index >= planned.size()) return;
+        GpaSimulator.PlannedCourse cur = planned.get(index);
+        LinearLayout box = paddedBox(20, 4, 20, 14);
+        final int[] scoreHolder = {(int) Math.round(cur.score)};
+
+        box.addView(monoText("SCORE · 拨动刻度调节预估分数", 10.5f, G.MUTE, false));
+        RulerDialView dial = new RulerDialView(this);
+        dial.setCompact(true);
+        dial.configureScaled(0, 100, scoreHolder[0], 1, 5, 10, "分");
+        dial.setOnValueChanged(v -> scoreHolder[0] = v);
+        box.addView(dial, new LinearLayout.LayoutParams(-1, -2));
+
+        EditText etCr = inputBox("学分", "如 3.0");
+        etCr.setText(formatNum(cur.credit));
+        LinearLayout crCol = labeledInput("课程学分", etCr);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 8);
+        box.addView(crCol, lp);
+
+        GaugeDialog.sheet(this, "ESTIMATE · 调整预估", cur.name, null, box,
+                "应用", () -> {
+                    double cr = parseDouble(etCr.getText().toString(), cur.credit);
+                    if (cr <= 0 || cr > 40) cr = cur.credit;
+                    planned.set(index, new GpaSimulator.PlannedCourse(cur.name, cr, scoreHolder[0]));
+                    refreshProjection();
+                }, "取消", "移除", () -> {
+                    planned.remove(index);
+                    refreshProjection();
+                });
     }
 
     private String defaultTargetText() {
@@ -252,7 +380,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         GpaSimulator.Projection p = GpaSimulator.project(baseline, planned);
         tvProjGpa.setText(p.totalCredits > 0 ? String.format(Locale.US, "%.2f", p.projectedGpa) : "—");
         if (planned.isEmpty()) {
-            tvProjMeta.setText("添加下方课程即可实时测算");
+            tvProjMeta.setText("添加课程或点右上角「导入在读课」实时测算");
             tvProjMeta.setTextColor(G.MUTE);
         } else {
             String sign = p.delta > 0 ? "+" : "";
@@ -273,12 +401,14 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            row.setBackgroundResource(Ui.selectable(this, false));
+            row.setOnClickListener(v -> editPlannedCourse(idx));
 
             LinearLayout left = new LinearLayout(this);
             left.setOrientation(LinearLayout.VERTICAL);
             TextView title = Ui.text(this, left, c.name, 14f, G.INK);
             title.setTypeface(Typeface.DEFAULT_BOLD);
-            TextView sub = monoText(String.format(Locale.US, "%s 学分 · %.1f 分 → 绩点 %.2f",
+            TextView sub = monoText(String.format(Locale.US, "%s 学分 · %.0f 分 → 绩点 %.2f · 点此调分",
                     formatNum(c.credit), c.score, c.gradePoint()), 11.5f, G.SUB, false);
             sub.setPadding(0, Ui.dp(this, 2), 0, 0);
             left.addView(sub);
@@ -296,10 +426,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
     }
 
     private void showEditBaselineDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int p = Ui.dp(this, 22);
-        box.setPadding(p, Ui.dp(this, 10), p, 0);
+        LinearLayout box = paddedBox(20, 4, 20, 14);
 
         EditText etGpa = inputBox("当前 GPA", "例如 3.10");
         EditText etCr = inputBox("已修学分", "例如 60");
@@ -313,30 +440,23 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         lp.topMargin = Ui.dp(this, 10);
         box.addView(crCol, lp);
 
-        new AlertDialog.Builder(this)
-                .setTitle("自定义当前基准")
-                .setMessage("仅用于本次模拟，不修改本地成绩档案。")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setNeutralButton("恢复本地成绩", (d, w) -> {
-                    Grades g = GradesStore.load(this);
-                    g.recomputeAll();
-                    baseline = GpaSimulator.Baseline.fromGrades(g);
-                    customBaseline = false;
-                    refreshAll();
-                })
-                .setPositiveButton("应用", (d, w) -> {
+        GaugeDialog.sheet(this, "BASELINE · 基准设置", "自定义当前基准",
+                "仅用于本次模拟，不修改本地成绩档案。", box,
+                "应用", () -> {
                     double gpa = parseDouble(etGpa.getText().toString(), -1);
                     double cr = parseDouble(etCr.getText().toString(), -1);
-                    if (gpa < 0 || gpa > 5.0 || cr < 0) {
-                        Toast.makeText(this, "请输入 0–5.0 的 GPA 与非负学分", Toast.LENGTH_SHORT).show();
+                    if (gpa < 0 || gpa > 5.0 || cr <= 0) {
+                        Toast.makeText(this, "请填写 0–5.0 的 GPA 与大于 0 的已修学分", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     baseline = GpaSimulator.Baseline.of(gpa, cr);
                     customBaseline = true;
                     refreshAll();
-                })
-                .show();
+                }, "取消", "恢复本地成绩", () -> {
+                    baseline = GpaSimulator.Baseline.fromGrades(cachedGrades);
+                    customBaseline = false;
+                    refreshAll();
+                });
     }
 
     private LinearLayout paddedBox(int l, int t, int r, int b) {
@@ -350,7 +470,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         TextView tv = monoText(label, 11f, G.MUTE, false);
-        tv.setPadding(0, 0, 0, Ui.dp(this, 5));
+        tv.setPadding(0, 0, 0, Ui.dp(this, 4));
         col.addView(tv);
         col.addView(et, new LinearLayout.LayoutParams(-1, Ui.dp(this, 44)));
         return col;
@@ -363,7 +483,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         et.setSingleLine(true);
         et.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         et.setTypeface(Typeface.MONOSPACE);
-        et.setTextSize(14.5f);
+        et.setTextSize(14f);
         et.setTextColor(G.INK);
         et.setHintTextColor(G.MUTE);
         et.setBackgroundResource(R.drawable.bg_gauge_input);
@@ -375,7 +495,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         tv.setText(text);
         tv.setTextSize(sp);
         tv.setTextColor(color);
-        tv.setTypeface(Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL));
+        tv.setTypeface(bold ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) : Typeface.MONOSPACE);
         return tv;
     }
 

@@ -1,13 +1,20 @@
 package com.ecut.campus;
 
+import android.app.Dialog;
+import android.graphics.Typeface;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.appcompat.app.AlertDialog;
 
 import com.ecut.campus.data.Grades;
 import com.ecut.campus.data.GradesStore;
 
-/** 历史学期课表同步（从 MainActivity 拆出）：按成绩覆盖的学年逐个学期串行拉取，写入归档。 */
+import java.util.List;
+
+/** 历史学期课表同步（从 MainActivity 拆出）：按成绩覆盖的学年逐个学期串行拉取写入归档，带实时进度卡与中途取消。 */
 final class HistorySync {
 
     static final int MAX_TERM = 2;
@@ -18,6 +25,20 @@ final class HistorySync {
         this.a = a;
     }
 
+    private int historyCursorYear;
+    private int historyCursorTerm;
+    private int historyEndYear;
+    private int historyEndTerm;
+    private int totalPlanned;
+    private int completedCount;
+    private int savedCount;
+    private int skippedCount;
+    private boolean cancelled;
+
+    private Dialog progressDialog;
+    private TextView progressStepTv, progressStatsTv;
+    private View progressFill;
+    private FrameLayout progressTrack;
 
     /**
      * 历史学期同步：按成绩页覆盖的学年范围，把该生所有学期课表拉到归档。
@@ -43,26 +64,19 @@ final class HistorySync {
             Toast.makeText(a, "无法识别学年范围", Toast.LENGTH_SHORT).show();
             return;
         }
+        List<String> plan = plannedTerms(startYear, thisYear, month);
+        if (plan.isEmpty()) {
+            Toast.makeText(a, "没有可同步的历史学期", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
-        new AlertDialog.Builder(a)
-                .setTitle("同步历史学期课表")
-                .setMessage("将按成绩记录从 " + startYear + " 年级第一学期拉到 "
-                        + endYear + "-" + (endYear + 1) + " 第" + endTerm + "学期，"
-                        + "每个学期单独请求教务接口并写入归档，当前学期不受影响。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("开始", (d, w) -> {
-                    // 串行发起：每个学期一次隐藏 WebView 请求
-                    syncSemesterRange(startYear, endYear, endTerm, 1);
-                })
-                .show();
+        GaugeDialog.confirm(a, "ARCHIVE · 历史学期", "同步历史学期课表",
+                "将按成绩记录从 " + startYear + " 级第一学期拉到 "
+                        + endYear + "-" + (endYear + 1) + " 第" + endTerm + "学期（共 " + plan.size() + " 个学期），"
+                        + "仅校验学期标识匹配后写入归档，当前激活学期不受影响。",
+                "开始同步", false,
+                () -> syncSemesterRange(startYear, endYear, endTerm, 1, plan.size()));
     }
-
-    private int historyCursorYear;
-    private int historyCursorTerm;
-    private int historyEndYear;
-    private int historyEndTerm;
-    private int savedCount;
-    private int skippedCount;
 
     static int currentFallYear(int year, int month) {
         return month >= 7 ? year : year - 1;
@@ -119,14 +133,91 @@ final class HistorySync {
         }
     }
 
-    private void syncSemesterRange(int fromYear, int toYear, int toTerm, int fromTerm) {
+    private void syncSemesterRange(int fromYear, int toYear, int toTerm, int fromTerm, int plannedCount) {
         historyCursorYear = fromYear;
         historyCursorTerm = fromTerm;
         historyEndYear = toYear;
         historyEndTerm = toTerm;
+        totalPlanned = Math.max(1, plannedCount);
+        completedCount = 0;
         savedCount = 0;
         skippedCount = 0;
+        cancelled = false;
+        showProgressDialog();
         syncNextHistorySemester();
+    }
+
+    private void showProgressDialog() {
+        dismissProgress();
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(a, 20);
+        body.setPadding(p, Ui.dp(a, 4), p, Ui.dp(a, 16));
+
+        progressStepTv = new TextView(a);
+        progressStepTv.setTextSize(14f);
+        progressStepTv.setTypeface(Typeface.DEFAULT_BOLD);
+        progressStepTv.setTextColor(G.INK);
+        body.addView(progressStepTv);
+
+        progressTrack = new FrameLayout(a);
+        progressTrack.setBackgroundColor(G.HAIR);
+        progressFill = new View(a);
+        progressFill.setBackgroundColor(G.INK);
+        progressTrack.addView(progressFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, Ui.dp(a, 3));
+        tlp.topMargin = Ui.dp(a, 12);
+        body.addView(progressTrack, tlp);
+
+        progressStatsTv = new TextView(a);
+        progressStatsTv.setTypeface(Typeface.MONOSPACE);
+        progressStatsTv.setTextSize(11.5f);
+        progressStatsTv.setTextColor(G.SUB);
+        progressStatsTv.setPadding(0, Ui.dp(a, 8), 0, 0);
+        body.addView(progressStatsTv);
+
+        progressDialog = GaugeDialog.centerCustom(a, "ARCHIVE SYNC · 同步进度", "正在同步历史学期", null,
+                body, null, null, "取消同步", this::cancelSync, false);
+    }
+
+    private void updateProgressUi(String termLabel) {
+        if (progressStepTv == null) return;
+        int idx = Math.min(totalPlanned, completedCount + 1);
+        progressStepTv.setText("第 " + idx + " / " + totalPlanned + " 个 · " + termLabel);
+        progressStatsTv.setText("已归档 " + savedCount + " 个  ·  跳过 " + skippedCount + " 个");
+        if (progressTrack != null && progressFill != null) {
+            float ratio = Math.min(1f, completedCount / (float) totalPlanned);
+            progressTrack.post(() -> {
+                if (progressFill == null || progressTrack == null) return;
+                ViewGroup.LayoutParams lp = progressFill.getLayoutParams();
+                lp.width = Math.round(progressTrack.getWidth() * ratio);
+                progressFill.setLayoutParams(lp);
+            });
+        }
+    }
+
+    private void cancelSync() {
+        cancelled = true;
+        if (a.activeSync != null) {
+            a.activeSync.cancel();
+            a.activeSync = null;
+        }
+        dismissProgress();
+        a.refreshTimetableTab();
+        a.refreshSettingsTab();
+        Toast.makeText(a, savedCount > 0 ? "已取消历史同步（已归档 " + savedCount + " 个学期）" : "已取消历史同步",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void dismissProgress() {
+        if (progressDialog != null) {
+            try { progressDialog.dismiss(); } catch (Exception ignored) {}
+            progressDialog = null;
+        }
+        progressStepTv = null;
+        progressStatsTv = null;
+        progressFill = null;
+        progressTrack = null;
     }
 
     static String summaryMessage(int saved, int skipped) {
@@ -137,8 +228,12 @@ final class HistorySync {
     }
 
     private void syncNextHistorySemester() {
-        if (a.isFinishing() || a.isDestroyed()) return;
+        if (cancelled || a.isFinishing() || a.isDestroyed()) {
+            dismissProgress();
+            return;
+        }
         if (!hasMore(historyCursorYear, historyCursorTerm, historyEndYear, historyEndTerm)) {
+            dismissProgress();
             Toast.makeText(a, summaryMessage(savedCount, skippedCount), Toast.LENGTH_LONG).show();
             a.refreshTimetableTab();
             a.refreshSettingsTab();
@@ -146,35 +241,37 @@ final class HistorySync {
         }
         String xnm = String.valueOf(historyCursorYear);
         String xqm = historyCursorTerm == 1 ? "3" : (historyCursorTerm == 2 ? "12" : "16");
-        Toast.makeText(a, "同步 " + historyCursorYear + "-"
-                + (historyCursorYear + 1) + " 第" + historyCursorTerm + "学期…",
-                Toast.LENGTH_SHORT).show();
+        String label = historyCursorYear + "-" + (historyCursorYear + 1) + " 第" + historyCursorTerm + "学期";
+        updateProgressUi(label);
         a.activeSync = CampusSyncClient.start(a.newWebViewForSync(),
                 CampusSyncClient.Kind.TIMETABLE, xnm, xqm,
                 new CampusSyncClient.Callback() {
                     @Override
                     public void onSuccess(int count) {
                         a.activeSync = null;
+                        if (cancelled) return;
                         savedCount++;
+                        completedCount++;
                         advanceHistoryCursor();
                     }
 
                     @Override
                     public void onLoginRequired(String message) {
                         a.activeSync = null;
+                        dismissProgress();
+                        if (cancelled) return;
                         historyCursorYear = historyEndYear + 1;
-                        new AlertDialog.Builder(a)
-                                .setTitle("请登录统一门户")
-                                .setMessage(message + "\n\n请在登录后再次同步历史学期。")
-                                .setPositiveButton("去登录", (dialog, which) -> a.openPortal())
-                                .setNegativeButton("稍后", null)
-                                .show();
+                        GaugeDialog.info(a, "SESSION · 登录过期", "请登录统一门户",
+                                message + "\n\n请在登录后再次同步历史学期。",
+                                "去登录", a::openPortal, "稍后");
                     }
 
                     @Override
                     public void onFailure(String message) {
                         a.activeSync = null;
+                        if (cancelled) return;
                         skippedCount++;
+                        completedCount++;
                         // 单个学期失败或教务忽略请求学期时不中断，跳过归档继续下一个
                         DiagLog.log(a, "history", historyCursorYear + "-" + (historyCursorYear + 1)
                                 + "-" + historyCursorTerm + " 跳过: " + message);

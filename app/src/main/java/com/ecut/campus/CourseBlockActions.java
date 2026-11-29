@@ -1,23 +1,27 @@
 package com.ecut.campus;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.NumberPicker;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.appcompat.app.AlertDialog;
 
 import com.ecut.campus.data.Dates;
 import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.TimetableStore;
+import com.ecut.campus.view.RulerDialView;
 import com.google.android.material.snackbar.Snackbar;
 
-/** 课块交互弹窗：长按停课 / 调课 / 写备注，点击已标记的课块可恢复原样或编辑。 */
+import java.util.Locale;
+
+/** 课块交互面板（统一 GaugeDialog 纸墨/玻璃风格）：长按停课 / 调课 / 作业 / 备注，点击已标记或冲突叠卡可查看调整。 */
 final class CourseBlockActions {
 
     private CourseBlockActions() {}
@@ -36,22 +40,21 @@ final class CourseBlockActions {
             editor.open(c, s);
             return;
         }
-        String head = c.name + " · 第" + week + "周" + Dates.cnDay(s.dayOfWeek) + " "
+        String cap = "WEEK " + String.format(Locale.US, "%02d", week) + " · " + Dates.cnDay(s.dayOfWeek) + " "
                 + (s.hasCustomTime() ? s.timeStart + "-" + s.timeEnd : s.startSection + "-" + s.endSection + "节");
         boolean hasNote = c.note != null && !c.note.isEmpty();
         String noteItem = hasNote ? "备注：" + (c.note.length() > 16 ? c.note.substring(0, 16) + "…" : c.note) : "写备注…";
         int pendingTodos = CourseTodoStore.load(a).pendingForCourse(c.name).size();
         String todoItem = pendingTodos > 0 ? "作业与待办（" + pendingTodos + " 项未完成）" : "作业与待办…";
-        new AlertDialog.Builder(a)
-                .setTitle(head)
-                .setItems(new String[]{"仅本周停课", "调到其他时间…", todoItem, noteItem, "编辑课程"}, (dlg, which) -> {
+        GaugeDialog.pickList(a, cap, c.name,
+                new String[]{"仅本周停课", "调到其他时间…", todoItem, noteItem, "编辑课程"},
+                -1, which -> {
                     if (which == 0) cancelOnce(a, c, s, week, refresh);
                     else if (which == 1) showMoveDialog(a, c, s, week, refresh);
                     else if (which == 2) showTodoDialog(a, c.name, refresh);
                     else if (which == 3) showNoteDialog(a, c, refresh);
                     else editor.open(c, s);
-                })
-                .show();
+                });
     }
 
     static void onMarked(Activity a, Timetable.Course c, Timetable.Session s, String label, String adjustId,
@@ -66,23 +69,25 @@ final class CourseBlockActions {
             default: msg = "这次课是从别的时间调过来的。"; break;
         }
         msg = Dates.cnDay(s.dayOfWeek) + " " + time + (s.location.isEmpty() ? "" : " · " + s.location) + "\n\n" + msg;
-        AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle(c.name + " · " + label).setMessage(msg);
+        Runnable editAct = extra ? null : () -> editor.open(c, s);
+        String editLbl = extra ? null : "编辑课程";
         if (adjustId != null && !adjustId.isEmpty()) {
             boolean dayRule = "放假".equals(label) || "补课".equals(label);
-            b.setPositiveButton(dayRule ? "取消这天的安排" : "恢复原样", (dlg, w) -> {
-                Timetable before = TimetableStore.load(a);
-                Timetable t = TimetableStore.load(a);
-                t.adjusts.removeIf(x -> adjustId.equals(x.id));
-                TimetableStore.save(a, t);
-                if (refresh != null) refresh.run();
-                undoBar(a, "已恢复", before, refresh);
-            });
-            b.setNegativeButton("关闭", null);
+            GaugeDialog.info(a, "ADJUST · " + label, c.name, msg,
+                    dayRule ? "取消这天的安排" : "恢复原样",
+                    () -> {
+                        Timetable before = TimetableStore.load(a);
+                        Timetable t = TimetableStore.load(a);
+                        t.adjusts.removeIf(x -> adjustId.equals(x.id));
+                        TimetableStore.save(a, t);
+                        if (refresh != null) refresh.run();
+                        undoBar(a, "已恢复", before, refresh);
+                    },
+                    "关闭", editLbl, editAct);
         } else {
-            b.setPositiveButton("知道了", null);
+            GaugeDialog.info(a, "ADJUST · " + label, c.name, msg,
+                    "知道了", null, null, editLbl, editAct);
         }
-        if (!extra) b.setNeutralButton("编辑课程", (dlg, w) -> editor.open(c, s));
-        b.show();
     }
 
     /** 打开课程作业与待办专页（支持截止提醒、备注与拍照/相册附图）。 */
@@ -101,11 +106,10 @@ final class CourseBlockActions {
         int day = items.get(0).displaySession.dayOfWeek;
         com.ecut.campus.data.CourseTodo todoBook = CourseTodoStore.load(a);
 
-        android.widget.ScrollView scroll = new android.widget.ScrollView(a);
         LinearLayout root = new LinearLayout(a);
         root.setOrientation(LinearLayout.VERTICAL);
         int padH = Math.round(18 * d);
-        root.setPadding(padH, Math.round(6 * d), padH, Math.round(6 * d));
+        root.setPadding(padH, Math.round(4 * d), padH, Math.round(12 * d));
 
         TextView hint = new TextView(a);
         hint.setText("该时段共有 " + items.size() + " 门课程（如重修或跨班选课），点选可查看完整地点或单独调整本周安排：");
@@ -114,7 +118,7 @@ final class CourseBlockActions {
         hint.setPadding(0, 0, 0, Math.round(10 * d));
         root.addView(hint);
 
-        final AlertDialog[] holder = new AlertDialog[1];
+        final Dialog[] holder = new Dialog[1];
         for (int i = 0; i < items.size(); i++) {
             TimetableView.ConflictItem ci = items.get(i);
             Timetable.Course c = ci.course;
@@ -125,14 +129,14 @@ final class CourseBlockActions {
 
             LinearLayout card = new LinearLayout(a);
             card.setOrientation(LinearLayout.HORIZONTAL);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius((G.GLASS ? 14f : 6f) * d);
             bg.setColor(G.CHIP);
             bg.setStroke(Math.max(1, Math.round(d)), G.CARD_STROKE);
             card.setBackground(bg);
 
             View colorBar = new View(a);
-            android.graphics.drawable.GradientDrawable barBg = new android.graphics.drawable.GradientDrawable();
+            GradientDrawable barBg = new GradientDrawable();
             float rLeft = (G.GLASS ? 14f : 6f) * d;
             barBg.setCornerRadii(new float[]{rLeft, rLeft, 0, 0, 0, 0, rLeft, rLeft});
             barBg.setColor(barColor);
@@ -152,7 +156,7 @@ final class CourseBlockActions {
             String prefix = ci.label != null ? "[" + ci.label + "] " : "";
             nameTv.setText(prefix + (c.name == null ? "" : c.name));
             nameTv.setTextSize(15f);
-            nameTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            nameTv.setTypeface(Typeface.DEFAULT_BOLD);
             nameTv.setTextColor(G.INK);
             titleRow.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -162,10 +166,10 @@ final class CourseBlockActions {
                     : ds.startSection + "-" + ds.endSection + "节";
             secPill.setText(secText);
             secPill.setTextSize(11f);
-            secPill.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
+            secPill.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             secPill.setTextColor(barColor);
             secPill.setPadding(Math.round(8 * d), Math.round(3 * d), Math.round(8 * d), Math.round(3 * d));
-            android.graphics.drawable.GradientDrawable spBg = new android.graphics.drawable.GradientDrawable();
+            GradientDrawable spBg = new GradientDrawable();
             spBg.setCornerRadius((G.GLASS ? 10f : 4f) * d);
             spBg.setColor(G.alpha(barColor, G.NIGHT ? 0x28 : 0x16));
             secPill.setBackground(spBg);
@@ -238,13 +242,9 @@ final class CourseBlockActions {
             root.addView(card, cardLp);
         }
 
-        scroll.addView(root);
-        holder[0] = new AlertDialog.Builder(a)
-                .setTitle("第 " + week + " 周" + Dates.cnDay(day) + " · 冲突课程")
-                .setView(scroll)
-                .setNegativeButton("关闭", null)
-                .create();
-        holder[0].show();
+        holder[0] = GaugeDialog.sheet(a,
+                "CONFLICT · 第 " + String.format(Locale.US, "%02d", week) + " 周" + Dates.cnDay(day),
+                "冲突课程对比", null, root, null, null, "关闭", null, null);
     }
 
     private static TextView conflictActionChip(Activity a, String text, boolean primary, View.OnClickListener onClick) {
@@ -252,12 +252,11 @@ final class CourseBlockActions {
         TextView tv = new TextView(a);
         tv.setText(text);
         tv.setTextSize(12f);
-        tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
-                primary ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));
+        tv.setTypeface(Typeface.create("sans-serif-medium", primary ? Typeface.BOLD : Typeface.NORMAL));
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(Math.round(11 * d), Math.round(6 * d), Math.round(11 * d), Math.round(6 * d));
         tv.setMinHeight(Math.round(32 * d));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius((G.GLASS ? 16f : 5f) * d);
         if (primary) {
             bg.setColor(G.INK);
@@ -287,17 +286,15 @@ final class CourseBlockActions {
         et.setSelection(et.getText().length());
         LinearLayout wrap = new LinearLayout(a);
         int pad = Math.round(20 * d);
-        wrap.setPadding(pad, Math.round(8 * d), pad, 0);
+        wrap.setPadding(pad, Math.round(4 * d), pad, Math.round(14 * d));
         wrap.addView(et, new LinearLayout.LayoutParams(-1, -2));
-        AlertDialog.Builder b = new AlertDialog.Builder(a)
-                .setTitle(c.name + " · 备注")
-                .setView(wrap)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (dlg, w) -> saveNote(a, c.name, et.getText().toString().trim(), refresh));
-        if (c.note != null && !c.note.isEmpty()) {
-            b.setNeutralButton("清空", (dlg, w) -> saveNote(a, c.name, "", refresh));
-        }
-        b.show();
+
+        boolean hasNote = c.note != null && !c.note.isEmpty();
+        GaugeDialog.sheet(a, "NOTE · 课程备注", c.name, null, wrap,
+                "保存", () -> saveNote(a, c.name, et.getText().toString().trim(), refresh),
+                "取消",
+                hasNote ? "清空" : null,
+                hasNote ? () -> saveNote(a, c.name, "", refresh) : null);
     }
 
     private static void saveNote(Activity a, String name, String note, Runnable refresh) {
@@ -351,52 +348,87 @@ final class CourseBlockActions {
         undoBar(a, "第" + week + "周" + Dates.cnDay(s.dayOfWeek) + "「" + c.name + "」停一次", before, refresh);
     }
 
-    private static NumberPicker picker(Activity a, int min, int max, int value, String[] labels) {
-        NumberPicker p = new NumberPicker(a);
-        p.setMinValue(min);
-        p.setMaxValue(max);
-        if (labels != null) p.setDisplayedValues(labels);
-        p.setValue(Math.max(min, Math.min(max, value)));
-        p.setWrapSelectorWheel(false);
-        p.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-        return p;
-    }
-
-    private static TextView caption(Activity a, String s) {
-        TextView tv = new TextView(a);
-        tv.setText(s);
-        tv.setTextColor(G.MUTE);
-        tv.setTextSize(12f);
-        tv.setGravity(Gravity.CENTER);
-        return tv;
-    }
-
+    /** 纸墨刻度调课面板：刻度尺选周次 + 7 天胶囊条 + 节次区间步进选择 + 新地点输入框，告别 4 列原生 NumberPicker。 */
     private static void showMoveDialog(Activity a, Timetable.Course c, Timetable.Session s, int week, Runnable refresh) {
         float d = a.getResources().getDisplayMetrics().density;
         int maxWeek = Math.max(week, Prefs.totalWeeks(a));
-        String[] wl = new String[maxWeek];
-        for (int i = 0; i < maxWeek; i++) wl[i] = "第" + (i + 1) + "周";
-        String[] dl = new String[7];
-        for (int i = 0; i < 7; i++) dl[i] = Dates.cnDay(i + 1);
-        String[] sl = new String[ScheduleSettingsStore.load(a).sectionCount()];
-        for (int i = 0; i < sl.length; i++) sl[i] = "第" + (i + 1) + "节";
+        int maxSec = ScheduleSettingsStore.load(a).sectionCount();
+        final int[] picked = {
+                week,
+                Math.max(1, Math.min(7, s.dayOfWeek)),
+                Math.max(1, Math.min(maxSec, s.startSection)),
+                Math.max(1, Math.min(maxSec, Math.max(s.startSection, s.endSection)))
+        };
 
-        NumberPicker pw = picker(a, 1, maxWeek, week, wl);
-        NumberPicker pd = picker(a, 1, 7, s.dayOfWeek, dl);
-        NumberPicker ps = picker(a, 1, sl.length, s.startSection, sl);
-        NumberPicker pe = picker(a, 1, sl.length, s.endSection, sl);
-        ps.setOnValueChangedListener((p, o, n) -> { if (pe.getValue() < n) pe.setValue(n); });
-        pe.setOnValueChangedListener((p, o, n) -> { if (ps.getValue() > n) ps.setValue(n); });
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int padH = Math.round(20 * d);
+        box.setPadding(padH, Math.round(4 * d), padH, Math.round(14 * d));
 
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        for (NumberPicker p : new NumberPicker[]{pw, pd, ps, pe}) row.addView(p, lp);
-        LinearLayout caps = new LinearLayout(a);
-        caps.setOrientation(LinearLayout.HORIZONTAL);
-        for (String cap : new String[]{"周次", "星期", "从", "到"}) caps.addView(caption(a, cap), lp);
+        // 01 周次刻度尺
+        box.addView(miniCaption(a, "WEEK · 调到第几周"));
+        RulerDialView weekDial = new RulerDialView(a);
+        weekDial.setCompact(true);
+        weekDial.configureScaled(1, maxWeek, picked[0], 1, 5, 5, "周");
+        weekDial.setOnValueChanged(v -> picked[0] = v);
+        box.addView(weekDial, new LinearLayout.LayoutParams(-1, -2));
 
+        // 02 星期 7 格胶囊
+        TextView dayCap = miniCaption(a, "DAY · 星期");
+        dayCap.setPadding(0, Math.round(10 * d), 0, Math.round(6 * d));
+        box.addView(dayCap);
+        LinearLayout dayRow = new LinearLayout(a);
+        dayRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView[] dayChips = new TextView[7];
+        String[] days = {"一", "二", "三", "四", "五", "六", "日"};
+        for (int i = 0; i < 7; i++) {
+            final int dayIdx = i + 1;
+            TextView tv = new TextView(a);
+            tv.setText(days[i]);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(13f);
+            tv.setMinHeight(Math.round(38 * d));
+            Ui.choice(tv, picked[1] == dayIdx, false);
+            dayChips[i] = tv;
+            tv.setOnClickListener(v -> {
+                picked[1] = dayIdx;
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                for (int j = 0; j < 7; j++) Ui.choice(dayChips[j], picked[1] == j + 1, false);
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, Math.round(38 * d), 1f);
+            if (i > 0) dlp.leftMargin = Math.round(5 * d);
+            dayRow.addView(tv, dlp);
+        }
+        box.addView(dayRow);
+
+        // 03 节次步进（开始节 / 结束节）
+        TextView secCap = miniCaption(a, "SECTION · 节次区间");
+        secCap.setPadding(0, Math.round(14 * d), 0, Math.round(6 * d));
+        box.addView(secCap);
+
+        LinearLayout secRow = new LinearLayout(a);
+        secRow.setOrientation(LinearLayout.HORIZONTAL);
+        secRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView startRead = new TextView(a);
+        TextView endRead = new TextView(a);
+        Runnable syncSec = () -> {
+            startRead.setText(String.format(Locale.US, "第 %02d 节", picked[2]));
+            endRead.setText(String.format(Locale.US, "第 %02d 节", picked[3]));
+        };
+        secRow.addView(sectionStepper(a, "从", startRead,
+                () -> { if (picked[2] > 1) { picked[2]--; syncSec.run(); } },
+                () -> { if (picked[2] < maxSec) { picked[2]++; if (picked[3] < picked[2]) picked[3] = picked[2]; syncSec.run(); } }),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        endLp.leftMargin = Math.round(10 * d);
+        secRow.addView(sectionStepper(a, "到", endRead,
+                () -> { if (picked[3] > 1) { picked[3]--; if (picked[2] > picked[3]) picked[2] = picked[3]; syncSec.run(); } },
+                () -> { if (picked[3] < maxSec) { picked[3]++; syncSec.run(); } }),
+                endLp);
+        syncSec.run();
+        box.addView(secRow);
+
+        // 04 新地点
         EditText loc = new EditText(a);
         loc.setHint("新地点（不变就留空）");
         loc.setSingleLine(true);
@@ -404,27 +436,19 @@ final class CourseBlockActions {
         loc.setTextColor(G.INK);
         loc.setHintTextColor(G.MUTE);
         loc.setBackgroundResource(R.drawable.bg_gauge_input);
+        LinearLayout.LayoutParams locLp = new LinearLayout.LayoutParams(-1, -2);
+        locLp.topMargin = Math.round(14 * d);
+        box.addView(loc, locLp);
 
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(16 * d);
-        box.setPadding(pad, Math.round(8 * d), pad, 0);
-        box.addView(caps);
-        box.addView(row);
-        box.addView(loc);
-
-        new AlertDialog.Builder(a)
-                .setTitle("把这次「" + c.name + "」调到")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("调过去", (dlg, w) -> {
+        GaugeDialog.sheet(a, "MOVE · 临时调课", c.name, null, box,
+                "调过去", () -> {
                     Timetable before = TimetableStore.load(a);
                     Timetable t = TimetableStore.load(a);
                     Timetable.Adjust adj = sourceOf(Timetable.Adjust.MOVE, c, s, week);
-                    adj.toWeek = pw.getValue();
-                    adj.toDay = pd.getValue();
-                    adj.toStart = ps.getValue();
-                    adj.toEnd = pe.getValue();
+                    adj.toWeek = picked[0];
+                    adj.toDay = picked[1];
+                    adj.toStart = picked[2];
+                    adj.toEnd = picked[3];
                     adj.toLocation = loc.getText().toString().trim();
                     if (adj.toWeek == week && adj.toDay == s.dayOfWeek && adj.toStart == s.startSection
                             && adj.toEnd == s.endSection && adj.toLocation.isEmpty()) return;
@@ -433,8 +457,63 @@ final class CourseBlockActions {
                     if (refresh != null) refresh.run();
                     undoBar(a, "已调到第" + adj.toWeek + "周" + Dates.cnDay(adj.toDay)
                             + " " + adj.toStart + "-" + adj.toEnd + "节", before, refresh);
-                })
-                .show();
+                },
+                "取消", null, null);
+    }
+
+    private static LinearLayout sectionStepper(Activity a, String label, TextView readout,
+                                               Runnable onMinus, Runnable onPlus) {
+        float d = a.getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(Math.round(8 * d), Math.round(6 * d), Math.round(8 * d), Math.round(6 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(G.SMALL_RADIUS * d);
+        bg.setColor(G.CHIP);
+        box.setBackground(bg);
+
+        TextView minus = miniStepBtn(a, "−", onMinus);
+        readout.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        readout.setTextSize(13f);
+        readout.setTextColor(G.INK);
+        readout.setGravity(Gravity.CENTER);
+        readout.setContentDescription(label);
+        TextView plus = miniStepBtn(a, "+", onPlus);
+
+        box.addView(minus, new LinearLayout.LayoutParams(Math.round(32 * d), Math.round(32 * d)));
+        box.addView(readout, new LinearLayout.LayoutParams(0, -2, 1f));
+        box.addView(plus, new LinearLayout.LayoutParams(Math.round(32 * d), Math.round(32 * d)));
+        return box;
+    }
+
+    private static TextView miniStepBtn(Activity a, String text, Runnable onClick) {
+        float d = a.getResources().getDisplayMetrics().density;
+        TextView tv = new TextView(a);
+        tv.setText(text);
+        tv.setTextSize(16f);
+        tv.setTextColor(G.INK);
+        tv.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(G.SMALL_RADIUS * d);
+        bg.setColor(G.CARD);
+        bg.setStroke(Math.max(1, Math.round(d)), G.CARD_STROKE);
+        tv.setBackground(bg);
+        tv.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            onClick.run();
+        });
+        return tv;
+    }
+
+    private static TextView miniCaption(Activity a, String text) {
+        TextView tv = new TextView(a);
+        tv.setText(text);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setLetterSpacing(0.06f);
+        tv.setTextSize(10.5f);
+        tv.setTextColor(G.MUTE);
+        return tv;
     }
 
     private static void undoBar(Activity a, String msg, Timetable before, Runnable refresh) {

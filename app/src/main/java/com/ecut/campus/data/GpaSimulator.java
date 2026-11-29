@@ -164,6 +164,77 @@ public final class GpaSimulator {
         return new Projection(nextGpa, delta, round2(addCr), round2(totalCr));
     }
 
+    /**
+     * 从本学期课表一键提取尚未出分的在读课程用于 GPA 模拟（纯 Java，无 Android 依赖）。
+     * 学分优先取课表自带 credit；缺失时尝试按课程号/规范化课名从培养方案 JSON 反查；仍无时默认 2.0 学分。
+     */
+    public static java.util.List<PlannedCourse> extractCurrentCourses(
+            Timetable timetable, org.json.JSONObject planData, Grades existingGrades, double defaultScore) {
+        java.util.List<PlannedCourse> out = new java.util.ArrayList<>();
+        if (timetable == null || timetable.courses == null || timetable.courses.isEmpty()) return out;
+
+        // 收集当前学期已经出分的课程（跳过已出分，避免重复计入）
+        java.util.Set<String> gradedKeys = new java.util.HashSet<>();
+        String semId = timetable.semester != null && timetable.semester.id != null
+                ? timetable.semester.id.trim() : "";
+        if (existingGrades != null && existingGrades.semesters != null && !semId.isEmpty()) {
+            for (Grades.SemesterGrades s : existingGrades.semesters) {
+                if (s == null || !semId.equals(s.id) || s.courses == null) continue;
+                for (Grades.CourseGrade cg : s.courses) {
+                    if (cg == null) continue;
+                    if (cg.code != null && !cg.code.trim().isEmpty()) {
+                        gradedKeys.add("C:" + cg.code.trim().toUpperCase(Locale.ROOT));
+                    }
+                    String nk = CourseColorAssigner.normalizeName(cg.name);
+                    if (!nk.isEmpty()) gradedKeys.add("N:" + nk);
+                }
+            }
+        }
+
+        // 建立培养方案学分索引
+        java.util.Map<String, Double> planCreditByCode = new java.util.HashMap<>();
+        java.util.Map<String, Double> planCreditByName = new java.util.HashMap<>();
+        org.json.JSONArray planCourses = planData == null ? null : planData.optJSONArray("courses");
+        if (planCourses != null) {
+            for (int i = 0; i < planCourses.length(); i++) {
+                org.json.JSONObject o = planCourses.optJSONObject(i);
+                if (o == null) continue;
+                double cr = SdjtuStudyFormat.parseCredit(o.optString("credit"));
+                if (cr <= 0.0) continue;
+                String code = o.optString("code").trim().toUpperCase(Locale.ROOT);
+                String name = CourseColorAssigner.normalizeName(o.optString("name"));
+                if (!code.isEmpty()) planCreditByCode.putIfAbsent(code, cr);
+                if (!name.isEmpty()) planCreditByName.putIfAbsent(name, cr);
+            }
+        }
+
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        double score = Math.max(0.0, Math.min(100.0, defaultScore));
+        for (Timetable.Course c : timetable.courses) {
+            if (c == null || c.name == null || c.name.trim().isEmpty()) continue;
+            String name = c.name.trim();
+            String nk = CourseColorAssigner.normalizeName(name);
+            String code = c.code == null ? "" : c.code.trim().toUpperCase(Locale.ROOT);
+            if (!seen.add(nk.isEmpty() ? name : nk)) continue;
+            if ((!code.isEmpty() && gradedKeys.contains("C:" + code))
+                    || (!nk.isEmpty() && gradedKeys.contains("N:" + nk))) {
+                continue;
+            }
+            double cr = c.credit;
+            if (cr <= 0.0 && !code.isEmpty()) {
+                Double found = planCreditByCode.get(code);
+                if (found != null) cr = found;
+            }
+            if (cr <= 0.0 && !nk.isEmpty()) {
+                Double found = planCreditByName.get(nk);
+                if (found != null) cr = found;
+            }
+            if (cr <= 0.0) cr = 2.0;
+            out.add(new PlannedCourse(name, round1(cr), score));
+        }
+        return out;
+    }
+
     private static double round1(double v) {
         return Math.round(v * 10.0) / 10.0;
     }

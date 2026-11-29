@@ -338,13 +338,9 @@ public class MainActivity extends AppCompatActivity {
                     if (!exam.timeRaw.isEmpty()) msg.append("\n时间：").append(exam.timeRaw);
                     if (!exam.room.isEmpty()) msg.append("\n考场：").append(exam.room);
                     if (!exam.seat.isEmpty()) msg.append("\n座位：").append(exam.seat);
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("[考试] " + exam.name)
-                            .setMessage(msg.toString())
-                            .setPositiveButton("查看全部考试", (d, w) ->
-                                    startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)))
-                            .setNegativeButton("关闭", null)
-                            .show();
+                    GaugeDialog.info(MainActivity.this, "EXAM · 考试安排", exam.name, msg.toString(),
+                            "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
+                            "关闭");
                 }
 
                 @Override
@@ -413,17 +409,21 @@ public class MainActivity extends AppCompatActivity {
         if (moreBtn != null) moreBtn.setOnClickListener(this::showTimetableMenu);
     }
 
-    /** 「⋯」：只留常用的四项，其余收进分享和课表设置。 */
+    /** 「⋯」：保留高频项，作业待办全局汇总与分享/设置一键直达。 */
     private void showTimetableMenu(View anchor) {
+        int pendingTodos = CourseTodoStore.load(this).pendingTotalCount();
+        String todoTitle = pendingTodos > 0 ? "作业与待办 (" + pendingTodos + ")" : "作业与待办";
         new GaugeMenu(this)
                 .add("同步课表")
                 .add("切换学期")
+                .add(todoTitle)
                 .divider()
                 .add("分享课表")
                 .add("课表设置")
                 .show(anchor, title -> {
                     if ("同步课表".equals(title)) syncTimetable();
                     else if ("切换学期".equals(title)) semesterPicker.show();
+                    else if (title.startsWith("作业与待办")) startActivity(CourseTodoActivity.intent(this, ""));
                     else if ("分享课表".equals(title)) showShareMenu(anchor);
                     else startActivity(new Intent(this, TimetableSettingsActivity.class));
                 });
@@ -431,11 +431,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void showShareMenu(View anchor) {
         anchor.post(() -> new GaugeMenu(this)
-                .add("二维码 / 分享码")
+                .add("课表图片 / 二维码")
                 .divider()
                 .add("导出到日历 (ICS)")
                 .show(anchor, title -> {
-                    if (title.startsWith("二维码")) startActivity(new Intent(this, ShareActivity.class));
+                    if (title.contains("二维码")) startActivity(new Intent(this, ShareActivity.class));
                     else exportIcs();
                 }));
     }
@@ -719,12 +719,10 @@ public class MainActivity extends AppCompatActivity {
     private void showMakeupDialog(String start, int week) {
         java.util.List<String> lines = com.ecut.campus.data.Holidays.weekMakeupNotices(currentTimetable, start, week);
         if (lines.isEmpty()) return;
-        new AlertDialog.Builder(this)
-                .setTitle("第 " + week + " 周调休安排")
-                .setMessage(android.text.TextUtils.join("\n", lines)
-                        + "\n\n课表已按法定调休自动调整，学校另有通知时可长按课块单独修改。")
-                .setPositiveButton("知道了", null)
-                .show();
+        GaugeDialog.info(this, "HOLIDAY · 法定调休", "第 " + week + " 周调休安排",
+                android.text.TextUtils.join("\n", lines)
+                        + "\n\n课表已按法定调休自动调整，学校另有通知时可长按课块单独修改。",
+                "知道了", null, null);
     }
 
     @Override

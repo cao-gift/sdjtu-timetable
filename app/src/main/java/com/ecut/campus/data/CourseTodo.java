@@ -152,13 +152,15 @@ public final class CourseTodo {
         return items.removeIf(it -> it.id.equals(id));
     }
 
-    public List<Item> forCourse(String courseName) {
-        String key = normalizeCourseKey(courseName);
-        List<Item> out = new ArrayList<>();
-        if (key.isEmpty()) return out;
-        for (Item it : items) {
-            if (key.equals(it.courseKey)) out.add(it);
-        }
+    /** 恢复之前删除的待办（用于「先做后撤」撤销动作）。 */
+    public void restoreItem(Item item, int index) {
+        if (item == null || item.id == null || item.id.isEmpty()) return;
+        if (findById(item.id) != null) return;
+        int pos = Math.max(0, Math.min(items.size(), index));
+        items.add(pos, item);
+    }
+
+    private static void sortByUrgency(List<Item> out) {
         // 未完成排前面；有截止日期的按日期升序，无截止日期按创建时间排序
         out.sort((a, b) -> {
             if (a.done != b.done) return a.done ? 1 : -1;
@@ -168,6 +170,40 @@ public final class CourseTodo {
             if (da > 0 != db > 0) return da > 0 ? -1 : 1;
             return Long.compare(a.createdAt, b.createdAt);
         });
+    }
+
+    /** 全部课程的待办（按未完成 + 截止日升序聚合，用于全局「作业与待办」时间轴）。 */
+    public List<Item> allItems() {
+        List<Item> out = new ArrayList<>(items);
+        sortByUrgency(out);
+        return out;
+    }
+
+    /** 全部课程中尚未完成的待办（按截止日由近及远排列）。 */
+    public List<Item> allPending() {
+        List<Item> out = new ArrayList<>();
+        for (Item it : items) {
+            if (!it.done) out.add(it);
+        }
+        sortByUrgency(out);
+        return out;
+    }
+
+    /** 全部未完成待办总数。 */
+    public int pendingTotalCount() {
+        int n = 0;
+        for (Item it : items) if (!it.done) n++;
+        return n;
+    }
+
+    public List<Item> forCourse(String courseName) {
+        String key = normalizeCourseKey(courseName);
+        List<Item> out = new ArrayList<>();
+        if (key.isEmpty()) return out;
+        for (Item it : items) {
+            if (key.equals(it.courseKey)) out.add(it);
+        }
+        sortByUrgency(out);
         return out;
     }
 

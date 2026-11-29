@@ -111,11 +111,12 @@ public final class ClassWidget extends AppWidgetProvider {
         }
     }
 
-    /** 桌面上放了几个小组件（今日课程 + 下一节课倒计时 + 今日进度条）。 */
+    /** 桌面上放了几个小组件（今日课程 + 本周课表网格 + 下一节课倒计时 + 今日进度条）。 */
     static int placedCount(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         if (m == null) return 0;
         return ids(c, m, ClassWidget.class).length
+                + ids(c, m, WeekGridWidget.class).length
                 + ids(c, m, CountdownWidget.class).length
                 + ids(c, m, DayProgressWidget.class).length;
     }
@@ -127,12 +128,14 @@ public final class ClassWidget extends AppWidgetProvider {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         if (m == null) return;
         int[] a = ids(c, m, ClassWidget.class);
+        int[] w = ids(c, m, WeekGridWidget.class);
         int[] b = ids(c, m, CountdownWidget.class);
         int[] d = ids(c, m, DayProgressWidget.class);
         if (a.length > 0) render(c, m, a);
+        if (w.length > 0) WeekGridWidget.render(c, m, w);
         if (b.length > 0) CountdownWidget.render(c, m, b);
         if (d.length > 0) DayProgressWidget.render(c, m, d);
-        if (a.length > 0 || b.length > 0 || d.length > 0) scheduleTick(c);
+        if (a.length > 0 || w.length > 0 || b.length > 0 || d.length > 0) scheduleTick(c);
     }
 
     /** 下一次上课/下课/上课前 60 分钟（或明早 0:01）叫醒一次。窗口 1 分钟，免得倒计时走到负数还没翻页。 */

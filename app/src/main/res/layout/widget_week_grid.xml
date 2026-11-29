@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/ww_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/ww_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="本周课表网格"
+        android:scaleType="fitXY" />
+
+    <TextView
+        android:id="@+id/ww_empty"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/w_card"
+        android:gravity="center"
+        android:padding="16dp"
+        android:text="点此打开驴驴课表"
+        android:textColor="@color/w_sub"
+        android:textSize="13sp"
+        android:visibility="gone" />
+</FrameLayout>

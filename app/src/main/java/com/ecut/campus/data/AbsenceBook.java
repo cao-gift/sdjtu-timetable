@@ -119,6 +119,68 @@ public final class AbsenceBook {
         return c.used() * 5 >= limit * 4;
     }
 
+    /** 缺勤总览单门课程快照（纯 Java，按风险程度排序）。 */
+    public static final class OverviewEntry {
+        public final String courseName;
+        public final String courseKey;
+        public final Counts counts;
+        public final int sessions;
+        public final int limit;
+        public final boolean warn;
+        public final boolean exceeded;
+        public final double ratio;
+
+        public OverviewEntry(String courseName, String courseKey, Counts counts, int sessions) {
+            this.courseName = courseName;
+            this.courseKey = courseKey;
+            this.counts = counts;
+            this.sessions = Math.max(0, sessions);
+            this.limit = AbsenceBook.limit(this.sessions);
+            this.warn = AbsenceBook.warn(counts, this.limit);
+            this.exceeded = this.sessions > 0 && counts.used() > this.limit;
+            if (this.limit > 0) {
+                this.ratio = Math.min(1.0, counts.used() / (double) this.limit);
+            } else {
+                this.ratio = counts.used() > 0 ? 1.0 : 0.0;
+            }
+        }
+    }
+
+    /**
+     * 汇总本学期课表所有课程及已有缺勤记录，按风险程度降序排列：
+     * 超限 > 预警 > 占比高 > 有请假/缺勤 > 有被点名 > 原课表顺序。
+     */
+    public java.util.List<OverviewEntry> buildOverview(Timetable t, int totalWeeks) {
+        Map<String, String> names = new LinkedHashMap<>();
+        if (t != null && t.courses != null) {
+            for (Timetable.Course c : t.courses) {
+                if (c == null || c.name == null || c.name.trim().isEmpty()) continue;
+                String k = key(c.name);
+                if (!k.isEmpty()) names.putIfAbsent(k, c.name.trim());
+            }
+        }
+        for (String k : map.keySet()) {
+            if (!k.isEmpty()) names.putIfAbsent(k, k);
+        }
+        java.util.List<OverviewEntry> out = new java.util.ArrayList<>();
+        for (Map.Entry<String, String> e : names.entrySet()) {
+            Counts c = map.get(e.getKey());
+            if (c == null) c = new Counts();
+            int sessions = sessionCount(t, e.getValue(), totalWeeks);
+            out.add(new OverviewEntry(e.getValue(), e.getKey(), c, sessions));
+        }
+        out.sort((a, b) -> {
+            if (a.exceeded != b.exceeded) return a.exceeded ? -1 : 1;
+            if (a.warn != b.warn) return a.warn ? -1 : 1;
+            int r = Double.compare(b.ratio, a.ratio);
+            if (r != 0) return r;
+            int u = Integer.compare(b.counts.used(), a.counts.used());
+            if (u != 0) return u;
+            return Integer.compare(b.counts.called, a.counts.called);
+        });
+        return out;
+    }
+
     /** 课表上要描朱砂边的课（规范化课名）。 */
     public Set<String> warnKeys(Timetable t, int totalWeeks) {
         Set<String> out = new HashSet<>();

@@ -6,8 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -21,34 +23,123 @@ import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.TimetableShare;
 import com.ecut.campus.data.TimetableStore;
 
+import java.util.Locale;
 
-/** 三级页：我的课表二维码 + 分享码。 */
+/** 三级页：分享课表（纸墨课表图片导出 + 扫码二维码 + 文本分享码）。 */
 public class ShareActivity extends AppCompatActivity {
+
+    private boolean posterIncludeQr = true;
+    private boolean posterCurrentWeek = true;
+    private Bitmap posterPreview;
+    private ImageView posterImageView;
+    private Timetable timetable;
+    private ScheduleSettings sched;
+    private String shareCode;
+    private int currentWeek = 1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         G.init(this);
-        LinearLayout col = Ui.page(this, "同学", "分享我的课表", "包含课程名、课程号（如有）、地点、时间、周次和上课时间");
+        timetable = TimetableStore.load(this);
+        sched = ScheduleSettingsStore.load(this);
+        currentWeek = Prefs.hasCurrentWeek(this) ? Prefs.currentWeek(this) : 1;
 
-        Timetable t = TimetableStore.load(this);
-        if (t.courses.isEmpty()) {
+        LinearLayout col = Ui.page(this, "同学", "分享我的课表", "导出纸墨课表图片、扫码二维码或分享码");
+
+        if (timetable.courses.isEmpty()) {
             Ui.label(this, col, "EMPTY");
             Ui.text(this, col, "还没有课表。先在课表页同步或导入。", 14f, G.SUB);
             return;
         }
-        String code;
         try {
-            code = TimetableShare.encode(t, Prefs.shareName(this),
-                    ScheduleSettingsStore.load(this).toShare()); // 1.2.6：带上作息，同学扫码可一键沿用
+            shareCode = TimetableShare.encode(timetable, Prefs.shareName(this), sched.toShare());
         } catch (Exception e) {
-            Ui.text(this, col, "生成失败：" + e.getMessage(), 14f, G.ACCENT);
-            return;
+            shareCode = "";
         }
 
-        // 二维码放在纸白方块里，深色模式下也保证能被扫到
+        // ===== 01 纸墨课表图片导出 =====
+        Ui.label(this, col, "POSTER · 纸墨课表图片");
+        LinearLayout posterCard = Ui.card(this, col);
+        LinearLayout pPad = new LinearLayout(this);
+        pPad.setOrientation(LinearLayout.VERTICAL);
+        pPad.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16));
+        posterCard.addView(pPad);
+
+        // 选项切换行（本周/全学期 + 附带二维码）
+        LinearLayout optRow = new LinearLayout(this);
+        optRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView weekToggle = new TextView(this);
+        TextView qrToggle = new TextView(this);
+        weekToggle.setGravity(Gravity.CENTER);
+        qrToggle.setGravity(Gravity.CENTER);
+        weekToggle.setTextSize(12f);
+        qrToggle.setTextSize(12f);
+        weekToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        qrToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        Runnable refreshOpts = () -> {
+            weekToggle.setText(posterCurrentWeek
+                    ? String.format(Locale.US, "第 %02d 周课表", currentWeek) : "本学期总课表");
+            Ui.choice(weekToggle, posterCurrentWeek, false);
+            qrToggle.setText(posterIncludeQr ? "附带二维码：开" : "附带二维码：关");
+            Ui.choice(qrToggle, posterIncludeQr, false);
+        };
+        weekToggle.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            posterCurrentWeek = !posterCurrentWeek;
+            refreshOpts.run();
+            rebuildPosterPreview();
+        });
+        qrToggle.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            posterIncludeQr = !posterIncludeQr;
+            refreshOpts.run();
+            rebuildPosterPreview();
+        });
+        refreshOpts.run();
+        optRow.addView(weekToggle, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        qlp.leftMargin = Ui.dp(this, 8);
+        optRow.addView(qrToggle, qlp);
+        pPad.addView(optRow);
+
+        FrameLayout previewFrame = new FrameLayout(this);
+        GradientDrawable pbg = new GradientDrawable();
+        pbg.setCornerRadius(Ui.dp(this, 8));
+        pbg.setColor(0xFFF5F4F0);
+        pbg.setStroke(Math.max(1, Ui.dp(this, 1)), G.LINE);
+        previewFrame.setBackground(pbg);
+        previewFrame.setClipToOutline(true);
+        posterImageView = new ImageView(this);
+        posterImageView.setAdjustViewBounds(true);
+        posterImageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        posterImageView.setMaxHeight(Ui.dp(this, 360));
+        posterImageView.setContentDescription("纸墨课表图片预览");
+        previewFrame.addView(posterImageView, new FrameLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams pfl = new LinearLayout.LayoutParams(-1, -2);
+        pfl.topMargin = Ui.dp(this, 12);
+        pPad.addView(previewFrame, pfl);
+
+        LinearLayout pActions = new LinearLayout(this);
+        pActions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView saveImgBtn = Ui.button(this, "存到相册", true, v -> exportPoster(true));
+        TextView shareImgBtn = Ui.button(this, "分享图片", false, v -> exportPoster(false));
+        pActions.addView(saveImgBtn, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
+        LinearLayout.LayoutParams sil = new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f);
+        sil.leftMargin = Ui.dp(this, 10);
+        pActions.addView(shareImgBtn, sil);
+        LinearLayout.LayoutParams pal = new LinearLayout.LayoutParams(-1, -2);
+        pal.topMargin = Ui.dp(this, 12);
+        pPad.addView(pActions, pal);
+
+        rebuildPosterPreview();
+
+        if (shareCode.isEmpty()) return;
+
+        // ===== 02 扫码二维码与分享码 =====
+        Ui.label(this, col, "QR & CODE · 同学扫码导入");
         FrameLayout qrBox = new FrameLayout(this);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(Ui.dp(this, 8));
         bg.setColor(0xFFFBFAF7);
         bg.setStroke(Math.max(1, Ui.dp(this, 1)), G.LINE);
@@ -57,17 +148,15 @@ public class ShareActivity extends AppCompatActivity {
         qrBox.setPadding(pad, pad, pad, pad);
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
-        Bitmap qr = QrBitmap.make(code, 900, 0xFF111111, 0xFFFBFAF7);
+        Bitmap qr = QrBitmap.make(shareCode, 900, 0xFF111111, 0xFFFBFAF7);
         if (qr != null) iv.setImageBitmap(qr);
         qrBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-        LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ql.topMargin = Ui.dp(this, 20);
-        col.addView(qrBox, ql);
+        col.addView(qrBox, new LinearLayout.LayoutParams(-1, -2));
 
         TextView meta = new TextView(this);
-        meta.setText(t.courses.size() + " 门课  ·  " + code.length() + " 字符" + (qr == null ? "  ·  太长，请用分享码" : ""));
+        meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符"
+                + (qr == null ? "  ·  太长，请用分享码" : ""));
         meta.setTypeface(Typeface.MONOSPACE);
         meta.setTextSize(11f);
         meta.setTextColor(G.MUTE);
@@ -76,7 +165,7 @@ public class ShareActivity extends AppCompatActivity {
         col.addView(meta, new LinearLayout.LayoutParams(-1, -2));
 
         String message = (Prefs.shareName(this).isEmpty() ? "我" : Prefs.shareName(this))
-                + "的课表，用「驴驴课表」→ 设置 → 同学 → 粘贴分享码 导入：\n" + code;
+                + "的课表，用「驴驴课表」→ 设置 → 同学课表 → 粘贴分享码 导入：\n" + shareCode;
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -96,15 +185,54 @@ public class ShareActivity extends AppCompatActivity {
         cl.leftMargin = Ui.dp(this, 10);
         row.addView(copy, cl);
         LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-        rl.topMargin = Ui.dp(this, 16);
+        rl.topMargin = Ui.dp(this, 14);
         col.addView(row, rl);
 
         TextView tip = new TextView(this);
-        tip.setText("面对面：对方在「同学 → 扫同学的二维码」扫这张图。\n不在身边：发分享码，对方复制整段消息后点「粘贴分享码」。");
+        tip.setText("面对面：对方在「同学课表 → 识别同学二维码」拍照或选图识别。\n不在身边：发分享码，对方复制整段消息后点「粘贴分享码」。");
         tip.setTextSize(12f);
         tip.setTextColor(G.SUB);
         tip.setLineSpacing(0, 1.3f);
-        tip.setPadding(0, Ui.dp(this, 16), 0, 0);
+        tip.setPadding(0, Ui.dp(this, 14), 0, 0);
         col.addView(tip);
+    }
+
+    private void rebuildPosterPreview() {
+        int week = posterCurrentWeek ? currentWeek : 0;
+        int days = Prefs.displayDays(this);
+        boolean qr = posterIncludeQr;
+        Bg.io(() -> TimetablePoster.render(getApplicationContext(), timetable, sched, week, days, qr, shareCode),
+                bmp -> {
+                    if (isFinishing() || isDestroyed()) {
+                        if (bmp != null) bmp.recycle();
+                        return;
+                    }
+                    Bitmap old = posterPreview;
+                    posterPreview = bmp;
+                    if (posterImageView != null && bmp != null) {
+                        posterImageView.setImageBitmap(bmp);
+                    }
+                    if (old != null && old != bmp && !old.isRecycled()) old.recycle();
+                });
+    }
+
+    private void exportPoster(boolean saveGallery) {
+        if (posterPreview == null || posterPreview.isRecycled()) {
+            Toast.makeText(this, "图片正在生成，请稍候", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String suffix = posterCurrentWeek ? ("w" + currentWeek) : "all";
+        String fn = "lvlv_timetable_" + suffix + ".png";
+        if (saveGallery) TimetablePoster.saveToGallery(this, posterPreview, fn);
+        else TimetablePoster.share(this, posterPreview, fn);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (posterPreview != null && !posterPreview.isRecycled()) {
+            posterPreview.recycle();
+            posterPreview = null;
+        }
+        super.onDestroy();
     }
 }

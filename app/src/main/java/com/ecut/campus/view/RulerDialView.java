@@ -14,22 +14,30 @@ import android.view.animation.DecelerateInterpolator;
 
 import com.ecut.campus.G;
 
+import java.util.Locale;
+
 /**
  * 刻度拨盘：横向刻度尺，中央指针读数。左右拖动跟手、带惯性、松手吸附到整数刻度，
- * 每过一格轻震一下。用于「几分钟」这类数字设置，替代手打数字。
+ * 每过一格轻震一下。支持整数刻度（如分钟、百分比）和小数刻度（如 GPA 0.05 步进）以及紧凑嵌入式高度。
  */
 public class RulerDialView extends View {
 
     public interface OnValueChanged { void onChanged(int value); }
+    public interface OnValueSettled { void onSettled(int value); }
 
     private int min = 0, max = 100, value = 45;
+    private int scaleDivisor = 1;   // 实际读数 = value / scaleDivisor（如 20 表示每格 0.05）
+    private int majorEvery = 5;
+    private int labelEvery = 10;
+    private boolean compact;
     private String unit = "分钟";
-    private float pos;           // 浮点读数（拖动中）
+    private float pos;              // 浮点读数（拖动中）
     private float lastX;
     private boolean dragging;
     private VelocityTracker tracker;
     private ValueAnimator anim;
     private OnValueChanged listener;
+    private OnValueSettled settledListener;
     private int lastTick;
 
     private final Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -46,8 +54,17 @@ public class RulerDialView extends View {
     }
 
     public void configure(int min, int max, int value, String unit) {
+        configureScaled(min, max, value, 1, 5, 10, unit);
+    }
+
+    /** 配置带小数缩放的刻度尺（例如 min=20, max=100, divisor=20 表示 1.00~5.00，每格 0.05）。 */
+    public void configureScaled(int min, int max, int value, int divisor,
+                                int majorEvery, int labelEvery, String unit) {
         this.min = min;
         this.max = Math.max(min, max);
+        this.scaleDivisor = Math.max(1, divisor);
+        this.majorEvery = Math.max(1, majorEvery);
+        this.labelEvery = Math.max(1, labelEvery);
         this.unit = unit == null ? "" : unit;
         this.value = clamp(value, this.min, this.max);
         pos = this.value;
@@ -55,7 +72,28 @@ public class RulerDialView extends View {
         invalidate();
     }
 
+    /** 紧凑模式（88dp 高）：适合直接嵌在设置卡或模拟卡内部替代系统 SeekBar。 */
+    public void setCompact(boolean compact) {
+        if (this.compact == compact) return;
+        this.compact = compact;
+        requestLayout();
+        invalidate();
+    }
+
+    /** 外部联动更新刻度位置，不触发 OnValueChanged 回调，避免循环更新。 */
+    public void setValueQuiet(int next) {
+        int clamped = clamp(next, min, max);
+        if (anim != null) anim.cancel();
+        if (dragging) return;
+        value = clamped;
+        pos = clamped;
+        lastTick = clamped;
+        invalidate();
+    }
+
     public void setOnValueChanged(OnValueChanged l) { listener = l; }
+
+    public void setOnValueSettled(OnValueSettled l) { settledListener = l; }
 
     public int value() { return value; }
 
@@ -64,53 +102,79 @@ public class RulerDialView extends View {
     /** 读数四舍五入并夹在范围内（纯计算，便于单测）。 */
     static int snap(float p, int lo, int hi) { return clamp(Math.round(p), lo, hi); }
 
-    private float spacing() { return 11 * getResources().getDisplayMetrics().density; }
+    /** 格式化刻度中央主读数（纯计算，便于单测）。 */
+    public static String formatReading(int stepValue, int divisor) {
+        if (divisor <= 1) return String.valueOf(stepValue);
+        double real = stepValue / (double) divisor;
+        if (divisor >= 20) return String.format(Locale.US, "%.2f", real);
+        return String.format(Locale.US, "%.1f", real);
+    }
+
+    /** 格式化刻度轨下方主标尺文字（纯计算，便于单测）。 */
+    public static String formatScaleLabel(int stepValue, int divisor) {
+        if (divisor <= 1) return String.valueOf(stepValue);
+        double real = stepValue / (double) divisor;
+        if (Math.abs(real - Math.rint(real)) < 1e-6) {
+            return String.format(Locale.US, "%.1f", real);
+        }
+        return String.format(Locale.US, "%.1f", real);
+    }
+
+    private float spacing() { return (compact ? 9.5f : 11f) * getResources().getDisplayMetrics().density; }
 
     private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
 
     @Override
     protected void onMeasure(int w, int h) {
-        setMeasuredDimension(MeasureSpec.getSize(w), Math.round(dp(132)));
+        setMeasuredDimension(MeasureSpec.getSize(w), Math.round(dp(compact ? 88 : 132)));
     }
 
     @Override
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         float cx = w / 2f;
-        float base = h - dp(26);
+        float base = h - dp(compact ? 18 : 26);
         float sp = spacing();
 
         big.setColor(G.INK);
-        big.setTextSize(dp(40));
-        String num = String.valueOf(snap(pos, min, max));
-        c.drawText(num, cx, dp(46), big);
-        text.setTextSize(dp(11));
-        text.setColor(G.MUTE);
-        float nw = big.measureText(num);
-        text.setTextAlign(Paint.Align.LEFT);
-        c.drawText(unit, cx + nw / 2f + dp(5), dp(46), text);
-        text.setTextAlign(Paint.Align.CENTER);
+        big.setTextSize(dp(compact ? 24 : 40));
+        int snapped = snap(pos, min, max);
+        String num = formatReading(snapped, scaleDivisor);
+        float numY = dp(compact ? 27 : 46);
+        c.drawText(num, cx, numY, big);
+        if (!unit.isEmpty()) {
+            text.setTextSize(dp(compact ? 10.5f : 11f));
+            text.setColor(G.MUTE);
+            float nw = big.measureText(num);
+            text.setTextAlign(Paint.Align.LEFT);
+            c.drawText(unit, cx + nw / 2f + dp(4), numY, text);
+            text.setTextAlign(Paint.Align.CENTER);
+        }
 
         int first = (int) Math.floor(pos - cx / sp) - 1;
         int last = (int) Math.ceil(pos + cx / sp) + 1;
+        float majorLen = dp(compact ? 16 : 22);
+        float minorLen = dp(compact ? 9 : 12);
+        text.setTextSize(dp(compact ? 9.5f : 11f));
         for (int v = Math.max(min, first); v <= Math.min(max, last); v++) {
             float x = cx + (v - pos) * sp;
-            float dist = Math.abs(x - cx) / cx;
+            float dist = Math.abs(x - cx) / Math.max(1f, cx);
             int alpha = (int) (255 * Math.max(0.12f, 1f - dist * dist));
-            boolean major = v % 5 == 0;
+            boolean major = v % majorEvery == 0;
             tick.setColor(G.alpha(G.INK, major ? alpha : alpha / 2));
             tick.setStrokeWidth(dp(major ? 1.4f : 1f));
-            float len = major ? dp(22) : dp(12);
+            float len = major ? majorLen : minorLen;
             c.drawLine(x, base - len, x, base, tick);
-            if (v % 10 == 0) {
+            if (v % labelEvery == 0) {
                 text.setColor(G.alpha(G.MUTE, alpha));
-                c.drawText(String.valueOf(v), x, base + dp(16), text);
+                c.drawText(formatScaleLabel(v, scaleDivisor), x, base + dp(compact ? 13 : 16), text);
             }
         }
         pointer.setColor(G.GLASS ? G.INK : G.ACCENT);
-        RectF p = new RectF(cx - dp(1.2f), base - dp(34), cx + dp(1.2f), base + dp(2));
+        float ptrTop = base - dp(compact ? 23 : 34);
+        RectF p = new RectF(cx - dp(1.2f), ptrTop, cx + dp(1.2f), base + dp(2));
         c.drawRoundRect(p, dp(1.2f), dp(1.2f), pointer);
-        c.drawCircle(cx, base - dp(36), dp(3.2f), pointer);
+        c.drawCircle(cx, ptrTop - dp(2), dp(compact ? 2.6f : 3.2f), pointer);
     }
 
     @Override
@@ -161,6 +225,12 @@ public class RulerDialView extends View {
         anim.setDuration((long) Math.min(520, 120 + Math.abs(target - pos) * 18));
         anim.setInterpolator(new DecelerateInterpolator(1.8f));
         anim.addUpdateListener(a -> moveTo((float) a.getAnimatedValue()));
+        anim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (settledListener != null) settledListener.onSettled(value);
+            }
+        });
         anim.start();
     }
 }

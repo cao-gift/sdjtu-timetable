@@ -7,7 +7,7 @@
 **An unofficial Android timetable app dedicated to Shandong Jiaotong University (SDJTU)**
 Sign in once via WebVPN for instant offline access to timetables, grades, empty rooms, curriculum plans, and exams.
 
-[![Version](https://img.shields.io/badge/Version-v1.6.2_(81)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
+[![Version](https://img.shields.io/badge/Version-v1.7.0_(82)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
 [![Android](https://img.shields.io/badge/Android-7.0+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/Mirror-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)
@@ -60,7 +60,7 @@ Locked directly to SDJTU Unified Portal (`wwebvpn.sdjtu.edu.cn`) so all five aca
 | **Timetable Sync** | One-tap top-bar sync for current & historical terms; merges adjacent identical sessions, separates course code from title, and preserves custom entries | Offline |
 | **Grades & GPA** | Term breakdown with GPA trend chart, score sorting, periodic new-grade notifications, and tap-to-reveal anti-spoiler grade cards | Offline |
 | **Empty Rooms** | Live uncached query that remembers your campus & building (synced with campus weather) and prioritizes classrooms free consecutively from now until evening | Live |
-| **Curriculum Plan** | Syncs legacy Qiangzhi execution plans with total course/credit/required stats, horizontal semester ruler, category grouping, and search | Offline |
+| **Curriculum Plan** | Syncs legacy Qiangzhi execution plans, cross-matches local grades & active timetable for credit progress, and filters by Untaken / In Progress / Passed | Offline |
 | **Exam Schedule** | Merges regular final exams and early in-class finals into a single deduplicated hairline timeline with reminders & system calendar sync | Offline |
 | **Auto-Login** | Opt-in local credential encryption via Android Keystore (AES-256-GCM); automatically falls back to the visible portal when extra verification is required | Opt-in |
 
@@ -73,8 +73,8 @@ Locked directly to SDJTU Unified Portal (`wwebvpn.sdjtu.edu.cn`) so all five aca
 
 - **Tactile Timetable**: Full week on one screen; drag the top-left week numeral like a precision dial; ongoing classes fill with time and upcoming classes display a 15-minute countdown; long-press empty cells to draw a class directly.
 - **Smart Location Simplifier & SDJTU Defaults**: Automatically extracts frequent campus/building prefixes for one-tap hiding with live preview (details & exports retain raw locations); pre-calibrated to SDJTU bell times (`08:30–11:45`, `13:30–16:45`, `19:00–20:35`) and 2026–2027 Term 1 (`2026-08-24`), with one-tap week calibration and statutory holiday make-up handling.
-- **Widgets & Reminders**: Resizable 2×2 to wide "Today's Classes" widget with live countdowns; rain-alert glow via Open-Meteo using built-in SDJTU campus coordinates (Wuyingshan / Changqing / Weihai — zero location permission); background schedule-change notifications, silent pre-class alerts, persistent next-class shade notification, and homework deadlines with photo attachments.
-- **Utilities & Classmate Free-Time Matching**: Built-in GPA target simulator, tuition per-class cost, and absence tracker; exchange sanitized timetables (no student IDs or instructors) via QR image or share code and compute shared free slots in one tap.
+- **Widgets & Reminders**: Four Gauge widgets — Today's Classes (2×2 to wide), 4×4/4×3 Full-Week Timetable Grid, Next-Class Countdown, and Day Progress — with an embedded 1:1 live preview and precision ruler dial for background opacity; rain alerts via Open-Meteo using built-in SDJTU campus coordinates (zero location permission); global Homework & Todo timeline with full-screen pinch-to-zoom photo attachments and undoable deletion.
+- **Utilities, Poster Export & Classmate Free-Time**: Built-in GPA target simulator (precision dial + one-tap import of current-term courses), per-class tuition cost, and full-term Absence Overview dashboard; export crisp 1080px Paper & Ink timetable posters (with optional QR code), pick any subset of friends to compute shared free slots, and tap any cell to inspect details.
 - **Dual Themes & Local Ownership**: Frosted Glass (default) and Paper & Ink with circular reveal switching, direct Android calendar sync, and local JSON backup/restore.
 
 ---

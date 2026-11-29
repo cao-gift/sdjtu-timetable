@@ -72,6 +72,33 @@ public class GradesActivity extends AppCompatActivity {
         WebShellActivity.startManualLoginForSync(this, WebShellActivity.REQ_SDJTU_GRADES, "成绩", null);
     }
 
+    /** 轻量行视图复用池：切学期或切换分数排序时复用已 inflate 的 item_grade_card，避免高年级 80+ 门课反复解析 XML。 */
+    private final List<View> gradeRowPool = new ArrayList<>();
+
+    private static final class GradeRowHolder {
+        final View divider, bar;
+        final TextView tvIdx, tvName, tvMeta, tvScore;
+
+        GradeRowHolder(View row) {
+            divider = row.findViewById(R.id.grade_row_divider);
+            bar = row.findViewById(R.id.grade_color_bar);
+            tvIdx = row.findViewById(R.id.tv_grade_index);
+            tvName = row.findViewById(R.id.tv_grade_course_name);
+            tvMeta = row.findViewById(R.id.tv_grade_course_meta);
+            tvScore = row.findViewById(R.id.tv_grade_score_badge);
+            row.setTag(this);
+        }
+    }
+
+    private View acquireGradeRow(LayoutInflater inf, LinearLayout parent) {
+        if (!gradeRowPool.isEmpty()) {
+            return gradeRowPool.remove(gradeRowPool.size() - 1);
+        }
+        View row = inf.inflate(R.layout.item_grade_card, parent, false);
+        new GradeRowHolder(row);
+        return row;
+    }
+
     /** 本次打开时已经翻开的新成绩。 */
     private final java.util.Set<String> revealed = new java.util.HashSet<>();
 
@@ -289,6 +316,14 @@ public class GradesActivity extends AppCompatActivity {
         if (listCard != null) listCard.setVisibility(displayCourses.isEmpty() ? View.GONE : View.VISIBLE);
         renderSortBar();
         if (listBox == null) return;
+        for (int i = 0; i < listBox.getChildCount(); i++) {
+            View child = listBox.getChildAt(i);
+            if (child.getTag() instanceof GradeRowHolder) {
+                child.setOnClickListener(null);
+                child.setClickable(false);
+                gradeRowPool.add(child);
+            }
+        }
         listBox.removeAllViews();
 
         List<Grades.CourseGrade> sortedCourses = com.ecut.campus.data.GradeSort.sorted(displayCourses, sortMode);
@@ -298,14 +333,22 @@ public class GradesActivity extends AppCompatActivity {
         int totalShown = sortedCourses.size();
         for (Grades.CourseGrade cg : sortedCourses) {
             idx++;
-            View row = inf.inflate(R.layout.item_grade_card, listBox, false);
-            View divider = row.findViewById(R.id.grade_row_divider);
-            if (divider != null) divider.setVisibility(idx == totalShown ? View.GONE : View.VISIBLE);
-            View bar = row.findViewById(R.id.grade_color_bar);
-            TextView tvIdx = row.findViewById(R.id.tv_grade_index);
-            TextView tvName = row.findViewById(R.id.tv_grade_course_name);
-            TextView tvMeta = row.findViewById(R.id.tv_grade_course_meta);
-            TextView tvScore = row.findViewById(R.id.tv_grade_score_badge);
+            View row = acquireGradeRow(inf, listBox);
+            GradeRowHolder h = (GradeRowHolder) row.getTag();
+            if (h.divider != null) h.divider.setVisibility(idx == totalShown ? View.GONE : View.VISIBLE);
+            View bar = h.bar;
+            TextView tvIdx = h.tvIdx;
+            TextView tvName = h.tvName;
+            TextView tvMeta = h.tvMeta;
+            TextView tvScore = h.tvScore;
+            View scoreBox = (View) tvScore.getParent();
+            if (scoreBox != null) {
+                scoreBox.animate().cancel();
+                scoreBox.setRotationY(0f);
+                scoreBox.setScaleX(1f);
+                scoreBox.setScaleY(1f);
+                scoreBox.setAlpha(1f);
+            }
 
             tvIdx.setText(String.format(Locale.US, "%02d", idx));
             String cid = cg.code == null || cg.code.isEmpty() ? cg.name : cg.code;

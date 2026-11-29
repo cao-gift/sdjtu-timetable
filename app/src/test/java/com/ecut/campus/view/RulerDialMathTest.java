@@ -12,4 +12,12 @@ public class RulerDialMathTest {
         assertEquals(5, RulerDialView.snap(2f, 5, 180));
         assertEquals(180, RulerDialView.snap(200f, 5, 180));
     }
+
+    @Test
+    public void formatsIntegerAndScaledReadings() {
+        assertEquals("35", RulerDialView.formatReading(35, 1));
+        assertEquals("3.50", RulerDialView.formatReading(70, 20));
+        assertEquals("3.55", RulerDialView.formatReading(71, 20));
+        assertEquals("3.5", RulerDialView.formatScaleLabel(70, 20));
+    }
 }

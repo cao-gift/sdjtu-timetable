@@ -5,12 +5,17 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import com.ecut.campus.data.GradesStore;
+import com.ecut.campus.data.PlanProgress;
 import com.ecut.campus.data.SdjtuStudyFormat;
+import com.ecut.campus.data.TimetableStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -25,15 +30,20 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 培养方案页面的统计卡、学期刻度条与分类课程卡片渲染（从 SdjtuStudyActivity 拆出）。
+ * 培养方案页面的统计卡（含毕业学分进度条）、学期刻度条、修读状态筛选条与可复用分类课程卡片渲染。
  */
 final class SdjtuStudyPlanRenderer {
 
+    static final int STATUS_ALL = 0, STATUS_UNTAKEN = 1, STATUS_IN_PROGRESS = 2, STATUS_PASSED = 3;
+
     static final class CourseEntry {
         final String name, code, term, credit, hours, nature, kind, status;
+        final PlanProgress.Status progressStatus;
+        final String scoreLabel;
 
         CourseEntry(String name, String code, String term, String credit,
-                    String hours, String nature, String kind, String status) {
+                    String hours, String nature, String kind, String status,
+                    PlanProgress.Status progressStatus, String scoreLabel) {
             this.name = name;
             this.code = code;
             this.term = term;
@@ -42,6 +52,8 @@ final class SdjtuStudyPlanRenderer {
             this.nature = nature;
             this.kind = kind;
             this.status = status;
+            this.progressStatus = progressStatus;
+            this.scoreLabel = scoreLabel;
         }
     }
 
@@ -56,9 +68,19 @@ final class SdjtuStudyPlanRenderer {
     }
 
     private final Activity a;
+    private PlanProgress progressIndex;
 
     SdjtuStudyPlanRenderer(Activity a) {
         this.a = a;
+    }
+
+    void refreshLocalIndex() {
+        progressIndex = PlanProgress.index(GradesStore.load(a), TimetableStore.load(a));
+    }
+
+    private PlanProgress progress() {
+        if (progressIndex == null) refreshLocalIndex();
+        return progressIndex;
     }
 
     void renderHeroCard(LinearLayout heroCard, @Nullable JSONObject data, @Nullable JSONObject choiceData,
@@ -73,7 +95,7 @@ final class SdjtuStudyPlanRenderer {
         heroCard.setOnClickListener(null);
 
         JSONArray allCourses = data.optJSONArray("courses");
-        SdjtuStudyFormat.PlanStats stats = SdjtuStudyFormat.computePlanStats(allCourses);
+        PlanProgress.Summary summary = progress().summarize(allCourses);
 
         LinearLayout top = new LinearLayout(a);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -107,13 +129,52 @@ final class SdjtuStudyPlanRenderer {
         LinearLayout metrics = new LinearLayout(a);
         metrics.setOrientation(LinearLayout.HORIZONTAL);
         metrics.setPadding(0, dp(10), 0, dp(2));
-        metrics.addView(metricCol(String.valueOf(stats.courseCount), "总课程（门）"),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        metrics.addView(metricCol(SdjtuStudyFormat.formatCredit(stats.totalCredit), "总学分"),
-                new LinearLayout.LayoutParams(0, -2, 1f));
-        metrics.addView(metricCol(String.valueOf(stats.requiredCount), "必修课（门）"),
-                new LinearLayout.LayoutParams(0, -2, 1f));
+        if (summary.earnedCredits > 0 || summary.linkedLocalData) {
+            metrics.addView(metricCol(SdjtuStudyFormat.formatCredit(summary.earnedCredits), "已获学分"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            metrics.addView(metricCol(SdjtuStudyFormat.formatCredit(summary.totalCredits), "方案总学分"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            metrics.addView(metricCol(String.valueOf(summary.requiredCount), "必修课（门）"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+        } else {
+            metrics.addView(metricCol(String.valueOf(summary.totalCourses), "总课程（门）"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            metrics.addView(metricCol(SdjtuStudyFormat.formatCredit(summary.totalCredits), "总学分"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+            metrics.addView(metricCol(String.valueOf(summary.requiredCount), "必修课（门）"),
+                    new LinearLayout.LayoutParams(0, -2, 1f));
+        }
         heroCard.addView(metrics);
+
+        if (summary.totalCredits > 0 && (summary.earnedCredits > 0 || summary.inProgressCredits > 0)) {
+            FrameLayout track = new FrameLayout(a);
+            track.setBackgroundColor(G.HAIR);
+            View fill = new View(a);
+            fill.setBackgroundColor(G.OK);
+            track.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, dp(3));
+            tlp.topMargin = dp(10);
+            heroCard.addView(track, tlp);
+            final double ratio = summary.completionRatio();
+            track.post(() -> {
+                ViewGroup.LayoutParams flp = fill.getLayoutParams();
+                flp.width = Math.round(track.getWidth() * (float) ratio);
+                fill.setLayoutParams(flp);
+            });
+
+            int pct = (int) Math.round(ratio * 100.0);
+            StringBuilder progText = new StringBuilder();
+            progText.append("毕业学分进度 ").append(pct).append("%  ·  已通过 ").append(summary.passedCount).append(" 门");
+            if (summary.inProgressCount > 0) {
+                progText.append("  ·  修读中 ").append(summary.inProgressCount).append(" 门（")
+                        .append(SdjtuStudyFormat.formatCredit(summary.inProgressCredits)).append(" 学分）");
+            }
+            TextView progTv = text(11f, G.SUB);
+            progTv.setTypeface(Typeface.MONOSPACE);
+            progTv.setPadding(0, dp(6), 0, 0);
+            progTv.setText(progText.toString());
+            heroCard.addView(progTv);
+        }
     }
 
     private LinearLayout metricCol(String value, String caption) {
@@ -128,6 +189,48 @@ final class SdjtuStudyPlanRenderer {
         cap.setText(caption);
         col.addView(cap);
         return col;
+    }
+
+    /** 渲染培养方案修读状态筛选胶囊（全部 / 未修 / 修读中 / 已通过）。 */
+    void renderStatusFilterBar(LinearLayout bar, @Nullable JSONObject data, int selectedStatus,
+                               java.util.function.IntConsumer onSelect) {
+        bar.removeAllViews();
+        if (data == null) {
+            bar.setVisibility(View.GONE);
+            return;
+        }
+        PlanProgress.Summary s = progress().summarize(data.optJSONArray("courses"));
+        bar.setVisibility(View.VISIBLE);
+        String[] labels = {
+                "全部 (" + s.totalCourses + ")",
+                "未修 (" + s.untakenCount + ")",
+                "修读中 (" + s.inProgressCount + ")",
+                "已通过 (" + s.passedCount + ")"
+        };
+        int[] modes = {STATUS_ALL, STATUS_UNTAKEN, STATUS_IN_PROGRESS, STATUS_PASSED};
+        for (int i = 0; i < labels.length; i++) {
+            final int mode = modes[i];
+            boolean on = selectedStatus == mode;
+            TextView tv = new TextView(a);
+            tv.setText(labels[i]);
+            tv.setTextSize(12f);
+            tv.setTypeface(on ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) : Typeface.MONOSPACE);
+            tv.setTextColor(on ? G.ON_INK : G.SUB);
+            tv.setPadding(dp(11), dp(6), dp(11), dp(6));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(G.GLASS ? 16 : 5));
+            if (on) {
+                bg.setColor(G.INK);
+            } else {
+                bg.setColor(G.CARD);
+                bg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
+            }
+            tv.setBackground(bg);
+            tv.setOnClickListener(v -> onSelect.accept(mode));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd(dp(8));
+            bar.addView(tv, lp);
+        }
     }
 
     /** 渲染学期横向刻度条，返回校正后的 term。 */
@@ -187,9 +290,10 @@ final class SdjtuStudyPlanRenderer {
         return value.matches("[0-9]{1,2}") ? "第" + value + "学期" : value;
     }
 
-    RowsResult buildRows(@Nullable JSONObject data, String needle, String term) {
+    RowsResult buildRows(@Nullable JSONObject data, String needle, String term, int statusFilter) {
         List<SdjtuStudyActivity.Item> items = new ArrayList<>();
         JSONArray records = data == null ? null : data.optJSONArray("courses");
+        PlanProgress idxProgress = progress();
         Map<String, List<CourseEntry>> groups = new LinkedHashMap<>();
         Map<String, Double> groupCredits = new LinkedHashMap<>();
         int count = 0;
@@ -203,6 +307,13 @@ final class SdjtuStudyPlanRenderer {
             if (!needle.isEmpty() && !(name + " " + code).toLowerCase(Locale.ROOT).contains(needle)) continue;
             String sem = c.optString("term").trim();
             if (!term.isEmpty() && !term.equals(sem)) continue;
+
+            String rawStatus = c.optString("status").trim();
+            PlanProgress.CourseMatch match = idxProgress.match(code, name, rawStatus);
+            if (statusFilter == STATUS_PASSED && match.status != PlanProgress.Status.PASSED) continue;
+            if (statusFilter == STATUS_IN_PROGRESS && match.status != PlanProgress.Status.IN_PROGRESS) continue;
+            if (statusFilter == STATUS_UNTAKEN && (match.status == PlanProgress.Status.PASSED
+                    || match.status == PlanProgress.Status.IN_PROGRESS)) continue;
 
             String section = c.optString("system").trim();
             if (section.isEmpty()) section = c.optString("nature").trim();
@@ -218,7 +329,9 @@ final class SdjtuStudyPlanRenderer {
                     c.optString("hours").trim(),
                     c.optString("nature").trim(),
                     c.optString("kind").trim(),
-                    c.optString("status").trim());
+                    rawStatus,
+                    match.status,
+                    match.scoreLabel);
             groups.computeIfAbsent(section, k -> new ArrayList<>()).add(ce);
             groupCredits.put(section, groupCredits.getOrDefault(section, 0.0) + cr);
         }
@@ -264,101 +377,187 @@ final class SdjtuStudyPlanRenderer {
         return row;
     }
 
-    View bindCourseCard(SdjtuStudyActivity.Item item) {
-        CourseEntry c = item.course;
-        LinearLayout wrap = new LinearLayout(a);
-        wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(0, 0, 0, item.lastInCard ? dp(6) : 0);
+    /** 轻量 ViewHolder：复用培养方案课程卡片视图树，避免高年级 80+ 门课滚动时频繁 new View。 */
+    private static final class CourseHolder {
+        final LinearLayout wrap, box, tagRow, rightBox;
+        final GradientDrawable boxBg;
+        final View hair;
+        final TextView titleTv, metaTv, creditNumTv;
+        final TextView[] badgePool = new TextView[4];
+        final GradientDrawable[] badgeBgs = new GradientDrawable[4];
 
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
+        CourseHolder(Activity a, int dp16, int dp13, int dp12, int dp6, int dp4, int dp3, int dp7, int dp2) {
+            wrap = new LinearLayout(a);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+
+            box = new LinearLayout(a);
+            box.setOrientation(LinearLayout.VERTICAL);
+            boxBg = new GradientDrawable();
+            boxBg.setColor(G.CARD);
+            boxBg.setStroke(Math.max(1, dp2 / 2), G.CARD_STROKE);
+            box.setBackground(boxBg);
+
+            hair = new View(a);
+            hair.setBackgroundColor(G.LINE);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, 1);
+            hlp.setMargins(dp16, 0, dp16, 0);
+            box.addView(hair, hlp);
+
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp16, dp13, dp16, dp13);
+
+            LinearLayout left = new LinearLayout(a);
+            left.setOrientation(LinearLayout.VERTICAL);
+
+            titleTv = new TextView(a);
+            titleTv.setTextSize(15f);
+            titleTv.setTextColor(G.INK);
+            titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+            left.addView(titleTv);
+
+            metaTv = new TextView(a);
+            metaTv.setTextSize(12f);
+            metaTv.setTextColor(G.SUB);
+            metaTv.setTypeface(Typeface.MONOSPACE);
+            metaTv.setPadding(0, dp3, 0, 0);
+            left.addView(metaTv);
+
+            tagRow = new LinearLayout(a);
+            tagRow.setOrientation(LinearLayout.HORIZONTAL);
+            tagRow.setPadding(0, dp6, 0, 0);
+            for (int i = 0; i < badgePool.length; i++) {
+                TextView pill = new TextView(a);
+                pill.setTextSize(10.5f);
+                pill.setTypeface(Typeface.DEFAULT_BOLD);
+                pill.setPadding(dp7, dp2, dp7, dp2);
+                GradientDrawable pbg = new GradientDrawable();
+                pbg.setCornerRadius(dp4);
+                pill.setBackground(pbg);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+                plp.setMarginEnd(dp6);
+                tagRow.addView(pill, plp);
+                badgePool[i] = pill;
+                badgeBgs[i] = pbg;
+            }
+            left.addView(tagRow);
+
+            row.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            rightBox = new LinearLayout(a);
+            rightBox.setOrientation(LinearLayout.VERTICAL);
+            rightBox.setGravity(Gravity.END);
+            rightBox.setPadding(dp12, 0, 0, 0);
+            creditNumTv = new TextView(a);
+            creditNumTv.setTextSize(18f);
+            creditNumTv.setTextColor(G.INK);
+            creditNumTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            rightBox.addView(creditNumTv);
+            TextView crCap = new TextView(a);
+            crCap.setTextSize(10.5f);
+            crCap.setTextColor(G.MUTE);
+            crCap.setText("学分");
+            rightBox.addView(crCap);
+            row.addView(rightBox);
+
+            box.addView(row);
+            wrap.addView(box);
+            wrap.setTag(this);
+        }
+    }
+
+    View bindCourseCard(SdjtuStudyActivity.Item item, @Nullable View recycled) {
+        CourseHolder h;
+        if (recycled != null && recycled.getTag() instanceof CourseHolder) {
+            h = (CourseHolder) recycled.getTag();
+        } else {
+            h = new CourseHolder(a, dp(16), dp(13), dp(12), dp(6), dp(4), dp(3), dp(7), dp(2));
+        }
+
+        CourseEntry c = item.course;
+        h.wrap.setPadding(0, 0, 0, item.lastInCard ? dp(6) : 0);
+
         float rad = dp(G.CARD_RADIUS);
         float topR = item.firstInCard ? rad : 0f;
         float botR = item.lastInCard ? rad : 0f;
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(G.CARD);
-        bg.setCornerRadii(new float[]{topR, topR, topR, topR, botR, botR, botR, botR});
-        bg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
-        box.setBackground(bg);
+        h.boxBg.setColor(G.CARD);
+        h.boxBg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
+        h.boxBg.setCornerRadii(new float[]{topR, topR, topR, topR, botR, botR, botR, botR});
+        h.hair.setVisibility(item.firstInCard ? View.GONE : View.VISIBLE);
 
-        if (!item.firstInCard) {
-            View hair = new View(a);
-            hair.setBackgroundColor(G.LINE);
-            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, 1);
-            hlp.setMargins(dp(16), 0, dp(16), 0);
-            box.addView(hair, hlp);
-        }
-
-        LinearLayout row = new LinearLayout(a);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(13), dp(16), dp(13));
-
-        LinearLayout left = new LinearLayout(a);
-        left.setOrientation(LinearLayout.VERTICAL);
-
-        TextView titleTv = text(15, G.INK);
-        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
-        titleTv.setText(c.name);
-        left.addView(titleTv);
+        h.titleTv.setText(c.name);
 
         List<String> metaParts = new ArrayList<>();
         if (!c.code.isEmpty()) metaParts.add(c.code);
         if (!c.term.isEmpty()) metaParts.add(c.term);
         if (!c.hours.isEmpty()) metaParts.add(c.hours + " 学时");
-        if (!metaParts.isEmpty()) {
-            TextView metaTv = text(12, G.SUB);
-            metaTv.setTypeface(Typeface.MONOSPACE);
-            metaTv.setPadding(0, dp(3), 0, 0);
-            metaTv.setText(android.text.TextUtils.join(" · ", metaParts));
-            left.addView(metaTv);
+        if (metaParts.isEmpty()) {
+            h.metaTv.setVisibility(View.GONE);
+        } else {
+            h.metaTv.setVisibility(View.VISIBLE);
+            h.metaTv.setText(android.text.TextUtils.join(" · ", metaParts));
         }
 
-        List<String> badges = new ArrayList<>();
-        if (!c.nature.isEmpty()) badges.add(c.nature);
-        if (!c.kind.isEmpty() && !c.kind.equals(c.nature)) badges.add(c.kind);
-        if (!c.status.isEmpty()) badges.add(c.status);
-        if (!badges.isEmpty()) {
-            LinearLayout tagRow = new LinearLayout(a);
-            tagRow.setOrientation(LinearLayout.HORIZONTAL);
-            tagRow.setPadding(0, dp(6), 0, 0);
-            for (String b : badges) {
-                boolean done = b.contains("已修") || b.contains("通过");
-                TextView pill = text(10.5f, done ? SdjtuStudyRoomsRenderer.freeChipFg() : G.SUB);
-                pill.setTypeface(Typeface.DEFAULT_BOLD);
-                pill.setPadding(dp(7), dp(2), dp(7), dp(2));
-                GradientDrawable pbg = new GradientDrawable();
-                pbg.setCornerRadius(dp(4));
-                pbg.setColor(done ? SdjtuStudyRoomsRenderer.freeChipBg() : G.CHIP);
-                pill.setBackground(pbg);
-                pill.setText(b);
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-                plp.setMarginEnd(dp(6));
-                tagRow.addView(pill, plp);
+        // 组装标签：修读状态（联动成绩与课表）优先放首位，再跟课程性质与类别
+        List<String> badgeTexts = new ArrayList<>(4);
+        List<Integer> badgeBgColors = new ArrayList<>(4);
+        List<Integer> badgeFgColors = new ArrayList<>(4);
+
+        if (c.progressStatus == PlanProgress.Status.PASSED) {
+            String lbl = c.scoreLabel.isEmpty() || "已通过".equals(c.scoreLabel)
+                    ? "已通过" : "已通过 · " + c.scoreLabel;
+            badgeTexts.add(lbl);
+            badgeBgColors.add(SdjtuStudyRoomsRenderer.freeChipBg());
+            badgeFgColors.add(SdjtuStudyRoomsRenderer.freeChipFg());
+        } else if (c.progressStatus == PlanProgress.Status.IN_PROGRESS) {
+            badgeTexts.add("修读中");
+            badgeBgColors.add(G.INK);
+            badgeFgColors.add(G.ON_INK);
+        } else if (c.progressStatus == PlanProgress.Status.FAILED) {
+            badgeTexts.add(c.scoreLabel.isEmpty() ? "未通过" : "未通过 · " + c.scoreLabel);
+            badgeBgColors.add(SdjtuStudyRoomsRenderer.warnChipBg());
+            badgeFgColors.add(SdjtuStudyRoomsRenderer.warnChipFg());
+        } else if (!c.status.isEmpty()) {
+            badgeTexts.add(c.status);
+            badgeBgColors.add(G.CHIP);
+            badgeFgColors.add(G.SUB);
+        }
+
+        if (!c.nature.isEmpty() && badgeTexts.size() < h.badgePool.length) {
+            badgeTexts.add(c.nature);
+            badgeBgColors.add(G.CHIP);
+            badgeFgColors.add(G.SUB);
+        }
+        if (!c.kind.isEmpty() && !c.kind.equals(c.nature) && badgeTexts.size() < h.badgePool.length) {
+            badgeTexts.add(c.kind);
+            badgeBgColors.add(G.CHIP);
+            badgeFgColors.add(G.SUB);
+        }
+
+        if (badgeTexts.isEmpty()) {
+            h.tagRow.setVisibility(View.GONE);
+        } else {
+            h.tagRow.setVisibility(View.VISIBLE);
+            for (int i = 0; i < h.badgePool.length; i++) {
+                if (i < badgeTexts.size()) {
+                    h.badgePool[i].setVisibility(View.VISIBLE);
+                    h.badgePool[i].setText(badgeTexts.get(i));
+                    h.badgePool[i].setTextColor(badgeFgColors.get(i));
+                    h.badgeBgs[i].setColor(badgeBgColors.get(i));
+                } else {
+                    h.badgePool[i].setVisibility(View.GONE);
+                }
             }
-            left.addView(tagRow);
         }
 
-        row.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        if (!c.credit.isEmpty()) {
-            LinearLayout right = new LinearLayout(a);
-            right.setOrientation(LinearLayout.VERTICAL);
-            right.setGravity(Gravity.END);
-            right.setPadding(dp(12), 0, 0, 0);
-            TextView crNum = text(18, G.INK);
-            crNum.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-            crNum.setText(c.credit);
-            right.addView(crNum);
-            TextView crCap = text(10.5f, G.MUTE);
-            crCap.setText("学分");
-            right.addView(crCap);
-            row.addView(right);
+        if (c.credit.isEmpty()) {
+            h.rightBox.setVisibility(View.GONE);
+        } else {
+            h.rightBox.setVisibility(View.VISIBLE);
+            h.creditNumTv.setText(c.credit);
         }
-
-        box.addView(row);
-        wrap.addView(box);
-        return wrap;
+        return h.wrap;
     }
 
     private TextView text(float sp, int color) {

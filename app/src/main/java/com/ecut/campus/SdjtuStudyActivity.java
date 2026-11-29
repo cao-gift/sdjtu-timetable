@@ -50,6 +50,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     private long syncedAt;
     private String notice = "", term = "";
     private String selectedPeriodFilter = "";
+    private int planStatusFilter = SdjtuStudyPlanRenderer.STATUS_ALL;
     private boolean freeOnly = true;
     private boolean needsLogin, awaitingLogin, allowLoginPrompt, failed;
     private boolean canLocate;
@@ -58,7 +59,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     private SessionBanner banner;
     private EditText search;
     private TextView message, tally, filterToggleBtn;
-    private LinearLayout heroCard, periodBarBox, termBarBox, filters, emptyBox;
+    private LinearLayout heroCard, periodBarBox, termBarBox, planStatusBarBox, filters, emptyBox;
     private TextView emptyTitle, emptySub, emptyAction;
     private com.ecut.campus.view.GaugeSkeletonView skeleton;
     private final Results adapter = new Results();
@@ -97,6 +98,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
 
         if (saved != null) {
             selectedPeriodFilter = saved.getString("selectedPeriodFilter", "");
+            planStatusFilter = saved.getInt("planStatusFilter", SdjtuStudyPlanRenderer.STATUS_ALL);
             freeOnly = saved.getBoolean("freeOnly", true);
             term = saved.getString("term", "");
             needsLogin = saved.getBoolean("needsLogin");
@@ -118,6 +120,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();
         if (Prefs.hasPortalSession(this) && !Prefs.sessionExpired(this)) needsLogin = false;
+        if (planRenderer != null) planRenderer.refreshLocalIndex();
         if (banner != null) render();
     }
 
@@ -195,6 +198,15 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         termBarBox.setPadding(0, dp(2), 0, dp(8));
         termScroll.addView(termBarBox);
         header.addView(termScroll, new LinearLayout.LayoutParams(-1, -2));
+
+        HorizontalScrollView statusScroll = new HorizontalScrollView(this);
+        statusScroll.setHorizontalScrollBarEnabled(false);
+        statusScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        planStatusBarBox = new LinearLayout(this);
+        planStatusBarBox.setOrientation(LinearLayout.HORIZONTAL);
+        planStatusBarBox.setPadding(0, dp(2), 0, dp(8));
+        statusScroll.addView(planStatusBarBox);
+        header.addView(statusScroll, new LinearLayout.LayoutParams(-1, -2));
 
         filters = new LinearLayout(this);
         filters.setGravity(Gravity.CENTER_VERTICAL);
@@ -453,12 +465,11 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
             labels.add(item.optString("label"));
             values.add(item.optString("value"));
         }
-        new AlertDialog.Builder(this).setTitle("选择培养方案")
-                .setSingleChoiceItems(labels.toArray(new String[0]), values.indexOf(request.optString("planChoice")), (d, i) -> {
-                    d.dismiss();
+        GaugeDialog.pickList(this, "PLAN · 培养方案", "选择培养方案",
+                labels.toArray(new String[0]), values.indexOf(request.optString("planChoice")), i -> {
                     put(request, "planChoice", values.get(i));
                     startSync();
-                }).setNegativeButton("取消", null).show();
+                });
     }
 
     private void render() {
@@ -485,6 +496,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                     },
                     this::openRoomConditionPicker);
             termBarBox.setVisibility(View.GONE);
+            if (planStatusBarBox != null) planStatusBarBox.setVisibility(View.GONE);
             selectedPeriodFilter = roomsRenderer.renderPeriodBar(periodBarBox, data, selectedPeriodFilter, val -> {
                 selectedPeriodFilter = val;
                 render();
@@ -496,6 +508,12 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                 term = val;
                 render();
             });
+            if (planStatusBarBox != null) {
+                planRenderer.renderStatusFilterBar(planStatusBarBox, data, planStatusFilter, mode -> {
+                    planStatusFilter = mode;
+                    render();
+                });
+            }
         }
 
         filters.setVisibility(data != null ? View.VISIBLE : View.GONE);
@@ -551,7 +569,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
             tally.setVisibility(data == null ? View.GONE : View.VISIBLE);
             adapter.items = res.items;
         } else {
-            SdjtuStudyPlanRenderer.RowsResult res = planRenderer.buildRows(data, needle, term);
+            SdjtuStudyPlanRenderer.RowsResult res = planRenderer.buildRows(data, needle, term, planStatusFilter);
             tally.setText(res.tallyText);
             tally.setVisibility(data == null ? View.GONE : View.VISIBLE);
             adapter.items = res.items;
@@ -611,7 +629,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
             Item item = getItem(position);
             if (item.type == Item.TYPE_GROUP) return planRenderer.bindGroupRow(item, recycled);
             if (item.type == Item.TYPE_ROOM) return roomsRenderer.bindRoomCard(item, selectedPeriodFilter);
-            return planRenderer.bindCourseCard(item);
+            return planRenderer.bindCourseCard(item, recycled);
         }
     }
 
@@ -658,6 +676,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("selectedPeriodFilter", selectedPeriodFilter);
+        out.putInt("planStatusFilter", planStatusFilter);
         out.putBoolean("freeOnly", freeOnly);
         out.putString("term", term);
         out.putBoolean("roomPicker", roomDialog != null);

@@ -189,11 +189,10 @@ final class SettingsTab {
 
         View clearDataBtn = settingsFragment.findViewById(R.id.btn_clear_local_data);
         if (clearDataBtn != null) {
-            clearDataBtn.setOnClickListener(v -> new AlertDialog.Builder(a)
-                    .setTitle("清空本地数据")
-                    .setMessage("将清空课表、成绩、空教室查询结果、培养方案、考试安排、作业待办与上课时间配置，并删除本机保存的自动登录账号密码。清空后无法恢复。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("清空", (d, w) -> {
+            clearDataBtn.setOnClickListener(v -> GaugeDialog.confirm(a,
+                    "DANGER · 清空数据", "清空本地数据",
+                    "将清空课表、成绩、空教室查询结果、培养方案、考试安排、作业待办与上课时间配置，并删除本机保存的自动登录账号密码。清空后无法恢复。",
+                    "清空", true, () -> {
                         boolean credentialsCleared = SdjtuCredentials.clear(a);
                         TimetableStore.clear(a);
                         GradesStore.clear(a);
@@ -216,8 +215,7 @@ final class SettingsTab {
                         refresh();
                         Toast.makeText(a, credentialsCleared ? "本地数据已清空" : "已清空教务数据并停用自动登录，凭据清除失败",
                                 Toast.LENGTH_LONG).show();
-                    })
-                    .show());
+                    }));
         }
     }
 
@@ -330,25 +328,20 @@ final class SettingsTab {
             labels[i] = all[i].displayLabel();
             if (all[i].id.equals(curId)) checked = i;
         }
-        new AlertDialog.Builder(a)
-                .setTitle("选择下雨预报校区")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    com.ecut.campus.data.RainForecast.Campus chosen = all[which];
-                    boolean changed = !chosen.id.equals(Prefs.rainCampus(a));
-                    Prefs.setRainCampus(a, chosen.id);
-                    Prefs.syncStudyRoomFromRainCampus(a, chosen);
-                    if (!Prefs.rainHint(a)) {
-                        Prefs.setRainHint(a, true);
-                        rainSw.setChecked(true);
-                    }
-                    if (changed) RainWeather.clearCache(a);
-                    renderRainHintSub();
-                    RainWeather.refreshIfNeeded(a, true, a::refreshTimetableTab);
-                    Toast.makeText(a, "已切换为" + chosen.name + "天气", Toast.LENGTH_SHORT).show();
-                    d.dismiss();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        GaugeDialog.pickList(a, "WEATHER · 校区预报", "选择下雨预报校区", labels, checked, which -> {
+            com.ecut.campus.data.RainForecast.Campus chosen = all[which];
+            boolean changed = !chosen.id.equals(Prefs.rainCampus(a));
+            Prefs.setRainCampus(a, chosen.id);
+            Prefs.syncStudyRoomFromRainCampus(a, chosen);
+            if (!Prefs.rainHint(a)) {
+                Prefs.setRainHint(a, true);
+                rainSw.setChecked(true);
+            }
+            if (changed) RainWeather.clearCache(a);
+            renderRainHintSub();
+            RainWeather.refreshIfNeeded(a, true, a::refreshTimetableTab);
+            Toast.makeText(a, "已切换为" + chosen.name + "天气", Toast.LENGTH_SHORT).show();
+        });
     }
 
     void refresh() {
@@ -525,7 +518,11 @@ final class SettingsTab {
 
     private static final int[] REMIND_LEADS = {5, 10, 15, 20};
 
-    // ===== 桌面组件：一键添加 + 自选背景 =====
+    private com.ecut.campus.view.RulerDialView widgetMaskDial;
+    private android.graphics.Bitmap widgetPreviewPhoto;
+    private long widgetPreviewPhotoMtime = -1L;
+
+    // ===== 桌面组件：一键添加 + 实时预览 + 刻度遮罩 =====
     private void bindWidget() {
         View pin = settingsFragment.findViewById(R.id.row_widget_pin);
         if (pin != null) pin.setOnClickListener(v -> PinWidgetActivity.choose(a));
@@ -534,30 +531,181 @@ final class SettingsTab {
         View reset = settingsFragment.findViewById(R.id.btn_widget_bg_reset);
         if (reset != null) reset.setOnClickListener(v -> {
             WidgetBg.clear(a, true);
+            clearPreviewBitmap();
             ClassWidget.updateAll(a.getApplicationContext());
             renderWidgetBg();
             Toast.makeText(a, "组件背景已恢复默认", Toast.LENGTH_SHORT).show();
         });
-        android.widget.SeekBar seek = settingsFragment.findViewById(R.id.seek_widget_mask);
-        if (seek != null) {
-            seek.setProgress(Prefs.widgetMask(a));
-            seek.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-                @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
-                    TextView tv = settingsFragment.findViewById(R.id.tv_widget_mask);
-                    if (tv != null) tv.setText(p + "%");
-                }
-                @Override public void onStartTrackingTouch(android.widget.SeekBar b) {}
-                @Override public void onStopTrackingTouch(android.widget.SeekBar b) {
-                    Prefs.setWidgetMask(a, b.getProgress());
-                    ClassWidget.updateAll(a.getApplicationContext()); // 松手就刷新桌面上的小组件
-                    renderWidgetBg();
-                }
+        android.widget.FrameLayout dialHost = settingsFragment.findViewById(R.id.container_widget_mask_dial);
+        if (dialHost != null) {
+            dialHost.removeAllViews();
+            widgetMaskDial = new com.ecut.campus.view.RulerDialView(a);
+            widgetMaskDial.setCompact(true);
+            widgetMaskDial.configureScaled(0, 85, Prefs.widgetMask(a), 1, 5, 10, "%");
+            widgetMaskDial.setOnValueChanged(p -> {
+                TextView tv = settingsFragment.findViewById(R.id.tv_widget_mask);
+                if (tv != null) tv.setText(p + "%");
+                renderWidgetPreview(p);
             });
+            widgetMaskDial.setOnValueSettled(p -> {
+                Prefs.setWidgetMask(a, p);
+                ClassWidget.updateAll(a.getApplicationContext()); // 松手就刷新桌面上的小组件
+                renderWidgetBg();
+            });
+            dialHost.addView(widgetMaskDial, new ViewGroup.LayoutParams(-1, -2));
         }
         renderWidgetBg();
     }
 
-    /** 组件背景一栏：分段（默认 / 选一张图片）、遮罩滑杆、按图亮度给的提示。 */
+    private void clearPreviewBitmap() {
+        if (widgetPreviewPhoto != null && !widgetPreviewPhoto.isRecycled()) {
+            widgetPreviewPhoto.recycle();
+        }
+        widgetPreviewPhoto = null;
+        widgetPreviewPhotoMtime = -1L;
+    }
+
+    /** 实时 1:1 渲染设置页内嵌的桌面小组件预览卡（拖动遮罩刻度时实时反映背景与文字对比度）。 */
+    private void renderWidgetPreview(int maskPercent) {
+        android.widget.FrameLayout host = settingsFragment.findViewById(R.id.box_widget_live_preview);
+        if (host == null) return;
+        host.removeAllViews();
+
+        float d = a.getResources().getDisplayMetrics().density;
+        boolean img = WidgetBg.active(a);
+        int theme = ClassWidget.theme(a);
+        boolean night = ClassWidget.isNight(a, theme);
+        float radius = (G.GLASS ? 20f : 12f) * d;
+
+        android.widget.FrameLayout card = new android.widget.FrameLayout(a);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(radius);
+        int baseColor = G.GLASS
+                ? (night ? 0xB8171716 : 0xCCF8F7F3)
+                : (night ? 0xFF171716 : 0xFFF8F7F3);
+        cardBg.setColor(baseColor);
+        cardBg.setStroke(Math.max(1, Math.round(d)), night ? 0x26FFFFFF : 0x1A000000);
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        boolean darkText = !night;
+        if (img) {
+            java.io.File f = WidgetBg.file(a);
+            long mt = f.lastModified();
+            if (widgetPreviewPhoto == null || widgetPreviewPhoto.isRecycled() || mt != widgetPreviewPhotoMtime) {
+                clearPreviewBitmap();
+                widgetPreviewPhoto = WidgetBg.loadSource(a, Math.round(280 * d), Math.round(156 * d));
+                widgetPreviewPhotoMtime = mt;
+            }
+            if (widgetPreviewPhoto != null) {
+                android.widget.ImageView bgIv = new android.widget.ImageView(a);
+                bgIv.setImageBitmap(widgetPreviewPhoto);
+                bgIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                card.addView(bgIv, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+                int maskColor = WidgetBg.maskColor(night);
+                View maskView = new View(a);
+                int alpha = Math.round(255 * (float) com.ecut.campus.data.WidgetLook.maskAlpha(maskPercent));
+                maskView.setBackgroundColor(maskColor | (alpha << 24));
+                card.addView(maskView, new android.widget.FrameLayout.LayoutParams(-1, -1));
+
+                double hg = WidgetBg.headerGray(widgetPreviewPhoto, 280, 156);
+                darkText = com.ecut.campus.data.WidgetLook.darkText(
+                        hg, com.ecut.campus.data.WidgetLook.gray(maskColor), maskPercent);
+            }
+        }
+
+        int ink = darkText ? ClassWidget.INK_ON_LIGHT : ClassWidget.INK_ON_DARK;
+        int sub = darkText ? ClassWidget.SUB_ON_LIGHT : ClassWidget.SUB_ON_DARK;
+        int accent = darkText ? ClassWidget.ACCENT_ON_LIGHT : ClassWidget.ACCENT_ON_DARK;
+
+        LinearLayout inner = new LinearLayout(a);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(Math.round(14 * d), Math.round(12 * d), Math.round(14 * d), Math.round(12 * d));
+
+        LinearLayout head = new LinearLayout(a);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView headTitle = new TextView(a);
+        headTitle.setTextSize(14f);
+        headTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        headTitle.setTextColor(ink);
+        TextView headTag = new TextView(a);
+        headTag.setTextSize(10.5f);
+        headTag.setTypeface(Typeface.MONOSPACE);
+        headTag.setTextColor(sub);
+
+        com.ecut.campus.data.WidgetDay.Card wd = ClassWidget.card(a, System.currentTimeMillis(), 2, com.ecut.campus.data.WidgetDay.WIDE);
+        String previewTitle = (wd != null && wd.title != null && !wd.title.isEmpty())
+                ? wd.title : "今日周二，还有 2 门课要上";
+        headTitle.setText(previewTitle);
+        headTag.setText(img ? "PREVIEW · 遮罩 " + maskPercent + "%" : "PREVIEW · 实时预览");
+        head.addView(headTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        head.addView(headTag);
+        inner.addView(head);
+
+        TextView dateTv = new TextView(a);
+        dateTv.setText(wd != null && wd.sub != null && !wd.sub.isEmpty() ? wd.sub : "第 14 周 · 11月29日");
+        dateTv.setTextSize(11f);
+        dateTv.setTypeface(Typeface.MONOSPACE);
+        dateTv.setTextColor(sub);
+        dateTv.setPadding(0, Math.round(2 * d), 0, Math.round(8 * d));
+        inner.addView(dateTv);
+
+        // 两条实时或示例课程条（严格按 DESIGN.md 仅用通识课名）
+        java.util.List<String[]> rows = new java.util.ArrayList<>();
+        if (wd != null && !wd.chips.isEmpty()) {
+            for (int i = 0; i < Math.min(2, wd.chips.size()); i++) {
+                com.ecut.campus.data.WidgetDay.Chip r = wd.chips.get(i);
+                rows.add(new String[]{r.name, r.line, String.valueOf(r.colorIndex)});
+            }
+        } else {
+            rows.add(new String[]{"高等数学 A", "08:30–10:05 · 1号楼 203", "0"});
+            rows.add(new String[]{"大学英语", "10:25–12:00 · 2号楼 401", "2"});
+        }
+        int chipAlpha = img ? Math.max(175, Math.min(242, 165 + maskPercent)) : 255;
+        for (int i = 0; i < rows.size(); i++) {
+            String[] r = rows.get(i);
+            int cIdx = 0;
+            try { cIdx = Math.abs(Integer.parseInt(r[2])) % TimetableView.PALETTE_BG.length; } catch (Exception ignored) {}
+            LinearLayout chip = new LinearLayout(a);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            chip.setPadding(Math.round(10 * d), Math.round(6 * d), Math.round(10 * d), Math.round(6 * d));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setCornerRadius(Math.round(8 * d));
+            int chipFill = night ? TimetableView.PALETTE_BG[cIdx] : TimetableView.PALETTE_BG[cIdx];
+            cbg.setColor(G.alpha(chipFill, chipAlpha));
+            chip.setBackground(cbg);
+
+            TextView cn = new TextView(a);
+            cn.setText(r[0]);
+            cn.setTextSize(12.5f);
+            cn.setTypeface(Typeface.DEFAULT_BOLD);
+            cn.setTextColor(TimetableView.PALETTE_FG[cIdx]);
+            cn.setSingleLine(true);
+            cn.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            chip.addView(cn, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView cd = new TextView(a);
+            cd.setText(r[1]);
+            cd.setTextSize(10.5f);
+            cd.setTypeface(Typeface.MONOSPACE);
+            cd.setTextColor(i == 0 ? accent : TimetableView.PALETTE_FG[cIdx]);
+            cd.setSingleLine(true);
+            cd.setPadding(Math.round(8 * d), 0, 0, 0);
+            chip.addView(cd);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) clp.topMargin = Math.round(6 * d);
+            inner.addView(chip, clp);
+        }
+
+        card.addView(inner, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        host.addView(card, new android.widget.FrameLayout.LayoutParams(-1, -1));
+    }
+
+    /** 组件背景一栏：实时预览卡、分段（默认 / 选一张图片）、刻度遮罩尺、按图亮度给的提示。 */
     void renderWidgetBg() {
         boolean img = WidgetBg.active(a);
         int mask = Prefs.widgetMask(a);
@@ -566,18 +714,19 @@ final class SettingsTab {
                 WidgetBg.pick(a); // 已经有图时再点也能换一张
             } else if (WidgetBg.active(a)) {
                 WidgetBg.clear(a, false);
+                clearPreviewBitmap();
                 ClassWidget.updateAll(a.getApplicationContext());
                 renderWidgetBg();
             }
         });
         View box = settingsFragment.findViewById(R.id.box_widget_mask);
         if (box != null) box.setVisibility(img ? View.VISIBLE : View.GONE);
-        android.widget.SeekBar seek = settingsFragment.findViewById(R.id.seek_widget_mask);
-        if (seek != null && seek.getProgress() != mask) seek.setProgress(mask);
+        if (widgetMaskDial != null) widgetMaskDial.setValueQuiet(mask);
         TextView mtv = settingsFragment.findViewById(R.id.tv_widget_mask);
         if (mtv != null) mtv.setText(mask + "%");
         TextView sub = settingsFragment.findViewById(R.id.tv_widget_bg_sub);
         if (sub != null) sub.setText(img ? "自选图片 · 遮罩 " + mask + "%" : "默认纸色，随深浅色切换");
+        renderWidgetPreview(mask);
         TextView hint = settingsFragment.findViewById(R.id.tv_widget_bg_hint);
         if (hint != null && img) {
             double g = WidgetBg.headerGray(a);
@@ -593,8 +742,8 @@ final class SettingsTab {
         TextView pinSub = settingsFragment.findViewById(R.id.tv_widget_pin_sub);
         if (pinSub != null) {
             int n = ClassWidget.placedCount(a);
-            pinSub.setText(n > 0 ? "已添加 " + n + " 个 · 课表 / 倒计时 / 进度条"
-                    : "今日课程 · 2×2 倒计时 · 4×1 进度条");
+            pinSub.setText(n > 0 ? "已添加 " + n + " 个 · 今日 / 整周 / 倒计时 / 进度条"
+                    : "今日课程 · 4×4 周课表 · 2×2 倒计时 · 4×1 进度条");
         }
         TextView allowSub = settingsFragment.findViewById(R.id.tv_widget_bg_allow_sub);
         if (allowSub != null) allowSub.setText(BgAllow.status(a));
@@ -645,15 +794,11 @@ final class SettingsTab {
                 items[i] = "提前 " + REMIND_LEADS[i] + " 分钟";
                 if (REMIND_LEADS[i] == Prefs.classRemindLead(a)) checked = i;
             }
-            new AlertDialog.Builder(a).setTitle("上课前多久提醒")
-                    .setSingleChoiceItems(items, checked, (d, w) -> {
-                        Prefs.setClassRemindLead(a, REMIND_LEADS[w]);
-                        ClassReminder.reschedule(a);
-                        label.run();
-                        d.dismiss();
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
+            GaugeDialog.pickList(a, "REMIND · 课前提醒", "上课前多久提醒", items, checked, w -> {
+                Prefs.setClassRemindLead(a, REMIND_LEADS[w]);
+                ClassReminder.reschedule(a);
+                label.run();
+            });
         });
     }
     // ===== 1.2.7：通知栏常驻「下一节课」（默认关） =====

@@ -87,23 +87,21 @@ public class ClassmatesActivity extends AppCompatActivity {
         et.setHint("例如：小董");
         et.setBackgroundResource(R.drawable.bg_gauge_input);
         LinearLayout box = Ui.dialogBox(this, et, Ui.dp(this, 46));
-        new AlertDialog.Builder(this).setTitle("分享时显示的名字").setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> {
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 14));
+        GaugeDialog.sheet(this, "PROFILE · 昵称", "分享时显示的名字", null, box,
+                "保存", () -> {
                     Prefs.setShareName(this, et.getText().toString().trim());
                     render();
-                }).show();
+                }, "取消", null, null);
     }
 
     private void scan() {
-        new AlertDialog.Builder(this)
-                .setTitle("识别同学二维码")
-                .setItems(new String[]{"拍照识别（调用系统相机）", "从相册选择二维码图片"}, (d, which) -> {
+        GaugeDialog.pickList(this, "QR · 识别二维码", "识别同学二维码",
+                new String[]{"拍照识别（调用系统相机）", "从相册选择二维码图片"},
+                -1, which -> {
                     if (which == 0) captureQrPhoto();
                     else pickQrPhoto();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     private void pickQrPhoto() {
@@ -183,10 +181,9 @@ public class ClassmatesActivity extends AppCompatActivity {
         et.setMinLines(3);
         et.setBackgroundResource(R.drawable.bg_gauge_input);
         LinearLayout box = Ui.dialogBox(this, et, -2);
-        new AlertDialog.Builder(this).setTitle("粘贴分享码").setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> importText(et.getText().toString()))
-                .show();
+        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 14));
+        GaugeDialog.sheet(this, "SHARE CODE · 粘贴导入", "粘贴分享码", null, box,
+                "导入", () -> importText(et.getText().toString()), "取消", null, null);
     }
 
     private void importText(String text) {
@@ -213,11 +210,10 @@ public class ClassmatesActivity extends AppCompatActivity {
             sb.append("第").append(i).append("节  ").append(theirs.rangeLabel(i));
             if (i < n) sb.append('\n');
         }
-        new AlertDialog.Builder(this)
-                .setTitle("「" + f.name + "」的上课时间和你的不一样")
-                .setMessage("要换成 TA 的吗？同校同学一般一样，换了以后课表、提醒都按这个时间。\n\n" + sb)
-                .setNegativeButton("不用", null)
-                .setPositiveButton("用 TA 的", (d, w) -> {
+        GaugeDialog.confirm(this, "SCHEDULE · 上课时间",
+                "「" + f.name + "」的上课时间和你的不一样",
+                "要换成 TA 的吗？同校同学一般一样，换了以后课表、提醒都按这个时间。\n\n" + sb,
+                "用 TA 的", false, () -> {
                     // 我的课表用到的节次比 TA 多时，补够节数，免得课被藏起来
                     theirs.ensureCovers(ScheduleSettings.maxSectionUsed(
                             com.ecut.campus.data.TimetableStore.load(this)));
@@ -226,34 +222,31 @@ public class ClassmatesActivity extends AppCompatActivity {
                         ClassReminder.reschedule(this);
                         ClassWidget.updateAll(this);
                     }
-                })
-                .show();
+                });
     }
 
     private void manage(FriendStore.Friend f, android.view.View anchor) {
         new GaugeMenu(this).add("改名").divider().add("删除")
                 .show(anchor, t -> {
                     if ("删除".equals(t)) {
-                        new AlertDialog.Builder(this).setTitle("删除「" + f.name + "」？")
-                                .setMessage("只会删掉你手机上的这份课表。")
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("删除", (d, w) -> {
+                        GaugeDialog.confirm(this, "DELETE · 删除同学", "删除「" + f.name + "」？",
+                                "只会删掉你手机上的这份课表。", "删除", true, () -> {
                                     FriendStore.remove(this, f.id);
                                     render();
-                                }).show();
+                                });
                     } else {
                         EditText et = new EditText(this);
                         et.setText(f.name);
                         et.setSingleLine(true);
                         et.setBackgroundResource(R.drawable.bg_gauge_input);
                         LinearLayout box = Ui.dialogBox(this, et, Ui.dp(this, 46));
-                        new AlertDialog.Builder(this).setTitle("改名").setView(box)
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("保存", (d, w) -> {
+                        box.setPadding(Ui.dp(this, 20), Ui.dp(this, 4), Ui.dp(this, 20), Ui.dp(this, 14));
+                        GaugeDialog.sheet(this, "RENAME · 备注名", "改名", null, box,
+                                "保存", () -> {
                                     String n = et.getText().toString().trim();
                                     if (!n.isEmpty()) FriendStore.rename(this, f.id, n);
                                     render();
-                                }).show();
+                                }, "取消", null, null);
                     }
                 });
     }

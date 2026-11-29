@@ -56,23 +56,22 @@ public final class PinWidgetActivity extends AppCompatActivity {
         return new Intent(c, PinWidgetActivity.class);
     }
 
-    /** 设置里的按钮：让用户选择要添加的小组件样式（今日课程 / 2×2 倒计时 / 4×1 进度条）。 */
+    /** 设置里的按钮：让用户选择要添加的小组件样式（今日课程 / 4×4 周课表网格 / 2×2 倒计时 / 4×1 进度条）。 */
     static void choose(android.app.Activity a) {
-        new androidx.appcompat.app.AlertDialog.Builder(a)
-                .setTitle("选择要添加的桌面组件")
-                .setItems(new String[]{
+        GaugeDialog.pickList(a, "WIDGET · 桌面小组件", "选择要添加的桌面组件",
+                new String[]{
                         "今日课程（4×2，可缩 2×2）",
+                        "本周课表网格（4×4，可缩 4×3）",
                         "下一节课倒计时（2×2）",
                         "今日进度条（4×1）"
-                }, (d, which) -> {
+                }, -1, which -> {
                     Intent i = intent(a);
-                    if (which == 1) i.putExtra(EXTRA_WIDGET, "countdown");
-                    else if (which == 2) i.putExtra(EXTRA_WIDGET, "progress");
+                    if (which == 1) i.putExtra(EXTRA_WIDGET, "week");
+                    else if (which == 2) i.putExtra(EXTRA_WIDGET, "countdown");
+                    else if (which == 3) i.putExtra(EXTRA_WIDGET, "progress");
                     else i.putExtra(EXTRA_WIDGET, "class");
                     a.startActivity(i);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
     }
 
     /** ClassWidget 收到桌面的「放好了」回调时调用；有卡片在就由卡片显示，返回 false 则由调用方弹 toast。 */
@@ -156,6 +155,7 @@ public final class PinWidgetActivity extends AppCompatActivity {
 
     private Class<?> selectedProvider() {
         String k = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_WIDGET);
+        if ("week".equals(k)) return WeekGridWidget.class;
         if ("countdown".equals(k)) return CountdownWidget.class;
         if ("progress".equals(k)) return DayProgressWidget.class;
         return ClassWidget.class;
@@ -165,8 +165,9 @@ public final class PinWidgetActivity extends AppCompatActivity {
         ((ImageView) findViewById(R.id.pin_preview)).setImageResource(
                 R.drawable.widget_classes_preview);
         Class<?> p = selectedProvider();
-        String label = p == CountdownWidget.class ? "下一节课倒计时 · 2×2"
-                : (p == DayProgressWidget.class ? "今日进度条 · 4×1" : "今日课程 · 4×2，可拉成 2×2");
+        String label = p == WeekGridWidget.class ? "本周课表网格 · 4×4，可缩 4×3"
+                : (p == CountdownWidget.class ? "下一节课倒计时 · 2×2"
+                : (p == DayProgressWidget.class ? "今日进度条 · 4×1" : "今日课程 · 4×2，可拉成 2×2"));
         ((TextView) findViewById(R.id.pin_name)).setText(label);
     }
 

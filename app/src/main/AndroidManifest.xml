@@ -179,6 +179,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".fun.AbsenceOverviewActivity"
+            android:exported="false"
+            android:label="缺勤安全气囊"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".ClassmatesActivity"
             android:exported="false"
             android:label="同学"
@@ -215,6 +221,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_classes_info" />
+        </receiver>
+
+        <receiver
+            android:name=".WeekGridWidget"
+            android:exported="false"
+            android:label="本周课表网格">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_week_grid_info" />
         </receiver>
 
         <receiver

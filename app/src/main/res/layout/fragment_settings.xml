@@ -876,6 +876,12 @@
                     </LinearLayout>
                 </LinearLayout>
 
+                <FrameLayout
+                    android:id="@+id/box_widget_live_preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="156dp"
+                    android:layout_marginTop="12dp" />
+
                 <LinearLayout
                     android:id="@+id/seg_widget_bg"
                     android:layout_width="match_parent"
@@ -898,33 +904,30 @@
                         android:orientation="horizontal">
 
                         <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="遮罩"
-                            android:textColor="?attr/gInk"
-                            android:textSize="13.5sp" />
-
-                        <SeekBar
-                            android:id="@+id/seek_widget_mask"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:contentDescription="遮罩强度"
-                            android:max="85"
-                            android:progressBackgroundTint="?attr/gLine"
-                            android:progressTint="?attr/gInk"
-                            android:thumbTint="?attr/gInk" />
+                            android:fontFamily="monospace"
+                            android:text="MASK · 遮罩浓度（左右拨动刻度）"
+                            android:textColor="?attr/gMute"
+                            android:textSize="10.5sp" />
 
                         <TextView
                             android:id="@+id/tv_widget_mask"
-                            android:layout_width="38dp"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
-                            android:gravity="end"
                             android:text="35%"
-                            android:textColor="?attr/gSub"
-                            android:textSize="12sp" />
+                            android:textColor="?attr/gInk"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
+
+                    <FrameLayout
+                        android:id="@+id/container_widget_mask_dial"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp" />
 
                     <TextView
                         android:id="@+id/tv_widget_bg_hint"

@@ -15,8 +15,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
 /** 上一次成功读取的交院教务结果；一个功能一个快照，包含其实际查询条件。 */
-final class SdjtuStudyStore {
+public final class SdjtuStudyStore {
     private SdjtuStudyStore() {}
+
+    /** 读取本地已同步的培养方案数据对象（供小工具等跨包模块联动学分用）。 */
+    public static synchronized JSONObject loadPlanData(Context ctx) {
+        JSONObject snap = load(ctx, SdjtuAcademicPages.Feature.PLAN);
+        return snap == null ? null : snap.optJSONObject("data");
+    }
 
     private static AtomicFile file(Context ctx, SdjtuAcademicPages.Feature feature) {
         return new AtomicFile(new File(ctx.getNoBackupFilesDir(), feature.target + ".json"));
