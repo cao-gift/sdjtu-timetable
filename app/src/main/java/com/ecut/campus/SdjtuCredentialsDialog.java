@@ -1,78 +1,270 @@
 package com.ecut.campus;
 
+import android.app.Dialog;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.method.LinkMovementMethod;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
-
-/** 明示同意后才保存本人交院门户凭据。 */
+/** 明示同意后才保存本人交院门户凭据（纸墨 / 磨砂玻璃统一弹窗样式）。 */
 final class SdjtuCredentialsDialog {
     private SdjtuCredentialsDialog() {}
 
     static void show(MainActivity activity, Runnable refresh) {
-        if (SdjtuCredentials.isUpdating()) return;
+        if (SdjtuCredentials.isUpdating() || activity.isFinishing() || activity.isDestroyed()) return;
+        G.init(activity);
+
+        SdjtuCredentials.Account existing = SdjtuCredentials.load(activity);
+        boolean hasRecord = SdjtuCredentials.hasRecord(activity);
+
         View form = activity.getLayoutInflater().inflate(R.layout.dialog_sdjtu_credentials, null);
+        View userBox = form.findViewById(R.id.sdjtu_login_user_box);
+        View passBox = form.findViewById(R.id.sdjtu_login_pass_box);
         EditText username = form.findViewById(R.id.sdjtu_login_username);
         EditText password = form.findViewById(R.id.sdjtu_login_password);
-        android.widget.TextView privacyTv = form.findViewById(R.id.sdjtu_login_privacy_notice);
-        if (privacyTv != null) {
-            privacyTv.setText(PrivacyConsent.clickableNotice(
-                    activity, "登录或保存凭据即表示您已阅读并同意", "《隐私政策》", "。"));
-            privacyTv.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-            privacyTv.setHighlightColor(0x00000000);
-        }
-        SdjtuCredentials.Account existing = SdjtuCredentials.load(activity);
+        TextView togglePass = form.findViewById(R.id.sdjtu_login_toggle_pass);
+        TextView errorTv = form.findViewById(R.id.sdjtu_login_error);
+        TextView privacyTv = form.findViewById(R.id.sdjtu_login_privacy_notice);
+
+        styleFieldBox(activity, userBox, false);
+        styleFieldBox(activity, passBox, false);
+        username.setOnFocusChangeListener((v, hasFocus) -> styleFieldBox(activity, userBox, hasFocus));
+        password.setOnFocusChangeListener((v, hasFocus) -> styleFieldBox(activity, passBox, hasFocus));
+
         if (existing != null) {
             username.setText(existing.username);
-            password.setHint("重新输入统一门户密码");
+            username.setSelection(existing.username.length());
+            password.setHint("重新输入门户密码");
         }
-        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
-                .setTitle("统一门户自动登录")
-                .setView(form)
-                .setNegativeButton("取消", null)
-                .setPositiveButton(existing == null ? "保存并启用" : "保存更改", null);
-        if (SdjtuCredentials.hasRecord(activity)) {
-            builder.setNeutralButton("忘记账号密码", (d, which) -> {
-                boolean removed = SdjtuCredentials.clear(activity);
-                refresh.run();
-                Toast.makeText(activity, removed ? "已忘记账号密码，自动登录已关闭" : "已停用自动登录，请重试清除凭据",
-                        Toast.LENGTH_SHORT).show();
+
+        if (errorTv != null) errorTv.setTextColor(G.alarm());
+        TextWatcher clearError = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (errorTv != null && errorTv.getVisibility() == View.VISIBLE) {
+                    errorTv.setVisibility(View.GONE);
+                }
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        };
+        username.addTextChangedListener(clearError);
+        password.addTextChangedListener(clearError);
+
+        final boolean[] passVisible = {false};
+        if (togglePass != null) {
+            togglePass.setBackgroundResource(Ui.selectable(activity, false));
+            togglePass.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                passVisible[0] = !passVisible[0];
+                int sel = password.getSelectionEnd();
+                password.setInputType(InputType.TYPE_CLASS_TEXT
+                        | (passVisible[0] ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                        : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                if (sel >= 0) password.setSelection(Math.min(sel, password.length()));
+                togglePass.setText(passVisible[0] ? "隐藏" : "显示");
             });
         }
-        AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+
+        if (privacyTv != null) {
+            String suffix = existing == null ? "；首次启用将重置当前网页登录。" : "。";
+            privacyTv.setText(PrivacyConsent.clickableNotice(activity, "保存即同意", "《隐私政策》", suffix));
+            privacyTv.setMovementMethod(LinkMovementMethod.getInstance());
+            privacyTv.setHighlightColor(0x00000000);
         }
-        dialog.setOnDismissListener(d -> password.getText().clear());
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+
+        Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
+
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(activity, G.GLASS ? 22f : 8f));
+        cardBg.setColor(G.dialogSurfaceColor(activity));
+        cardBg.setStroke(Math.max(1, dp(activity, G.GLASS ? 1f : 0.8f)),
+                G.GLASS ? activity.getColor(R.color.glass_dialog_stroke) : G.CARD_STROKE);
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        // 顶部标题区：等宽英文小标 + 简洁主标题 + 一句话说明
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(activity, 20), dp(activity, 18), dp(activity, 20), dp(activity, 12));
+
+        TextView cap = new TextView(activity);
+        cap.setText(existing == null ? "AUTO LOGIN · 山东交通学院" : "AUTO LOGIN · 已启用");
+        cap.setTypeface(Typeface.MONOSPACE);
+        cap.setLetterSpacing(0.08f);
+        cap.setTextSize(10.5f);
+        cap.setTextColor(G.MUTE);
+        head.addView(cap);
+
+        TextView titleTv = new TextView(activity);
+        titleTv.setText(existing == null ? "自动登录" : "管理自动登录");
+        titleTv.setTextSize(18f);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setTextColor(G.INK);
+        titleTv.setPadding(0, dp(activity, 4), 0, 0);
+        head.addView(titleTv);
+
+        TextView subTv = new TextView(activity);
+        subTv.setText(existing == null
+                ? "本机加密保存，过期后自动重登；遇验证码或刷脸仍需手动验证。"
+                : "仅本机加密保存；更换账号将退出当前门户会话。");
+        subTv.setTextSize(13f);
+        subTv.setTextColor(G.SUB);
+        subTv.setLineSpacing(dp(activity, 2.5f), 1f);
+        subTv.setPadding(0, dp(activity, 6), 0, 0);
+        head.addView(subTv);
+        card.addView(head, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(form, new ViewGroup.LayoutParams(-1, -2));
+        card.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        View hair = new View(activity);
+        hair.setBackgroundColor(G.LINE);
+        card.addView(hair, new LinearLayout.LayoutParams(-1, 1));
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        bar.setPadding(dp(activity, 14), dp(activity, 10), dp(activity, 14), dp(activity, 12));
+
+        TextView clearBtn = null;
+        if (hasRecord) {
+            clearBtn = actionTextBtn(activity, "清除", G.alarm());
+            clearBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                boolean removed = SdjtuCredentials.clear(activity);
+                dialog.dismiss();
+                refresh.run();
+                Toast.makeText(activity, removed ? "已清除凭据，自动登录已关闭" : "已停用自动登录，请重试清除",
+                        Toast.LENGTH_SHORT).show();
+            });
+            bar.addView(clearBtn, new LinearLayout.LayoutParams(-2, dp(activity, 42)));
+            bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
+
+        TextView cancelBtn = actionTextBtn(activity, "取消", G.SUB);
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(-2, dp(activity, 42));
+        cancelLp.rightMargin = dp(activity, 8);
+        bar.addView(cancelBtn, cancelLp);
+
+        TextView finalClearBtn = clearBtn;
+        String saveLabel = existing == null ? "保存启用" : "保存";
+        TextView saveBtn = Ui.button(activity, saveLabel, true, null);
+        saveBtn.setMinHeight(dp(activity, 42));
+        saveBtn.setPadding(dp(activity, 18), 0, dp(activity, 18), 0);
+        Runnable submitAction = () -> {
             String name = username.getText().toString().trim();
             if (name.isEmpty()) {
-                username.setError("请输入统一门户账号");
+                showError(errorTv, "请输入统一门户账号");
                 username.requestFocus();
                 return;
             }
             if (password.length() == 0) {
-                password.setError("请输入统一门户密码");
+                showError(errorTv, "请输入门户密码");
                 password.requestFocus();
                 return;
             }
-            v.setEnabled(false);
-            // Keep the dialog open and prevent conflicting changes while WebView clears a prior session.
+            saveBtn.setEnabled(false);
+            saveBtn.setText("保存中…");
             dialog.setCancelable(false);
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+            dialog.setCanceledOnTouchOutside(false);
+            cancelBtn.setEnabled(false);
+            if (finalClearBtn != null) finalClearBtn.setEnabled(false);
+            if (togglePass != null) togglePass.setEnabled(false);
             username.setEnabled(false);
             password.setEnabled(false);
             SdjtuCredentials.save(activity, name, password.getText().toString(), saved -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 dialog.dismiss();
                 refresh.run();
-                Toast.makeText(activity, saved ? "已启用自动登录，可直接同步课表" : "未能在本机保存账号密码，请重试",
-                        Toast.LENGTH_LONG).show();
+                Toast.makeText(activity, saved ? "自动登录已启用" : "保存失败，请重试",
+                        Toast.LENGTH_SHORT).show();
             });
+        };
+        saveBtn.setOnClickListener(v -> submitAction.run());
+        password.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                submitAction.run();
+                return true;
+            }
+            return false;
         });
+        bar.addView(saveBtn, new LinearLayout.LayoutParams(-2, dp(activity, 42)));
+        card.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
+        FrameLayout frame = new FrameLayout(activity);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int margin = dp(activity, 20);
+        lp.setMargins(margin, margin, margin, margin);
+        lp.gravity = Gravity.CENTER;
+        frame.addView(card, lp);
+        dialog.setContentView(frame);
+
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            w.setBackgroundDrawable(new ColorDrawable(0));
+            w.setDimAmount(G.GLASS ? 0.24f : 0.30f);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        dialog.setOnDismissListener(d -> password.getText().clear());
+        dialog.show();
+    }
+
+    private static void showError(TextView tv, String msg) {
+        if (tv == null) return;
+        tv.setText(msg);
+        tv.setVisibility(View.VISIBLE);
+    }
+
+    private static void styleFieldBox(MainActivity a, View box, boolean focused) {
+        if (box == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(a, G.GLASS ? 12f : 6f));
+        bg.setColor(G.GLASS ? (focused ? G.CARD : G.CHIP) : G.PAPER);
+        bg.setStroke(Math.max(1, dp(a, focused ? 1.5f : 1f)), focused ? G.INK : G.LINE);
+        box.setBackground(bg);
+    }
+
+    private static TextView actionTextBtn(MainActivity a, String label, int color) {
+        TextView tv = new TextView(a);
+        tv.setText(label);
+        tv.setTextSize(14f);
+        tv.setTextColor(color);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(a, 14), 0, dp(a, 14), 0);
+        tv.setBackgroundResource(Ui.selectable(a, false));
+        return tv;
+    }
+
+    private static int dp(MainActivity a, float v) {
+        return Math.round(v * a.getResources().getDisplayMetrics().density);
     }
 }

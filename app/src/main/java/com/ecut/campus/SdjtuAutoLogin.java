@@ -13,6 +13,7 @@ final class SdjtuAutoLogin {
         void waitMore(long delayMs);
         void manual(String message);
         void busy(String message);
+        default void onSubmitted() {}
     }
 
     private static final String PAUSED_GENERATION = "pausedGeneration";
@@ -25,6 +26,11 @@ final class SdjtuAutoLogin {
     private final boolean pausedWhenStarted;
     private boolean attempted;
     private boolean explicitPause;
+    private boolean stopped;
+    private boolean formScriptInstalled;
+    private boolean preloadingAccount;
+    private boolean preloadAttempted;
+    private SdjtuCredentials.Account preloadedAccount;
     private long submittedAt;
     private long readySince;
     private long manualSince;
@@ -57,14 +63,35 @@ final class SdjtuAutoLogin {
         readySince = 0;
         manualSince = 0;
         busySince = 0;
+        formScriptInstalled = false;
     }
 
     boolean credentialsChanged() {
-        return SdjtuCredentials.isUpdating() || generation != SdjtuCredentials.generation(context);
+        boolean changed = SdjtuCredentials.isUpdating() || generation != SdjtuCredentials.generation(context);
+        if (changed) preloadedAccount = null;
+        return changed;
     }
 
     boolean attempted() {
         return attempted;
+    }
+
+    /** 进入 CAS 登录页时在后台提前完成 Keystore 解密，避免表单就绪时阻塞主线程。 */
+    private void preloadAccountAsync() {
+        if (stopped || attempted || preloadAttempted || preloadingAccount || preloadedAccount != null) return;
+        preloadAttempted = true;
+        preloadingAccount = true;
+        long expectedGen = generation;
+        Bg.run(() -> {
+            SdjtuCredentials.Account acc = SdjtuCredentials.load(context);
+            Bg.main(() -> {
+                preloadingAccount = false;
+                if (!stopped && !attempted && !SdjtuCredentials.isUpdating()
+                        && expectedGen == SdjtuCredentials.generation(context)) {
+                    preloadedAccount = acc;
+                }
+            });
+        });
     }
 
     void inspectAndSubmit(WebView web, long pageSince, BooleanSupplier stillSamePage, Callback cb) {
@@ -73,7 +100,7 @@ final class SdjtuAutoLogin {
             if (signingIn != null && signingIn != this) {
                 if (busySince == 0) busySince = now;
                 if (now - busySince < 6_000) {
-                    cb.waitMore(300);
+                    cb.waitMore(150);
                 } else {
                     cb.busy("另一项同步正在登录统一门户，请稍后再同步");
                 }
@@ -88,9 +115,12 @@ final class SdjtuAutoLogin {
                 cb.manual("自动登录已暂停，请手动登录统一门户，或在设置中更新账号密码");
                 return;
             }
+            preloadAccountAsync();
         }
-        SdjtuLoginForm.inspect(web, state -> {
+        boolean installed = formScriptInstalled;
+        SdjtuLoginForm.inspect(web, installed, state -> {
             if (!stillSamePage.getAsBoolean()) return;
+            formScriptInstalled = true;
             onForm(web, state, pageSince, stillSamePage, cb);
         });
     }
@@ -103,7 +133,7 @@ final class SdjtuAutoLogin {
                 // 短暂等待确认不是渲染瞬态，再决定暂停自动登录，避免误判失败。
                 if (manualSince == 0) manualSince = now;
                 if (now - manualSince < 900 && now - pageSince < 4_000) {
-                    cb.waitMore(180);
+                    cb.waitMore(80);
                     return;
                 }
             }
@@ -113,7 +143,7 @@ final class SdjtuAutoLogin {
         }
         manualSince = 0;
         if (attempted) {
-            if (now - submittedAt < 18_000) cb.waitMore(200);
+            if (now - submittedAt < 18_000) cb.waitMore(100);
             else {
                 pause();
                 cb.manual("登录后仍停留在认证页面，请打开统一门户完成验证或更新保存的密码");
@@ -122,23 +152,23 @@ final class SdjtuAutoLogin {
         }
         if (!SdjtuLoginForm.READY.equals(state)) {
             readySince = 0;
-            if (now - pageSince < 18_000) cb.waitMore(120);
+            if (now - pageSince < 18_000) cb.waitMore(60);
             else cb.manual("认证页面未显示可用的账号密码表单，请打开统一门户继续");
             return;
         }
         if (readySince == 0) {
             readySince = now;
-            cb.waitMore(70);
+            cb.waitMore(30);
             return;
         }
-        if (now - readySince < 60) {
-            cb.waitMore(70 - (now - readySince));
+        if (now - readySince < 25) {
+            cb.waitMore(30 - (now - readySince));
             return;
         }
         if (signingIn != null && signingIn != this) {
             if (busySince == 0) busySince = now;
             if (now - busySince < 6_000) {
-                cb.waitMore(300);
+                cb.waitMore(150);
             } else {
                 cb.busy("另一项同步正在登录统一门户，请稍后再同步");
             }
@@ -148,7 +178,13 @@ final class SdjtuAutoLogin {
             cb.manual("自动登录已暂停，请手动登录统一门户，或在设置中更新账号密码");
             return;
         }
-        SdjtuCredentials.Account account = SdjtuCredentials.load(context);
+        if (preloadedAccount == null && preloadingAccount) {
+            cb.waitMore(30);
+            return;
+        }
+        SdjtuCredentials.Account account = preloadedAccount != null
+                ? preloadedAccount : SdjtuCredentials.load(context);
+        preloadedAccount = null;
         if (account == null) {
             cb.manual("请登录山东交通学院统一门户，或在设置中保存门户账号密码");
             return;
@@ -165,8 +201,10 @@ final class SdjtuAutoLogin {
         submittedAt = now;
         SdjtuLoginForm.submit(web, account.username, account.password, submission -> {
             if (!stillSamePage.getAsBoolean()) return;
-            if (SdjtuLoginForm.SUBMITTED.equals(submission)) cb.waitMore(200);
-            else {
+            if (SdjtuLoginForm.SUBMITTED.equals(submission)) {
+                cb.onSubmitted();
+                cb.waitMore(100);
+            } else {
                 pause();
                 cb.manual("门户登录表单已变化，请打开统一门户完成验证");
             }
@@ -175,6 +213,7 @@ final class SdjtuAutoLogin {
 
     void pause() {
         explicitPause = true;
+        preloadedAccount = null;
         if (SdjtuCredentials.isSaved(context)) {
             attempts.edit().putLong(PAUSED_GENERATION, generation).apply();
         }
@@ -182,6 +221,7 @@ final class SdjtuAutoLogin {
 
     void onSuccess() {
         explicitPause = false;
+        preloadedAccount = null;
         if ((attempted || pausedWhenStarted) && (signingIn == null || signingIn == this)
                 && attempts.getLong(PAUSED_GENERATION, -1) == generation) {
             attempts.edit().remove(PAUSED_GENERATION).apply();
@@ -189,6 +229,8 @@ final class SdjtuAutoLogin {
     }
 
     void stop() {
+        stopped = true;
+        preloadedAccount = null;
         if (signingIn == this) {
             // 用户中途退出或网络超时取消（非认证拒登）时，解除进程防重标记，避免下次自动登录被误锁。
             if (attempted && !explicitPause

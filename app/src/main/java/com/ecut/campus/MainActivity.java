@@ -50,6 +50,7 @@ public class MainActivity extends AppCompatActivity {
     private ViewGroup syncHost;
     private androidx.activity.OnBackPressedCallback settingsBackCallback;
     CampusSyncClient activeSync;
+    private CampusSyncClient prewarmSync;
     boolean autoLoginBusy;
     int currentTab = TAB_TIMETABLE;
 
@@ -136,6 +137,7 @@ public class MainActivity extends AppCompatActivity {
             container.postDelayed(() -> {
                 if (!isFinishing() && Prefs.isPrivacyAccepted(this)) {
                     Updater.autoCheck(this, this::refreshUpdateBadges);
+                    warmUpWebViewAsync();
                 }
             }, 1500);
         } else {
@@ -147,6 +149,81 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static volatile boolean webViewWarmedUp;
+    private static long lastSilentPrewarmAt;
+    private static final long SILENT_PREWARM_INTERVAL_MS = 10 * 60_000L;
+
+    /** 首帧渲染完成后在后台静默预热 WebView 与会话，消化首次冷启动与会话过期等待。 */
+    private void warmUpWebViewAsync() {
+        if (!SdjtuCredentials.isSaved(this)) return;
+        if (!webViewWarmedUp) {
+            webViewWarmedUp = true;
+            android.content.Context app = getApplicationContext();
+            Bg.run(() -> {
+                try {
+                    android.webkit.CookieManager.getInstance().getCookie(com.ecut.campus.data.SdjtuPortal.LOGIN);
+                    android.webkit.WebSettings.getDefaultUserAgent(app);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+        scheduleSilentSessionPrewarm();
+    }
+
+    private void scheduleSilentSessionPrewarm() {
+        if (isFinishing() || isDestroyed() || !Prefs.isPrivacyAccepted(this)) return;
+        if (!SdjtuAutoLogin.canAttempt(this)) return;
+        if ((activeSync != null && activeSync.isRunning()) || autoLoginBusy
+                || (prewarmSync != null && prewarmSync.isRunning())) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastSilentPrewarmAt > 0 && now - lastSilentPrewarmAt < SILENT_PREWARM_INTERVAL_MS) return;
+        lastSilentPrewarmAt = now;
+
+        if (Prefs.hasPortalSession(this) && !Prefs.sessionExpired(this) && SdjtuSessionProbe.hasSchoolCookie(this)) {
+            SdjtuSessionProbe.probeAsync(this, state -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (state == com.ecut.campus.data.SdjtuSessionCheck.State.EXPIRED) {
+                    runSilentPreLogin();
+                }
+            });
+        } else {
+            runSilentPreLogin();
+        }
+    }
+
+    private void runSilentPreLogin() {
+        if (isFinishing() || isDestroyed() || !SdjtuAutoLogin.canAttempt(this)) return;
+        if ((activeSync != null && activeSync.isRunning()) || autoLoginBusy
+                || (prewarmSync != null && prewarmSync.isRunning())) return;
+        prewarmSync = CampusSyncClient.startLazy(this,
+                () -> (isFinishing() || isDestroyed()) ? null : newWebViewForSync(),
+                CampusSyncClient.Kind.LOGIN,
+                new CampusSyncClient.Callback() {
+                    @Override public void onSuccess(int count) {
+                        prewarmSync = null;
+                        if (!isFinishing() && !isDestroyed()) {
+                            refreshSettingsTab();
+                            refreshTimetableTab();
+                        }
+                    }
+
+                    @Override public void onFailure(String message) {
+                        prewarmSync = null;
+                    }
+
+                    @Override public void onLoginRequired(String message) {
+                        prewarmSync = null;
+                    }
+                });
+    }
+
+    void cancelPrewarmSync() {
+        if (prewarmSync != null) {
+            prewarmSync.cancel();
+            prewarmSync = null;
+        }
+    }
+
     private void onPrivacyAccepted() {
         if (isFinishing() || isDestroyed()) return;
         App.scheduleBackgroundWorkers(this);
@@ -154,6 +231,7 @@ public class MainActivity extends AppCompatActivity {
             if (!isFinishing() && timetableView != null) timetableView.invalidate();
         });
         Updater.autoCheck(this, this::refreshUpdateBadges);
+        warmUpWebViewAsync();
     }
 
     void refreshUpdateBadges() {
@@ -678,6 +756,7 @@ public class MainActivity extends AppCompatActivity {
             activeSync.cancel();
             activeSync = null;
         }
+        cancelPrewarmSync();
         super.onDestroy();
     }
 

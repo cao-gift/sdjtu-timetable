@@ -153,9 +153,8 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         loginRequired = false;
         failed = false;
         boolean autoLogin = !Prefs.hasPortalSession(this) || Prefs.sessionExpired(this);
-        message = autoLogin ? "正在自动登录并同步考试安排，预计 5-10 秒…" : "正在同步考试安排…";
-        android.widget.Toast.makeText(this, message,
-                autoLogin ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT).show();
+        message = autoLogin ? "正在自动登录并同步考试安排…" : "正在同步考试安排…";
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
         query = SdjtuExamQuery.start(this, findViewById(R.id.study_sync_host), new SdjtuExamQuery.Callback() {
             @Override public void onSuccess(JSONObject data) {
                 query = null;

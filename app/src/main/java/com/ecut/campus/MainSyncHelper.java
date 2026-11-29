@@ -60,6 +60,7 @@ final class MainSyncHelper {
             Toast.makeText(a, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
             return;
         }
+        a.cancelPrewarmSync();
         if (!SdjtuCredentials.isSaved(a)) {
             SdjtuCredentialsDialog.show(a, () -> {
                 a.refreshSettingsTab();
@@ -70,9 +71,10 @@ final class MainSyncHelper {
             return;
         }
         SdjtuAutoLogin.clearPause(a);
+        SdjtuDirectLogin.clearCooldown(a);
         a.autoLoginBusy = true;
         a.refreshSettingsTab();
-        Toast.makeText(a, "正在同步，预计 5-10 秒…", Toast.LENGTH_LONG).show();
+        Toast.makeText(a, "正在自动登录…", Toast.LENGTH_SHORT).show();
         a.activeSync = CampusSyncClient.startLazy(a,
                 () -> (a.isFinishing() || a.isDestroyed()) ? null : a.newWebViewForSync(),
                 CampusSyncClient.Kind.LOGIN,
@@ -112,6 +114,7 @@ final class MainSyncHelper {
             Toast.makeText(a, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
             return;
         }
+        a.cancelPrewarmSync();
         int requestCode = kind == CampusSyncClient.Kind.TIMETABLE
                 ? WebShellActivity.REQ_SDJTU_TIMETABLE : WebShellActivity.REQ_SDJTU_GRADES;
         if (allowLoginRedirect && WebShellActivity.needsManualLoginFirst(a)) {
@@ -120,9 +123,9 @@ final class MainSyncHelper {
         }
         boolean autoLogin = !Prefs.hasPortalSession(a) || Prefs.sessionExpired(a);
         Toast.makeText(a, autoLogin
-                        ? "正在自动登录并同步" + kind.label + "，预计 5-10 秒…"
-                        : "正在后台同步" + kind.label + "…",
-                autoLogin ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+                        ? "正在自动登录并同步" + kind.label + "…"
+                        : "正在同步" + kind.label + "…",
+                Toast.LENGTH_SHORT).show();
         a.activeSync = CampusSyncClient.startLazy(a,
                 () -> (a.isFinishing() || a.isDestroyed()) ? null : a.newWebViewForSync(), kind,
                 new CampusSyncClient.Callback() {

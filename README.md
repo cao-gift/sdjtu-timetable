@@ -6,7 +6,7 @@
 
 **山东交通学院专属安卓课表应用** · 一次登录 WebVPN，离线秒开课表、成绩、空教室、培养方案与考试
 
-[![Version](https://img.shields.io/badge/Version-v1.7.0_(82)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
+[![Version](https://img.shields.io/badge/Version-v1.7.1_(83)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
 [![Android](https://img.shields.io/badge/Android-7.0+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/官网直连-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)

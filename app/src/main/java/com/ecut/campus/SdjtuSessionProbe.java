@@ -74,6 +74,41 @@ final class SdjtuSessionProbe {
         });
     }
 
+    /** 单次快速校验指定教务 URL 是否已处于有效登录态（供 SSO 落地时与 WebView 竞速提速）。 */
+    static void probeUrlOnceAsync(String url, Consumer<SdjtuSessionCheck.State> onResult) {
+        if (onResult == null) return;
+        if (!SdjtuPortal.isSchoolUrl(url)) {
+            onResult.accept(SdjtuSessionCheck.State.UNKNOWN);
+            return;
+        }
+        Bg.run(() -> {
+            SdjtuSessionCheck.State state;
+            try {
+                Http.Options opts = new Http.Options();
+                opts.connectTimeoutMs = CONNECT_TIMEOUT_MS;
+                opts.readTimeoutMs = READ_TIMEOUT_MS;
+                opts.maxRedirects = MAX_REDIRECTS;
+                opts.maxBytes = MAX_PROBE_BYTES;
+                opts.userAgent = Http.MOBILE_UA;
+                opts.headers.put("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8");
+                opts.cookieProvider = u -> CookieManager.getInstance().getCookie(u);
+                opts.redirectValidator = next -> SdjtuPortal.isSchoolUrl(next)
+                        && !SdjtuSessionCheck.isLoginLocation(next);
+
+                Http.Response resp = Http.get(url, opts);
+                if (resp.missingCookie || resp.redirectBlocked || resp.tooManyRedirects) {
+                    state = SdjtuSessionCheck.State.EXPIRED;
+                } else {
+                    state = SdjtuSessionCheck.classifyStudentHome(resp.code, null, resp.code == 200 ? resp.body : "");
+                }
+            } catch (Throwable ignored) {
+                state = SdjtuSessionCheck.State.UNKNOWN;
+            }
+            SdjtuSessionCheck.State finalState = state;
+            Bg.main(() -> onResult.accept(finalState));
+        });
+    }
+
     private static SdjtuSessionCheck.State probeBlocking(Context ctx) {
         if (!hasSchoolCookie(ctx)) {
             return SdjtuSessionCheck.State.EXPIRED;

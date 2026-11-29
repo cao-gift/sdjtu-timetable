@@ -8,6 +8,7 @@ import android.webkit.WebView;
 import com.ecut.campus.data.QiangzhiGrades;
 import com.ecut.campus.data.QiangzhiSource;
 import com.ecut.campus.data.SdjtuPortal;
+import com.ecut.campus.data.SyncTiming;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -28,6 +29,8 @@ final class SdjtuSyncSession {
     private final Context context;
     private final Listener listener;
     private final CampusSyncClient.Kind kind;
+    private final boolean directTimetableXhr;
+    private final SyncTiming timing;
     private final SdjtuAutoLogin autoLogin;
     private final Runnable poll = this::inspect;
     private String portalScript;
@@ -38,16 +41,24 @@ final class SdjtuSyncSession {
     private boolean stopped;
     private boolean reading;
     private boolean evaluating;
+    private boolean fastAcademicProbeStarted;
     private int document;
     private long pageSince;
 
-    SdjtuSyncSession(WebView web, Handler handler, CampusSyncClient.Kind kind, Listener listener) {
+    SdjtuSyncSession(WebView web, Handler handler, CampusSyncClient.Kind kind,
+                     boolean directTimetableXhr, SyncTiming timing, Listener listener) {
         this.web = web;
         this.handler = handler;
         this.kind = kind;
+        this.directTimetableXhr = directTimetableXhr;
+        this.timing = timing;
         this.listener = listener;
         context = web.getContext().getApplicationContext();
         autoLogin = new SdjtuAutoLogin(context);
+    }
+
+    private void markTiming(String stage) {
+        if (timing != null) timing.mark(stage, SystemClock.elapsedRealtime());
     }
 
     static boolean loginPaused(Context context) {
@@ -114,8 +125,42 @@ final class SdjtuSyncSession {
             listener.fail("同步跳转到了学校 HTTPS 入口以外的页面，请打开统一门户核对", true);
             return;
         }
+        if (SdjtuLoginForm.isLoginPage(url)) {
+            markTiming("cas");
+        } else if (autoLogin.attempted() && !ssoOpened && SdjtuPortal.isDashboard(url)) {
+            // CAS 认证刚完成回到 WebVPN 首页：不必等待 Vue 门户资源列表渲染，直接抢跳教务 SSO。
+            portalOpened = true;
+            autoLogin.onSuccess();
+            ssoOpened = true;
+            markTiming("dash");
+            handler.post(() -> {
+                if (!current() || reading) return;
+                web.stopLoading();
+                web.loadUrl(SdjtuPortal.ACADEMIC_SSO);
+            });
+            return;
+        } else if (kind == CampusSyncClient.Kind.LOGIN && ssoOpened && !fastAcademicProbeStarted) {
+            String fastBase = SdjtuPortal.academicBase(url);
+            if (!fastBase.isEmpty() && SdjtuPortal.isSchoolUrl(fastBase)) {
+                // SSO 已 302 落地到强智教务：不等整套多 frame 页面渲染完，并行轻量校验一次即可结束登录。
+                fastAcademicProbeStarted = true;
+                try { android.webkit.CookieManager.getInstance().flush(); } catch (Throwable ignored) {}
+                int probeDoc = document;
+                SdjtuSessionProbe.probeUrlOnceAsync(url, state -> {
+                    if (!current() || reading || probeDoc != document) return;
+                    if (state == com.ecut.campus.data.SdjtuSessionCheck.State.ACTIVE) {
+                        base = fastBase;
+                        if (!base.equals(Prefs.sdjtuAcademicBase(context))) Prefs.setSdjtuAcademicBase(context, base);
+                        success();
+                        markTiming("acad");
+                        reading = true;
+                        listener.ready();
+                    }
+                });
+            }
+        }
         if (!reading) {
-            schedule(120);
+            schedule(50);
         }
     }
 
@@ -144,10 +189,15 @@ final class SdjtuSyncSession {
         int id = document;
         evaluating = true;
         if (SdjtuLoginForm.isLoginPage(url)) {
+            markTiming("cas");
             autoLogin.inspectAndSubmit(web, pageSince, () -> samePage(id, url), new SdjtuAutoLogin.Callback() {
                 @Override public void waitMore(long delayMs) {
                     evaluating = false;
                     schedule(delayMs);
+                }
+
+                @Override public void onSubmitted() {
+                    markTiming("submit");
                 }
 
                 @Override public void manual(String message) {
@@ -178,14 +228,14 @@ final class SdjtuSyncSession {
             try {
                 result = new JSONObject(WebShellActivity.unwrapJsString(raw));
             } catch (JSONException e) {
-                schedule(150);
+                schedule(80);
                 return;
             }
             String stage = result.optString("stage");
             if ("login".equals(stage)) {
                 // WebVPN fingerprint and ticket redirects can briefly look like login pages.
                 long grace = path != null && path.toLowerCase(Locale.ROOT).contains("fingerprint") ? 10_000 : 1_200;
-                if (SystemClock.elapsedRealtime() - pageSince < grace) schedule(180);
+                if (SystemClock.elapsedRealtime() - pageSince < grace) schedule(100);
                 else if (!portalOpened) openPortal();
                 else requireLogin("门户需要你完成身份验证，请打开统一门户继续");
                 return;
@@ -199,10 +249,11 @@ final class SdjtuSyncSession {
                 else listener.fail("学校教务暂时无法提供查询，请稍后重试", false);
                 return;
             }
-            if (stage.isEmpty()) { schedule(150); return; }
+            if (stage.isEmpty()) { schedule(80); return; }
 
             if (dashboard) {
                 portalOpened = true;
+                markTiming("dash");
                 // 已登录到 WebVPN 资源主页，说明 CAS 认证已通过，立刻解除自动登录防重锁。
                 autoLogin.onSuccess();
             }
@@ -215,14 +266,17 @@ final class SdjtuSyncSession {
             long elapsed = SystemClock.elapsedRealtime() - pageSince;
             if (targetPage(url, kind)) {
                 if (found.isEmpty() && elapsed < 350) {
-                    schedule(100);
+                    schedule(80);
                     return;
                 }
+                markTiming("acad");
                 reading = true;
                 listener.ready();
             } else if (!found.isEmpty() && SdjtuPortal.isSchoolUrl(found)) {
-                if (kind == CampusSyncClient.Kind.GRADES || kind == CampusSyncClient.Kind.LOGIN) {
-                    // 成绩查询或纯自动登录在建立教务根路径与 Cookie 后即可完成，不必再渲染目标页。
+                if (kind == CampusSyncClient.Kind.GRADES || kind == CampusSyncClient.Kind.LOGIN
+                        || (kind == CampusSyncClient.Kind.TIMETABLE && directTimetableXhr)) {
+                    // 建立教务根路径与 Cookie 后即可直接同源 XHR 读取，不必再渲染目标页。
+                    markTiming("acad");
                     reading = true;
                     listener.ready();
                 } else if (!targetAfterSso) {
@@ -238,7 +292,7 @@ final class SdjtuSyncSession {
             } else if (!dashboard && !portalOpened && !autoLogin.attempted() && elapsed > 2_500) {
                 openPortal();
             } else {
-                schedule(180);
+                schedule(100);
             }
         });
     }
@@ -251,7 +305,16 @@ final class SdjtuSyncSession {
 
     /** Some installations serve the login/redirect page under the timetable URL with HTTP 200. */
     boolean reopenPortalForMissingTable() {
-        if (!current() || portalOpened || autoLogin.attempted()) return false;
+        if (!current()) return false;
+        if (kind == CampusSyncClient.Kind.TIMETABLE && directTimetableXhr && !targetAfterSso
+                && base != null && !base.isEmpty()) {
+            // 同源 XHR 从 xsMain.jsp 未取到课表时，兜底打开一次完整 xskb_list.do 页面再抓。
+            targetAfterSso = true;
+            reading = false;
+            web.loadUrl(target());
+            return true;
+        }
+        if (portalOpened || autoLogin.attempted()) return false;
         reading = false;
         openPortal();
         return true;

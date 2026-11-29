@@ -305,12 +305,12 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         boolean roomOptions = rooms() && !"query".equals(request.optString("roomAction"));
         if (rooms()) {
             notice = roomOptions
-                    ? (autoLogin ? "正在自动登录并读取查询条件，预计 5-10 秒…" : "正在读取查询条件…")
-                    : (autoLogin ? "正在自动登录并查询空教室，预计 5-10 秒…" : "正在查询空教室…");
+                    ? (autoLogin ? "正在自动登录并读取条件…" : "正在读取查询条件…")
+                    : (autoLogin ? "正在自动登录并查询空教室…" : "正在查询空教室…");
         } else {
-            notice = autoLogin ? "正在自动登录并同步培养方案，预计 5-10 秒…" : "正在后台同步培养方案…";
+            notice = autoLogin ? "正在自动登录并同步培养方案…" : "正在同步培养方案…";
         }
-        Toast.makeText(this, notice, autoLogin ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, notice, Toast.LENGTH_SHORT).show();
         needsLogin = false;
         sync = SdjtuStudySync.start(this, findViewById(R.id.study_sync_host), feature, request,
                 new SdjtuStudySync.Callback() {

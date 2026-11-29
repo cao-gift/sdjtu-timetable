@@ -485,8 +485,8 @@ public class GradesActivity extends AppCompatActivity {
         }
         lastSyncError = "";
         boolean autoLogin = !Prefs.hasPortalSession(this) || Prefs.sessionExpired(this);
-        Toast.makeText(this, autoLogin ? "正在自动登录并同步成绩，预计 5-10 秒…" : "正在后台同步成绩…",
-                autoLogin ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, autoLogin ? "正在自动登录并同步成绩…" : "正在同步成绩…",
+                Toast.LENGTH_SHORT).show();
         activeSync = CampusSyncClient.startLazy(this, this::newWebViewForSync, CampusSyncClient.Kind.GRADES,
                 new CampusSyncClient.Callback() {
                     @Override

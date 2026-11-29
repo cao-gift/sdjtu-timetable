@@ -21,8 +21,10 @@ import android.webkit.WebViewClient;
 import com.ecut.campus.data.Grades;
 import com.ecut.campus.data.GradesStore;
 import com.ecut.campus.data.SdjtuPortal;
+import com.ecut.campus.data.SdjtuWebResourceFilter;
 import com.ecut.campus.data.QiangzhiGrades;
 import com.ecut.campus.data.QiangzhiSource;
+import com.ecut.campus.data.SyncTiming;
 import com.ecut.campus.data.TermStartProbe;
 import com.ecut.campus.data.SemesterArchive;
 import com.ecut.campus.data.Timetable;
@@ -30,6 +32,7 @@ import com.ecut.campus.data.SemesterMetaPolicy;
 import com.ecut.campus.data.TimetableStore;
 import com.ecut.campus.data.SyncDiff;
 
+import java.io.ByteArrayInputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -71,9 +74,11 @@ public final class CampusSyncClient {
     private final boolean notifyTimetableDiff;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final SyncTiming timing = new SyncTiming(android.os.SystemClock.elapsedRealtime());
 
     private WebView webView;
     private SdjtuSyncSession sdjtu;
+    private boolean directLoginAttempted;
     private boolean webViewStarted;
     private boolean finished;
     private boolean dataRequested;
@@ -181,6 +186,17 @@ public final class CampusSyncClient {
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request != null && SdjtuWebResourceFilter.shouldBlockInHiddenSync(
+                        request.getUrl() != null ? request.getUrl().toString() : null,
+                        request.isForMainFrame())) {
+                    return new WebResourceResponse("text/plain", "utf-8",
+                            new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (!finished) sdjtu.pageStarted(url);
             }
@@ -225,41 +241,142 @@ public final class CampusSyncClient {
     }
 
     private void load() {
-        if (kind == Kind.GRADES
-                && Prefs.hasPortalSession(appContext)
+        boolean canTryDirect = Prefs.hasPortalSession(appContext)
                 && !Prefs.sessionExpired(appContext)
-                && SdjtuSessionProbe.hasSchoolCookie(appContext)) {
+                && SdjtuSessionProbe.hasSchoolCookie(appContext);
+        if (kind == Kind.GRADES && canTryDirect) {
+            startDirectGrades(Prefs.sdjtuAcademicBase(appContext), true);
+            return;
+        }
+        if (kind == Kind.TIMETABLE && canTryDirect) {
+            startDirectTimetable(Prefs.sdjtuAcademicBase(appContext), true);
+            return;
+        }
+        tryDirectLoginOrWebView();
+    }
+
+    private void startDirectGrades(String academicBase, boolean allowDirectRelogin) {
+        handler.removeCallbacks(timeout);
+        handler.postDelayed(timeout, DATA_TIMEOUT_MS);
+        SdjtuDirectGrades.fetchAsync(appContext, academicBase, directCancelled, outcome -> {
+            if (finished) return;
+            dlog("GRADE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
+            switch (outcome.status) {
+                case SUCCESS:
+                    timing.mark("direct", android.os.SystemClock.elapsedRealtime());
+                    saveGrades(outcome.grades);
+                    return;
+                case EMPTY_CONFIRMED:
+                    fail("成绩表是空的：这个账号暂时还没有成绩", false);
+                    return;
+                case NO_PERMISSION:
+                    fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步", false);
+                    return;
+                case EXPIRED:
+                    Prefs.setPortalSession(appContext, false);
+                    Prefs.setSessionExpired(appContext, true);
+                    if (WebShellActivity.needsManualLoginFirst(appContext)) {
+                        fail("教务登录已失效，请重新登录统一门户", true);
+                        return;
+                    }
+                    if (allowDirectRelogin) tryDirectLoginOrWebView();
+                    else startWebViewSync();
+                    return;
+                default:
+                    startWebViewSync();
+            }
+        });
+    }
+
+    private void startDirectTimetable(String academicBase, boolean allowDirectRelogin) {
+        handler.removeCallbacks(timeout);
+        handler.postDelayed(timeout, DATA_TIMEOUT_MS);
+        boolean needStartProbe = (targetXnm == null || targetXnm.isEmpty());
+        SdjtuDirectTimetable.fetchAsync(appContext, academicBase,
+                targetXnm, targetXqm, needStartProbe, directCancelled, outcome -> {
+                    if (finished) return;
+                    dlog("TIMETABLE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
+                    switch (outcome.status) {
+                        case SUCCESS:
+                            timing.mark("direct", android.os.SystemClock.elapsedRealtime());
+                            handleDirectTimetable(outcome);
+                            return;
+                        case EXPIRED:
+                            Prefs.setPortalSession(appContext, false);
+                            Prefs.setSessionExpired(appContext, true);
+                            if (WebShellActivity.needsManualLoginFirst(appContext)) {
+                                fail("教务登录已失效，请重新登录统一门户", true);
+                                return;
+                            }
+                            if (allowDirectRelogin) tryDirectLoginOrWebView();
+                            else startWebViewSync();
+                            return;
+                        default:
+                            startWebViewSync();
+                    }
+                });
+    }
+
+    /** 优先尝试纯 HTTP 通道完成 WebVPN + CAS + 教务 SSO，遇到前端加密/SPA/指纹时无缝回退隐藏 WebView。 */
+    private void tryDirectLoginOrWebView() {
+        if (finished) return;
+        if (!directLoginAttempted
+                && SdjtuAutoLogin.canAttempt(appContext)
+                && !SdjtuDirectLogin.shouldSkipForCooldown(appContext)) {
+            directLoginAttempted = true;
+            handler.removeCallbacks(timeout);
             handler.postDelayed(timeout, DATA_TIMEOUT_MS);
-            SdjtuDirectGrades.fetchAsync(appContext, Prefs.sdjtuAcademicBase(appContext),
-                    directCancelled, outcome -> {
-                        if (finished) return;
-                        dlog("GRADE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
-                        switch (outcome.status) {
-                            case SUCCESS:
-                                saveGrades(outcome.grades);
-                                return;
-                            case EMPTY_CONFIRMED:
-                                fail("成绩表是空的：这个账号暂时还没有成绩", false);
-                                return;
-                            case NO_PERMISSION:
-                                fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步", false);
-                                return;
-                            case EXPIRED:
-                                Prefs.setPortalSession(appContext, false);
-                                Prefs.setSessionExpired(appContext, true);
-                                if (WebShellActivity.needsManualLoginFirst(appContext)) {
-                                    fail("教务登录已失效，请重新登录统一门户", true);
-                                    return;
-                                }
-                                startWebViewSync();
-                                return;
-                            default:
-                                startWebViewSync();
+            SdjtuDirectLogin.loginAsync(appContext, timing, directCancelled, outcome -> {
+                if (finished) return;
+                dlog("DIRECT_LOGIN: " + outcome.status + " " + outcome.detail);
+                switch (outcome.status) {
+                    case SUCCESS:
+                        if (kind == Kind.LOGIN) {
+                            finishSuccess(0);
+                        } else if (kind == Kind.GRADES) {
+                            startDirectGrades(outcome.academicBase, false);
+                        } else {
+                            startDirectTimetable(outcome.academicBase, false);
                         }
-                    });
+                        return;
+                    case IP_BLOCKED:
+                        fail(outcome.message, false);
+                        return;
+                    case MANUAL:
+                        fail(outcome.message, true);
+                        return;
+                    default:
+                        startWebViewSync();
+                }
+            });
             return;
         }
         startWebViewSync();
+    }
+
+    private void handleDirectTimetable(SdjtuDirectTimetable.Outcome outcome) {
+        if (finished || outcome == null || outcome.result == null || !outcome.result.ok()) {
+            startWebViewSync();
+            return;
+        }
+        QiangzhiSource.Result result = outcome.result;
+        Timetable currentActive = (targetXnm == null || targetXnm.isEmpty())
+                ? TimetableStore.load(appContext) : null;
+        String activeId = currentActive != null ? currentActive.semester.id
+                : SemesterArchive.activeSemesterId(appContext);
+        QiangzhiSource.SyncTarget target = QiangzhiSource.resolveSyncTarget(
+                targetXnm, targetXqm, result.timetable.semester.id, activeId, currentCalendarTerm());
+        if (target.action == QiangzhiSource.SyncTarget.Action.SKIP) {
+            DiagLog.log(appContext, "sync", "课表跳过保存(direct): " + target.skipReason);
+            fail(target.skipReason);
+            return;
+        }
+        SemesterMetaPolicy.fillSdjtuStartDate(result.timetable);
+        if ((result.timetable.semester.startDate == null || result.timetable.semester.startDate.isEmpty())
+                && !outcome.probedMonday.isEmpty()) {
+            result.timetable.semester.startDate = outcome.probedMonday;
+        }
+        saveTimetable(result, target);
     }
 
     private void startWebViewSync() {
@@ -272,13 +389,16 @@ public final class CampusSyncClient {
             cancel();
             return;
         }
-        sdjtu = new SdjtuSyncSession(webView, handler, kind, new SdjtuSyncSession.Listener() {
-            @Override public void ready() { requestData(); }
-            @Override public void fail(String message, boolean loginRequired) {
-                CampusSyncClient.this.fail(message, loginRequired);
-            }
-        });
+        boolean directTimetableXhr = (targetXnm == null || targetXnm.isEmpty());
+        sdjtu = new SdjtuSyncSession(webView, handler, kind, directTimetableXhr, timing,
+                new SdjtuSyncSession.Listener() {
+                    @Override public void ready() { requestData(); }
+                    @Override public void fail(String message, boolean loginRequired) {
+                        CampusSyncClient.this.fail(message, loginRequired);
+                    }
+                });
         configure();
+        timing.mark("wv", android.os.SystemClock.elapsedRealtime());
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, SDJTU_NAVIGATION_TIMEOUT_MS);
         handler.post(() -> { if (!finished && sdjtu != null) sdjtu.start(Prefs.sdjtuAcademicBase(appContext)); });
@@ -369,7 +489,7 @@ public final class CampusSyncClient {
     }
 
     private void saveTimetable(QiangzhiSource.Result result, QiangzhiSource.SyncTarget target) {
-        if (finished || !sdjtu.current()) return;
+        if (finished || (sdjtu != null && !sdjtu.current())) return;
         if (target == null || target.action == QiangzhiSource.SyncTarget.Action.SKIP
                 || target.semesterId.isEmpty()) {
             fail(target != null && !target.skipReason.isEmpty() ? target.skipReason : "课表学期无效，已跳过保存");
@@ -518,7 +638,10 @@ public final class CampusSyncClient {
         if (sdjtu != null) sdjtu.success();
         finished = true;
         Prefs.setSessionExpired(appContext, false);
-        DiagLog.log(appContext, "sync", kind.label + " 成功: " + count);
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        timing.mark("data", nowMs);
+        DiagLog.log(appContext, "sync", kind.label + " 成功: " + count
+                + " · " + timing.formatSummary(nowMs));
         if (kind == Kind.TIMETABLE) Prefs.setTimetableSyncedAt(appContext, System.currentTimeMillis());
         cleanup();
         callback.onSuccess(count);
@@ -558,7 +681,8 @@ public final class CampusSyncClient {
         if (finished) return;
         finished = true;
         Log.w(TAG, kind.label + " failed: " + message);
-        DiagLog.log(appContext, "sync", kind.label + " 失败: " + message);
+        DiagLog.log(appContext, "sync", kind.label + " 失败: " + message
+                + " · " + timing.formatSummary(android.os.SystemClock.elapsedRealtime()));
         if (loginRequired || (message != null && message.contains("登录已失效"))) {
             Prefs.setPortalSession(appContext, false);
             Prefs.setSessionExpired(appContext, true);

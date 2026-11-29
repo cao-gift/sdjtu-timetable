@@ -164,6 +164,7 @@ final class SdjtuCredentials {
                 encryptAndWrite(ctx, name, password);
                 Prefs.setSessionExpired(ctx, false);
                 Prefs.setPortalSessionVerifiedAt(ctx, 0L);
+                SdjtuDirectLogin.clearCooldown(ctx);
                 state(ctx).edit().putBoolean("enabled", true).apply();
                 saved = true;
             } catch (IOException | GeneralSecurityException | RuntimeException unavailable) {
@@ -218,6 +219,7 @@ final class SdjtuCredentials {
 
     static synchronized boolean clear(Context ctx) {
         state(ctx).edit().putLong("generation", generation(ctx) + 1).putBoolean("enabled", false).apply();
+        SdjtuDirectLogin.clearCooldown(ctx);
         AtomicFile target = file(ctx);
         target.delete();
         try {

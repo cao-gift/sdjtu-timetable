@@ -452,8 +452,8 @@ final class SettingsTab {
             autoLoginBtn.setText(a.autoLoginBusy ? "同步中…" : "自动登录");
         }
         if (a.autoLoginBusy) {
-            status.setText("正在同步，预计 5-10 秒…");
-            badge.setText("○ 同步中");
+            status.setText("正在自动登录…");
+            badge.setText("○ 登录中");
             badge.setTextColor(G.ACCENT);
             autoLogin.setEnabled(false);
             return;

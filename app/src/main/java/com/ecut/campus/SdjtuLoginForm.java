@@ -75,7 +75,11 @@ final class SdjtuLoginForm {
     }
 
     static void inspect(WebView view, ValueCallback<String> done) {
-        evaluate(view, null, null, done);
+        inspect(view, false, done);
+    }
+
+    static void inspect(WebView view, boolean scriptInstalled, ValueCallback<String> done) {
+        evaluate(view, scriptInstalled, null, null, done);
     }
 
     static void submit(WebView view, String username, String password, ValueCallback<String> done) {
@@ -83,7 +87,8 @@ final class SdjtuLoginForm {
             done.onReceiveValue(MANUAL);
             return;
         }
-        evaluate(view, username, password, done);
+        // 真正提交凭据时始终执行内联可信脚本，不复用页面 window 属性，防止页面脚本篡改。
+        evaluate(view, false, username, password, done);
     }
 
     private static String argument(String value) {
@@ -91,7 +96,8 @@ final class SdjtuLoginForm {
                 .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
     }
 
-    private static void evaluate(WebView view, String username, String password, ValueCallback<String> done) {
+    private static void evaluate(WebView view, boolean scriptInstalled,
+                                 String username, String password, ValueCallback<String> done) {
         String page = view.getUrl();
         if (!isLoginPage(page)) {
             done.onReceiveValue(MANUAL);
@@ -103,11 +109,26 @@ final class SdjtuLoginForm {
             done.onReceiveValue(MANUAL);
             return;
         }
+        String args = "(" + argument(PATH) + "," + argument(page.substring(page.indexOf('?')))
+                + "," + argument(username) + "," + argument(password) + ")";
+        boolean inspectOnly = username == null && password == null;
         // The renderer rechecks the same document before accessing the form. WebVPN serves
         // many other applications on this origin, and a navigation can race this callback.
-        String call = script + "(" + argument(PATH) + "," + argument(page.substring(page.indexOf('?')))
-                + "," + argument(username) + "," + argument(password) + ")";
+        String call;
+        if (inspectOnly && scriptInstalled) {
+            call = "(function(){return typeof window.__lvlvLoginForm==='function'"
+                    + "?window.__lvlvLoginForm" + args + ":'__REINSTALL__';})()";
+        } else if (inspectOnly) {
+            call = "(function(){if(typeof window.__lvlvLoginForm!=='function')window.__lvlvLoginForm="
+                    + script + ";return window.__lvlvLoginForm" + args + ";})()";
+        } else {
+            call = script + args;
+        }
         view.evaluateJavascript(call, result -> {
+            if (inspectOnly && scriptInstalled && "\"__REINSTALL__\"".equals(result)) {
+                evaluate(view, false, null, null, done);
+                return;
+            }
             if ("\"WAIT\"".equals(result)) done.onReceiveValue(WAIT);
             else if ("\"READY\"".equals(result)) done.onReceiveValue(READY);
             else if ("\"SUBMITTED\"".equals(result)) done.onReceiveValue(SUBMITTED);

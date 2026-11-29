@@ -17,6 +17,9 @@ final class SdjtuExamQuery {
     private final Activity activity;
     private final ViewGroup host;
     private final Callback callback;
+    private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private boolean directLoginAttempted;
     private SdjtuStudySync running;
     private JSONObject first;
     private String term = "";
@@ -31,8 +34,82 @@ final class SdjtuExamQuery {
 
     static SdjtuExamQuery start(Activity activity, ViewGroup host, Callback callback) {
         SdjtuExamQuery query = new SdjtuExamQuery(activity, host, callback);
-        query.read(false);
+        query.startDirectOrWebView();
         return query;
+    }
+
+    private void startDirectOrWebView() {
+        boolean hasSession = Prefs.hasPortalSession(activity)
+                && !Prefs.sessionExpired(activity)
+                && SdjtuSessionProbe.hasSchoolCookie(activity);
+        if (hasSession) {
+            tryDirectExams(true);
+            return;
+        }
+        if (SdjtuAutoLogin.canAttempt(activity) && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
+            tryDirectLoginThenExams();
+            return;
+        }
+        read(false);
+    }
+
+    private void tryDirectExams(boolean allowDirectRelogin) {
+        if (finished) return;
+        SdjtuDirectStudy.fetchExamsAsync(activity, directCancelled, out -> {
+            if (finished) return;
+            switch (out.status) {
+                case SUCCESS:
+                    finished = true;
+                    Prefs.setPortalSession(activity, true);
+                    Prefs.setSessionExpired(activity, false);
+                    callback.onSuccess(out.data);
+                    return;
+                case IP_BLOCKED:
+                    finished = true;
+                    callback.onFailure(out.message, false);
+                    return;
+                case EXPIRED:
+                    Prefs.setPortalSession(activity, false);
+                    Prefs.setSessionExpired(activity, true);
+                    if (allowDirectRelogin && !directLoginAttempted
+                            && SdjtuAutoLogin.canAttempt(activity)
+                            && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
+                        tryDirectLoginThenExams();
+                    } else {
+                        read(false);
+                    }
+                    return;
+                default:
+                    read(false);
+            }
+        });
+    }
+
+    private void tryDirectLoginThenExams() {
+        if (finished || directLoginAttempted) {
+            read(false);
+            return;
+        }
+        directLoginAttempted = true;
+        SdjtuDirectLogin.loginAsync(activity, null, directCancelled, out -> {
+            if (finished) return;
+            DiagLog.log(activity, "study", "DIRECT_LOGIN(EXAMS): " + out.status + " " + out.detail);
+            switch (out.status) {
+                case SUCCESS:
+                    tryDirectExams(false);
+                    return;
+                case IP_BLOCKED:
+                    finished = true;
+                    callback.onFailure(out.message, false);
+                    return;
+                case MANUAL:
+                    finished = true;
+                    callback.onFailure(out.message, true);
+                    return;
+                default:
+                    read(false);
+            }
+        });
     }
 
     private void read(boolean early) {
@@ -102,6 +179,7 @@ final class SdjtuExamQuery {
 
     void cancel() {
         finished = true;
+        directCancelled.set(true);
         if (running != null) running.cancel();
         running = null;
     }
