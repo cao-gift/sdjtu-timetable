@@ -1,7 +1,29 @@
 {
-  "generatedAt": "2026-11-29T04:45:59.621Z",
-  "count": 9,
+  "generatedAt": "2026-12-02T13:27:27.397Z",
+  "count": 10,
   "releases": [
+    {
+      "version": "1.7.2",
+      "date": "2026-12-02",
+      "items": [
+        {
+          "type": "heading",
+          "text": "修复与登录体验优化"
+        },
+        {
+          "type": "item",
+          "text": "**修复自动登录停留在统一门户未进入教务系统的问题**：移除 `SdjtuSyncSession` / `SdjtuStudySync` 在 `onPageStarted` 阶段强行 `stopLoading()` 抢跳 `ACADEMIC_SSO` 的竞态逻辑；改为等待门户主页就绪后首次直跳 `ACADEMIC_SSO`，若遇指纹校验允许重试一次，若被退回门户主页自动启用脚本点击「教务系统」卡片兜底，并将可见门户页的 SSO 兜底等待缩短至 2 秒；登录阶段改回稳定的隐藏 WebView 通道并取消启动无人值守静默预登（同时完整保留登录后的课表、成绩、空教室、培养方案与考试安排 HTTP 直连秒出）。"
+        },
+        {
+          "type": "item",
+          "text": "**新增账号或密码错误 / 账号锁定精准提示**：`sdjtu-login-form.js`、`SdjtuLoginForm` 与 `SdjtuAutoLogin` 实时识别统一门户的「账号或密码错误」与「账号已锁定 / 尝试次数过多」提示，命中后立即暂停自动登录（防锁号、不干等超时）；在主页自动登录与各同步入口弹出统一的纸墨 / 磨砂玻璃提示卡，支持一键直达「修改账号密码」并在保存后自动重试。"
+        },
+        {
+          "type": "item",
+          "text": "**收紧 HTTP 403 与 IP 限制判定**：`Http`、`SdjtuDirectStudy`、`SdjtuDirectLogin`、`SdjtuSyncSession`、`SdjtuStudySync` 与 `WebShellActivity` 改为先校验 403 响应正文是否命中 `PortalError.isIpBlocked`，避免将非 IP 封禁的 403 误判为「当前 IP 被禁止访问」而中断同步；同步修复 `SdjtuCasHttp.CookieJar` 写回 Cookie 的路径隔离问题。"
+        }
+      ]
+    },
     {
       "version": "1.7.1",
       "date": "2026-11-29",
