@@ -78,7 +78,6 @@ public final class CampusSyncClient {
 
     private WebView webView;
     private SdjtuSyncSession sdjtu;
-    private boolean directLoginAttempted;
     private boolean webViewStarted;
     private boolean finished;
     private boolean dataRequested;
@@ -245,17 +244,17 @@ public final class CampusSyncClient {
                 && !Prefs.sessionExpired(appContext)
                 && SdjtuSessionProbe.hasSchoolCookie(appContext);
         if (kind == Kind.GRADES && canTryDirect) {
-            startDirectGrades(Prefs.sdjtuAcademicBase(appContext), true);
+            startDirectGrades(Prefs.sdjtuAcademicBase(appContext));
             return;
         }
         if (kind == Kind.TIMETABLE && canTryDirect) {
-            startDirectTimetable(Prefs.sdjtuAcademicBase(appContext), true);
+            startDirectTimetable(Prefs.sdjtuAcademicBase(appContext));
             return;
         }
-        tryDirectLoginOrWebView();
+        startWebViewSync();
     }
 
-    private void startDirectGrades(String academicBase, boolean allowDirectRelogin) {
+    private void startDirectGrades(String academicBase) {
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, DATA_TIMEOUT_MS);
         SdjtuDirectGrades.fetchAsync(appContext, academicBase, directCancelled, outcome -> {
@@ -279,8 +278,7 @@ public final class CampusSyncClient {
                         fail("教务登录已失效，请重新登录统一门户", true);
                         return;
                     }
-                    if (allowDirectRelogin) tryDirectLoginOrWebView();
-                    else startWebViewSync();
+                    startWebViewSync();
                     return;
                 default:
                     startWebViewSync();
@@ -288,7 +286,7 @@ public final class CampusSyncClient {
         });
     }
 
-    private void startDirectTimetable(String academicBase, boolean allowDirectRelogin) {
+    private void startDirectTimetable(String academicBase) {
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, DATA_TIMEOUT_MS);
         boolean needStartProbe = (targetXnm == null || targetXnm.isEmpty());
@@ -308,50 +306,12 @@ public final class CampusSyncClient {
                                 fail("教务登录已失效，请重新登录统一门户", true);
                                 return;
                             }
-                            if (allowDirectRelogin) tryDirectLoginOrWebView();
-                            else startWebViewSync();
+                            startWebViewSync();
                             return;
                         default:
                             startWebViewSync();
                     }
                 });
-    }
-
-    /** 优先尝试纯 HTTP 通道完成 WebVPN + CAS + 教务 SSO，遇到前端加密/SPA/指纹时无缝回退隐藏 WebView。 */
-    private void tryDirectLoginOrWebView() {
-        if (finished) return;
-        if (!directLoginAttempted
-                && SdjtuAutoLogin.canAttempt(appContext)
-                && !SdjtuDirectLogin.shouldSkipForCooldown(appContext)) {
-            directLoginAttempted = true;
-            handler.removeCallbacks(timeout);
-            handler.postDelayed(timeout, DATA_TIMEOUT_MS);
-            SdjtuDirectLogin.loginAsync(appContext, timing, directCancelled, outcome -> {
-                if (finished) return;
-                dlog("DIRECT_LOGIN: " + outcome.status + " " + outcome.detail);
-                switch (outcome.status) {
-                    case SUCCESS:
-                        if (kind == Kind.LOGIN) {
-                            finishSuccess(0);
-                        } else if (kind == Kind.GRADES) {
-                            startDirectGrades(outcome.academicBase, false);
-                        } else {
-                            startDirectTimetable(outcome.academicBase, false);
-                        }
-                        return;
-                    case IP_BLOCKED:
-                        fail(outcome.message, false);
-                        return;
-                    case MANUAL:
-                        fail(outcome.message, true);
-                        return;
-                    default:
-                        startWebViewSync();
-                }
-            });
-            return;
-        }
-        startWebViewSync();
     }
 
     private void handleDirectTimetable(SdjtuDirectTimetable.Outcome outcome) {

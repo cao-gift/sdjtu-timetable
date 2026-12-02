@@ -16,6 +16,15 @@ final class SdjtuAutoLogin {
         default void onSubmitted() {}
     }
 
+    static final String WRONG_CREDENTIALS_MESSAGE =
+            "统一门户提示账号或密码错误，已暂停自动登录，请重新核对并保存账号密码";
+    static final String LOCKED_MESSAGE =
+            "学校统一门户提示账号受限或密码尝试次数过多，已暂停自动登录，请稍后或打开统一门户核对";
+
+    static boolean isWrongCredentialsMessage(String message) {
+        return message != null && message.contains("账号或密码错误");
+    }
+
     private static final String PAUSED_GENERATION = "pausedGeneration";
     // All WebView callbacks run on the main thread.
     private static SdjtuAutoLogin signingIn;
@@ -127,6 +136,23 @@ final class SdjtuAutoLogin {
 
     private void onForm(WebView web, String state, long pageSince, BooleanSupplier stillSamePage, Callback cb) {
         long now = SystemClock.elapsedRealtime();
+        if (SdjtuLoginForm.LOCKED.equals(state)) {
+            pause();
+            cb.manual(LOCKED_MESSAGE);
+            return;
+        }
+        if (SdjtuLoginForm.WRONG_CREDENTIALS.equals(state)) {
+            if (!attempted) {
+                if (manualSince == 0) manualSince = now;
+                if (now - manualSince < 450 && now - pageSince < 2_500) {
+                    cb.waitMore(80);
+                    return;
+                }
+            }
+            pause();
+            cb.manual(WRONG_CREDENTIALS_MESSAGE);
+            return;
+        }
         if (SdjtuLoginForm.MANUAL.equals(state)) {
             if (!attempted) {
                 // Angular 渲染登录页时，表单节点可能早于选项卡/隐藏字段/布局完成出现；

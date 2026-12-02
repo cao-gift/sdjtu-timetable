@@ -177,8 +177,11 @@ final class SdjtuDirectLogin {
                 String diag = "post_stayed(" + failure + ", " + respForm.diagSummary(auth.body.length()) + ")";
                 if (failure == SdjtuCasHttp.PostFailure.LOCKED) {
                     new SdjtuAutoLogin(ctx).pause();
-                    return new Outcome(Status.MANUAL, "",
-                            "学校统一门户提示账号受限或密码尝试次数过多，请打开统一门户核对", diag);
+                    return new Outcome(Status.MANUAL, "", SdjtuAutoLogin.LOCKED_MESSAGE, diag);
+                }
+                if (failure == SdjtuCasHttp.PostFailure.WRONG_CREDENTIALS) {
+                    new SdjtuAutoLogin(ctx).pause();
+                    return new Outcome(Status.MANUAL, "", SdjtuAutoLogin.WRONG_CREDENTIALS_MESSAGE, diag);
                 }
                 markPostCooldown(ctx);
                 return new Outcome(Status.FALLBACK, "", "", diag);
@@ -358,7 +361,14 @@ final class SdjtuDirectLogin {
                 captureSetCookies(currentUrl, conn.getHeaderFields(), jar);
 
                 if (code == 403) {
-                    return new ChainResult(code, currentUrl, "", false, true, "http_403");
+                    String errBody = "";
+                    try {
+                        errBody = Http.readBody(conn, 4096);
+                    } catch (IOException ignored) {
+                    }
+                    boolean ipBlocked = PortalError.isIpBlocked(errBody);
+                    return new ChainResult(code, currentUrl, errBody, false, ipBlocked,
+                            ipBlocked ? "http_403_ip" : "http_403");
                 }
                 if (code >= 300 && code < 400) {
                     String loc = conn.getHeaderField("Location");

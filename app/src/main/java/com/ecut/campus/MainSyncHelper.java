@@ -94,6 +94,20 @@ final class MainSyncHelper {
                         a.autoLoginBusy = false;
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
+                        if (a.isFinishing() || a.isDestroyed()) return;
+                        if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
+                            GaugeDialog.info(a, "AUTO LOGIN · 校验失败", "账号或密码错误",
+                                    "统一门户提示账号或密码错误，已暂停自动登录，避免重复尝试导致锁号。",
+                                    "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
+                                        a.refreshSettingsTab();
+                                        if (SdjtuCredentials.isSaved(a)) {
+                                            startAutoLogin(a);
+                                        }
+                                    }),
+                                    "取消",
+                                    "手动登录", () -> WebShellActivity.openManualPortal(a));
+                            return;
+                        }
                         Toast.makeText(a, message == null || message.isEmpty()
                                 ? "需要手动完成验证，请点击手动登录" : message, Toast.LENGTH_LONG).show();
                     }
@@ -158,6 +172,21 @@ final class MainSyncHelper {
                         a.activeSync = null;
                         a.refreshTimetableSyncButton();
                         a.refreshSettingsTab();
+                        if (a.isFinishing() || a.isDestroyed()) return;
+                        if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
+                            GaugeDialog.info(a, "AUTO LOGIN · 校验失败", "账号或密码错误",
+                                    "统一门户提示账号或密码错误，已暂停自动登录。修改后将自动重试同步" + kind.label + "。",
+                                    "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
+                                        a.refreshSettingsTab();
+                                        if (SdjtuCredentials.isSaved(a)) {
+                                            startSilentSync(a, kind, allowLoginRedirect);
+                                        }
+                                    }),
+                                    "取消",
+                                    "手动登录", () -> WebShellActivity.launchManualLoginForSync(
+                                            a, requestCode, kind.label, message));
+                            return;
+                        }
                         if (allowLoginRedirect) {
                             WebShellActivity.startManualLoginForSync(a, requestCode, kind.label, message);
                         } else {

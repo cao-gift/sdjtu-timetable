@@ -479,7 +479,12 @@ final class SdjtuDirectStudy {
             if (resp.missingCookie) return new PageResp(null, resp.finalUrl, true, false, "no_cookie");
             if (resp.redirectBlocked) return new PageResp(null, resp.finalUrl, true, false, "redirect_login");
             if (resp.tooManyRedirects) return new PageResp(null, resp.finalUrl, true, false, "too_many_redirects");
-            if (resp.code == 403) return new PageResp(null, resp.finalUrl, false, true, "http_403");
+            if (resp.code == 403) {
+                if (PortalError.isIpBlocked(resp.body)) {
+                    return new PageResp(null, resp.finalUrl, false, true, "http_403_ip");
+                }
+                return new PageResp(null, resp.finalUrl, true, false, "http_403_expired");
+            }
             if (resp.code == 401) return new PageResp(null, resp.finalUrl, true, false, "http_401");
             if (resp.code != 200) return new PageResp(null, resp.finalUrl, false, false, "http_" + resp.code);
             return new PageResp(resp.body, resp.finalUrl, false, false, "ok");

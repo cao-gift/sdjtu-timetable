@@ -98,6 +98,8 @@ public class SdjtuCasHttpTest {
         // 非同域名不发送
         assertEquals("", jar.headerFor("https://other.example.com/"));
         assertEquals(2, jar.receivedCookies().size());
+        assertEquals("https://wwebvpn.sdjtu.edu.cn/https/abc/jsxsd/framework/",
+                jar.receivedCookies().get(1).originUrl);
     }
 
     @Test

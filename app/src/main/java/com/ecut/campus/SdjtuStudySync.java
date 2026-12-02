@@ -52,7 +52,6 @@ final class SdjtuStudySync {
     private final String options;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    private boolean directLoginAttempted;
     private FrameLayout window;
     private WebView web;
     private String install;
@@ -60,7 +59,7 @@ final class SdjtuStudySync {
     private enum Entry { SAVED_PAGE, STUDENT_HOME, PORTAL }
     private Entry entry;
     private boolean finished, submitted, installed, evaluating, sawAcademic, ssoOpened;
-    private int document, route;
+    private int document, route, ssoAttempts;
     private long loginSince, pageSince;
 
     static SdjtuStudySync start(Activity activity, ViewGroup host, SdjtuAcademicPages.Feature feature,
@@ -93,24 +92,21 @@ final class SdjtuStudySync {
             fail("当前查询正在同步", false);
             return;
         }
-        // 查空教室与培养方案优先走 HTTP 直连通道（命中时亚秒级出结果，完全跳过 WebView 冷启动）。
+        // 查空教室与培养方案在会话有效时优先走 HTTP 直连通道（命中时亚秒级出结果，完全跳过 WebView 冷启动）；
+        // 会话失效或需要登录时直接走稳定的隐藏 WebView 自动登录，避免纯 HTTP 触发 WebVPN 指纹拦截或 403 误报。
         if (feature == SdjtuAcademicPages.Feature.ROOMS || feature == SdjtuAcademicPages.Feature.PLAN) {
             boolean hasSession = Prefs.hasPortalSession(activity)
                     && !Prefs.sessionExpired(activity)
                     && SdjtuSessionProbe.hasSchoolCookie(activity);
             if (hasSession) {
-                tryDirectStudy(true);
-                return;
-            }
-            if (SdjtuAutoLogin.canAttempt(activity) && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
-                tryDirectLoginThenStudy();
+                tryDirectStudy();
                 return;
             }
         }
         beginWebView();
     }
 
-    private void tryDirectStudy(boolean allowDirectRelogin) {
+    private void tryDirectStudy() {
         if (!active()) return;
         SdjtuDirectStudy.fetchStudyAsync(activity, feature, rawQuery, directCancelled, out -> {
             if (!active()) return;
@@ -133,39 +129,7 @@ final class SdjtuStudySync {
                 case EXPIRED:
                     Prefs.setPortalSession(activity, false);
                     Prefs.setSessionExpired(activity, true);
-                    if (allowDirectRelogin && !directLoginAttempted
-                            && SdjtuAutoLogin.canAttempt(activity)
-                            && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
-                        tryDirectLoginThenStudy();
-                    } else {
-                        beginWebView();
-                    }
-                    return;
-                default:
                     beginWebView();
-            }
-        });
-    }
-
-    private void tryDirectLoginThenStudy() {
-        if (!active() || directLoginAttempted) {
-            beginWebView();
-            return;
-        }
-        directLoginAttempted = true;
-        SdjtuDirectLogin.loginAsync(activity, timing, directCancelled, out -> {
-            if (!active()) return;
-            DiagLog.log(activity, "study", "DIRECT_LOGIN(" + feature.name() + "): "
-                    + out.status + " " + out.detail);
-            switch (out.status) {
-                case SUCCESS:
-                    tryDirectStudy(false);
-                    return;
-                case IP_BLOCKED:
-                    fail(out.message, false);
-                    return;
-                case MANUAL:
-                    fail(out.message, true);
                     return;
                 default:
                     beginWebView();
@@ -276,17 +240,9 @@ final class SdjtuStudySync {
             }
             if (SdjtuLoginForm.isLoginPage(url)) {
                 timing.mark("cas", SystemClock.elapsedRealtime());
-            } else if (autoLogin.attempted() && !ssoOpened && SdjtuPortal.isDashboard(url)) {
-                autoLogin.onSuccess();
-                ssoOpened = true;
-                timing.mark("dash", SystemClock.elapsedRealtime());
-                handler.removeCallbacks(retryEntry);
-                handler.post(() -> {
-                    if (!active()) return;
-                    web.stopLoading();
-                    web.loadUrl(SdjtuPortal.ACADEMIC_SSO);
-                });
-                return;
+            } else if (ssoOpened && ssoAttempts < 2
+                    && url.toLowerCase(java.util.Locale.ROOT).contains("fingerprint")) {
+                ssoOpened = false;
             }
             schedule(60);
         }
@@ -303,7 +259,22 @@ final class SdjtuStudySync {
             if (!request.isForMainFrame() || response.getStatusCode() < 400) return;
             int code = response.getStatusCode();
             if (code == 403) {
-                fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                int errDoc = document, errRoute = route;
+                String reqUrl = request.getUrl().toString();
+                web.evaluateJavascript(
+                        "(function(){return document.body&&document.body.innerText?document.body.innerText.slice(0,480):'';})()",
+                        raw -> {
+                            if (!active() || errRoute != route || errDoc != document) return;
+                            String bodyText = WebShellActivity.unwrapJsString(raw);
+                            if (com.ecut.campus.data.PortalError.isIpBlocked(bodyText)) {
+                                fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                            } else if (SdjtuPortal.ACADEMIC_SSO.equals(reqUrl)) {
+                                ssoOpened = true;
+                                web.loadUrl(SdjtuPortal.LOGIN);
+                            } else {
+                                navigationFailed(request, "学校教务返回错误（HTTP 403），请稍后重试", false);
+                            }
+                        });
                 return;
             }
             boolean login = code == 401;
@@ -472,6 +443,7 @@ final class SdjtuStudySync {
             timing.mark("dash", SystemClock.elapsedRealtime());
             autoLogin.onSuccess();
             ssoOpened = true;
+            ssoAttempts++;
             handler.removeCallbacks(retryEntry);
             web.loadUrl(SdjtuPortal.ACADEMIC_SSO);
             return;

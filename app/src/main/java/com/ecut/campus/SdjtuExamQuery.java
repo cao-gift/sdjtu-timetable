@@ -19,7 +19,6 @@ final class SdjtuExamQuery {
     private final Callback callback;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
-    private boolean directLoginAttempted;
     private SdjtuStudySync running;
     private JSONObject first;
     private String term = "";
@@ -43,17 +42,13 @@ final class SdjtuExamQuery {
                 && !Prefs.sessionExpired(activity)
                 && SdjtuSessionProbe.hasSchoolCookie(activity);
         if (hasSession) {
-            tryDirectExams(true);
-            return;
-        }
-        if (SdjtuAutoLogin.canAttempt(activity) && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
-            tryDirectLoginThenExams();
+            tryDirectExams();
             return;
         }
         read(false);
     }
 
-    private void tryDirectExams(boolean allowDirectRelogin) {
+    private void tryDirectExams() {
         if (finished) return;
         SdjtuDirectStudy.fetchExamsAsync(activity, directCancelled, out -> {
             if (finished) return;
@@ -71,40 +66,7 @@ final class SdjtuExamQuery {
                 case EXPIRED:
                     Prefs.setPortalSession(activity, false);
                     Prefs.setSessionExpired(activity, true);
-                    if (allowDirectRelogin && !directLoginAttempted
-                            && SdjtuAutoLogin.canAttempt(activity)
-                            && !SdjtuDirectLogin.shouldSkipForCooldown(activity)) {
-                        tryDirectLoginThenExams();
-                    } else {
-                        read(false);
-                    }
-                    return;
-                default:
                     read(false);
-            }
-        });
-    }
-
-    private void tryDirectLoginThenExams() {
-        if (finished || directLoginAttempted) {
-            read(false);
-            return;
-        }
-        directLoginAttempted = true;
-        SdjtuDirectLogin.loginAsync(activity, null, directCancelled, out -> {
-            if (finished) return;
-            DiagLog.log(activity, "study", "DIRECT_LOGIN(EXAMS): " + out.status + " " + out.detail);
-            switch (out.status) {
-                case SUCCESS:
-                    tryDirectExams(false);
-                    return;
-                case IP_BLOCKED:
-                    finished = true;
-                    callback.onFailure(out.message, false);
-                    return;
-                case MANUAL:
-                    finished = true;
-                    callback.onFailure(out.message, true);
                     return;
                 default:
                     read(false);

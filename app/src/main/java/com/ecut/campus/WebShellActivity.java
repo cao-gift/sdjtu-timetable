@@ -95,9 +95,23 @@ public class WebShellActivity extends AppCompatActivity {
                 }).show();
     }
 
-    /** 同步前需要登录：直接打开统一门户并弹框提示，进入教务系统后自动返回继续同步。 */
+    /** 同步前需要登录：若因自动登录密码错误触发，先提示修改账号密码；否则打开统一门户并进入教务后自动返回继续同步。 */
     static void startManualLoginForSync(Activity caller, int requestCode, String syncLabel,
                                         @Nullable String reason) {
+        if (caller.isFinishing() || caller.isDestroyed()) return;
+        if (SdjtuAutoLogin.isWrongCredentialsMessage(reason)) {
+            GaugeDialog.info(caller, "AUTO LOGIN · 校验失败", "账号或密码错误",
+                    "统一门户提示账号或密码错误，已暂停自动登录，避免重复尝试导致锁号。请重新核对并保存后重试。",
+                    "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null),
+                    "取消",
+                    "手动登录", () -> launchManualLoginForSync(caller, requestCode, syncLabel, null));
+            return;
+        }
+        launchManualLoginForSync(caller, requestCode, syncLabel, reason);
+    }
+
+    static void launchManualLoginForSync(Activity caller, int requestCode, String syncLabel,
+                                         @Nullable String reason) {
         if (caller.isFinishing() || caller.isDestroyed()) return;
         String target = (syncLabel == null || syncLabel.isEmpty()) ? "数据" : syncLabel;
         String prompt = (reason != null && !reason.isEmpty() ? reason + "\n\n" : "")
@@ -112,13 +126,21 @@ public class WebShellActivity extends AppCompatActivity {
 
     static void offerSdjtuLogin(Activity caller, CampusSyncClient.Kind kind, String message) {
         if (caller.isFinishing() || caller.isDestroyed()) return;
+        int req = kind == CampusSyncClient.Kind.TIMETABLE ? REQ_SDJTU_TIMETABLE : REQ_SDJTU_GRADES;
+        if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
+            GaugeDialog.info(caller, "AUTO LOGIN · 校验失败", "账号或密码错误",
+                    "统一门户提示账号或密码错误，已暂停自动登录，请重新核对并保存后重试。",
+                    "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null),
+                    "稍后",
+                    "手动登录", () -> launchManualLoginForSync(caller, req, kind.label, null));
+            return;
+        }
         new androidx.appcompat.app.AlertDialog.Builder(caller)
                 .setTitle("请登录统一门户")
                 .setMessage(message + "\n\n登录统一门户后请点击进入「教务系统」，页面加载完成后会自动返回并继续同步" + kind.label + "。")
                 .setNegativeButton("稍后", null)
                 .setPositiveButton("前往登录", (dialog, which) ->
-                        startManualLoginForSync(caller, kind == CampusSyncClient.Kind.TIMETABLE
-                                ? REQ_SDJTU_TIMETABLE : REQ_SDJTU_GRADES, kind.label, null))
+                        launchManualLoginForSync(caller, req, kind.label, null))
                 .show();
     }
 
@@ -341,7 +363,8 @@ public class WebShellActivity extends AppCompatActivity {
                                             android.webkit.WebResourceResponse errorResponse) {
                 if (request.isForMainFrame() && errorResponse != null && errorResponse.getStatusCode() == 403
                         && SdjtuPortal.isSchoolUrl(request.getUrl().toString())) {
-                    showIpBlockedNotice();
+                    // 仅当页面正文确实命中学校 IP 限制提示时才弹窗，避免将其他 403 页面误判为 IP 被封。
+                    view.postDelayed(() -> checkIpBlockedNotice(view), 180);
                 }
             }
 

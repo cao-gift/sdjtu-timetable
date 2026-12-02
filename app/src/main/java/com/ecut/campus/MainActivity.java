@@ -172,49 +172,21 @@ public class MainActivity extends AppCompatActivity {
 
     private void scheduleSilentSessionPrewarm() {
         if (isFinishing() || isDestroyed() || !Prefs.isPrivacyAccepted(this)) return;
-        if (!SdjtuAutoLogin.canAttempt(this)) return;
-        if ((activeSync != null && activeSync.isRunning()) || autoLoginBusy
-                || (prewarmSync != null && prewarmSync.isRunning())) return;
+        if ((activeSync != null && activeSync.isRunning()) || autoLoginBusy) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (lastSilentPrewarmAt > 0 && now - lastSilentPrewarmAt < SILENT_PREWARM_INTERVAL_MS) return;
         lastSilentPrewarmAt = now;
 
+        // 仅做轻量只读存活探测以同步会话状态，不在启动时无人值守静默重登（避免误触发自动登录暂停或半登录态）。
         if (Prefs.hasPortalSession(this) && !Prefs.sessionExpired(this) && SdjtuSessionProbe.hasSchoolCookie(this)) {
             SdjtuSessionProbe.probeAsync(this, state -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (state == com.ecut.campus.data.SdjtuSessionCheck.State.EXPIRED) {
-                    runSilentPreLogin();
+                    refreshSettingsTab();
+                    refreshTimetableTab();
                 }
             });
-        } else {
-            runSilentPreLogin();
         }
-    }
-
-    private void runSilentPreLogin() {
-        if (isFinishing() || isDestroyed() || !SdjtuAutoLogin.canAttempt(this)) return;
-        if ((activeSync != null && activeSync.isRunning()) || autoLoginBusy
-                || (prewarmSync != null && prewarmSync.isRunning())) return;
-        prewarmSync = CampusSyncClient.startLazy(this,
-                () -> (isFinishing() || isDestroyed()) ? null : newWebViewForSync(),
-                CampusSyncClient.Kind.LOGIN,
-                new CampusSyncClient.Callback() {
-                    @Override public void onSuccess(int count) {
-                        prewarmSync = null;
-                        if (!isFinishing() && !isDestroyed()) {
-                            refreshSettingsTab();
-                            refreshTimetableTab();
-                        }
-                    }
-
-                    @Override public void onFailure(String message) {
-                        prewarmSync = null;
-                    }
-
-                    @Override public void onLoginRequired(String message) {
-                        prewarmSync = null;
-                    }
-                });
     }
 
     void cancelPrewarmSync() {

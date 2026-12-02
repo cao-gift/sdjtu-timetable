@@ -76,6 +76,14 @@ function run(page, user = null, pass = null) {
         assert.equal(await run(page, username, password), 'MANUAL', 'never submit twice');
         assert.equal(await page.locator('#autoLoginForm [name=password]').inputValue(), '');
         await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<p role="alert">账号或密码错误</p>'));
+        assert.equal(await run(page), 'WRONG_CREDENTIALS');
+        await page.evaluate(() => {
+            document.querySelector('[role=alert]').textContent = '密码错误次数过多，账号已锁定15分钟';
+        });
+        assert.equal(await run(page), 'LOCKED');
+        await page.evaluate(() => {
+            document.querySelector('[role=alert]').textContent = '请先完成图形验证码校验';
+        });
         assert.equal(await run(page), 'MANUAL');
 
         for (const change of [

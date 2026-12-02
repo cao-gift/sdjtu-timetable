@@ -37,6 +37,7 @@ final class SdjtuSyncSession {
     private String base;
     private boolean portalOpened;
     private boolean ssoOpened;
+    private int ssoAttempts;
     private boolean targetAfterSso;
     private boolean stopped;
     private boolean reading;
@@ -127,18 +128,10 @@ final class SdjtuSyncSession {
         }
         if (SdjtuLoginForm.isLoginPage(url)) {
             markTiming("cas");
-        } else if (autoLogin.attempted() && !ssoOpened && SdjtuPortal.isDashboard(url)) {
-            // CAS 认证刚完成回到 WebVPN 首页：不必等待 Vue 门户资源列表渲染，直接抢跳教务 SSO。
-            portalOpened = true;
-            autoLogin.onSuccess();
-            ssoOpened = true;
-            markTiming("dash");
-            handler.post(() -> {
-                if (!current() || reading) return;
-                web.stopLoading();
-                web.loadUrl(SdjtuPortal.ACADEMIC_SSO);
-            });
-            return;
+        } else if (ssoOpened && ssoAttempts < 2
+                && url.toLowerCase(Locale.ROOT).contains("fingerprint")) {
+            // 若直跳 ACADEMIC_SSO 被 WebVPN 指纹校验拦截，允许回到门户后再重试一次 SSO。
+            ssoOpened = false;
         } else if (kind == CampusSyncClient.Kind.LOGIN && ssoOpened && !fastAcademicProbeStarted) {
             String fastBase = SdjtuPortal.academicBase(url);
             if (!fastBase.isEmpty() && SdjtuPortal.isSchoolUrl(fastBase)) {
@@ -215,9 +208,9 @@ final class SdjtuSyncSession {
 
         URI uri = URI.create(url);
         String path = uri.getRawPath();
-        // 门户资源页无需点击 Vue 卡片，避免与直达 ACADEMIC_SSO 产生双重跳转。
+        // 首次到达门户主页直接跳转 ACADEMIC_SSO；若 SSO 被退回门户主页，则启用脚本点击「教务系统」卡片兜底。
         boolean dashboard = SdjtuPortal.isDashboard(url);
-        boolean navigateInJs = false;
+        boolean navigateInJs = dashboard && ssoOpened;
         String js = "(function(){if(document.readyState==='loading'||!document.body)return {};"
                 + "if(!document.__lvlvSyncPortal)document.__lvlvSyncPortal=" + portalScript
                 + ";return document.__lvlvSyncPortal('portal'," + navigateInJs + ",false,null,{sync:true});})()";
@@ -284,8 +277,9 @@ final class SdjtuSyncSession {
                     web.loadUrl(target());
                 }
             } else if (dashboard && !ssoOpened) {
-                // 到达 WebVPN 主页后立即直达教务 SSO，不等 Vue 资源列表慢渲染。
+                // 到达 WebVPN 主页且 DOM 已就绪后直达教务 SSO；若回跳门户，下轮会自动点「教务系统」卡片兜底。
                 ssoOpened = true;
+                ssoAttempts++;
                 web.loadUrl(SdjtuPortal.ACADEMIC_SSO);
             } else if (dashboard && elapsed > 12_000) {
                 requireLogin("未能从门户资源页进入教务系统，请在统一门户中打开「教务系统」");
@@ -327,7 +321,24 @@ final class SdjtuSyncSession {
         } else if (status == 401) {
             requireLogin("门户需要重新登录，请打开统一门户继续");
         } else if (status == 403) {
-            listener.fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+            int errDoc = document;
+            web.evaluateJavascript(
+                    "(function(){return document.body&&document.body.innerText?document.body.innerText.slice(0,480):'';})()",
+                    raw -> {
+                        if (!current() || errDoc != document || reading) return;
+                        String bodyText = WebShellActivity.unwrapJsString(raw);
+                        if (com.ecut.campus.data.PortalError.isIpBlocked(bodyText)) {
+                            listener.fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                        } else if (!portalOpened) {
+                            openPortal();
+                        } else if (SdjtuPortal.ACADEMIC_SSO.equals(url)) {
+                            // 直连 ACADEMIC_SSO 返回非 IP 限制的 403 时，回到门户页点击「教务系统」卡片兜底。
+                            ssoOpened = true;
+                            web.loadUrl(SdjtuPortal.LOGIN);
+                        } else {
+                            listener.fail("学校门户返回 HTTP 403，请稍后重试或打开统一门户核对", true);
+                        }
+                    });
         } else {
             listener.fail(status > 0 ? "学校门户返回 HTTP " + status + "，请稍后重试"
                     : "无法连接学校门户，请检查网络后重试", false);

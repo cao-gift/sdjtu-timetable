@@ -159,6 +159,11 @@ final class SdjtuAcademicPages {
 
                         @Override public void manual(String message) {
                             manualAuthOnly = true;
+                            if (SdjtuAutoLogin.isWrongCredentialsMessage(message)
+                                    || (message != null && message.contains("账号受限"))) {
+                                android.widget.Toast.makeText(view.getContext(), message,
+                                        android.widget.Toast.LENGTH_LONG).show();
+                            }
                         }
 
                         @Override public void busy(String message) {
@@ -202,7 +207,7 @@ final class SdjtuAcademicPages {
             String stage = result.optString("stage");
             if (navigate && dashboard && base.isEmpty() && !"login".equals(stage) && !"error".equals(stage)
                     && !"ip_blocked".equals(stage)
-                    && !stage.isEmpty() && !ssoFallbackUsed && SystemClock.elapsedRealtime() - pageSince > 3_500L) {
+                    && !stage.isEmpty() && !ssoFallbackUsed && SystemClock.elapsedRealtime() - pageSince > 2_000L) {
                 ssoFallbackUsed = true;
                 view.loadUrl(SdjtuPortal.ACADEMIC_SSO);
                 return;

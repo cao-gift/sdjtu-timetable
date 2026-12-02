@@ -335,7 +335,9 @@ public final class SdjtuCasHttp {
             }
 
             String key = domain + "|" + path + "|" + name;
-            String origin = uri.getScheme() + "://" + reqHost + (uri.getPort() > 0 ? ":" + uri.getPort() : "") + "/";
+            String reqDir = defaultPath(uri.getRawPath());
+            String origin = uri.getScheme() + "://" + reqHost + (uri.getPort() > 0 ? ":" + uri.getPort() : "")
+                    + (reqDir.endsWith("/") ? reqDir : reqDir + "/");
             Entry entry = new Entry(domain, hostOnly, path, name, value, secure, origin, setCookieHeader.trim());
             if (expired) {
                 entries.remove(key);

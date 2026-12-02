@@ -1,5 +1,6 @@
 package com.ecut.campus;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -26,8 +27,8 @@ import android.widget.Toast;
 final class SdjtuCredentialsDialog {
     private SdjtuCredentialsDialog() {}
 
-    static void show(MainActivity activity, Runnable refresh) {
-        if (SdjtuCredentials.isUpdating() || activity.isFinishing() || activity.isDestroyed()) return;
+    static void show(Activity activity, Runnable refresh) {
+        if (SdjtuCredentials.isUpdating() || activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         G.init(activity);
 
         SdjtuCredentials.Account existing = SdjtuCredentials.load(activity);
@@ -156,7 +157,7 @@ final class SdjtuCredentialsDialog {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 boolean removed = SdjtuCredentials.clear(activity);
                 dialog.dismiss();
-                refresh.run();
+                if (refresh != null) refresh.run();
                 Toast.makeText(activity, removed ? "已清除凭据，自动登录已关闭" : "已停用自动登录，请重试清除",
                         Toast.LENGTH_SHORT).show();
             });
@@ -199,7 +200,7 @@ final class SdjtuCredentialsDialog {
             SdjtuCredentials.save(activity, name, password.getText().toString(), saved -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 dialog.dismiss();
-                refresh.run();
+                if (refresh != null) refresh.run();
                 Toast.makeText(activity, saved ? "自动登录已启用" : "保存失败，请重试",
                         Toast.LENGTH_SHORT).show();
             });
@@ -243,7 +244,7 @@ final class SdjtuCredentialsDialog {
         tv.setVisibility(View.VISIBLE);
     }
 
-    private static void styleFieldBox(MainActivity a, View box, boolean focused) {
+    private static void styleFieldBox(Activity a, View box, boolean focused) {
         if (box == null) return;
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(a, G.GLASS ? 12f : 6f));
@@ -252,7 +253,7 @@ final class SdjtuCredentialsDialog {
         box.setBackground(bg);
     }
 
-    private static TextView actionTextBtn(MainActivity a, String label, int color) {
+    private static TextView actionTextBtn(Activity a, String label, int color) {
         TextView tv = new TextView(a);
         tv.setText(label);
         tv.setTextSize(14f);
@@ -264,7 +265,7 @@ final class SdjtuCredentialsDialog {
         return tv;
     }
 
-    private static int dp(MainActivity a, float v) {
+    private static int dp(Activity a, float v) {
         return Math.round(v * a.getResources().getDisplayMetrics().density);
     }
 }

@@ -20,6 +20,8 @@ final class SdjtuLoginForm {
     static final String READY = "READY";
     static final String MANUAL = "MANUAL";
     static final String SUBMITTED = "SUBMITTED";
+    static final String WRONG_CREDENTIALS = "WRONG_CREDENTIALS";
+    static final String LOCKED = "LOCKED";
 
     private static final String HOST = "wwebvpn.sdjtu.edu.cn";
     private static final String PATH = "/https/77726476706e69737468656265737421f3f652cd69236c5a6a1dc7a99c406d36e9/cas/login";
@@ -132,6 +134,8 @@ final class SdjtuLoginForm {
             if ("\"WAIT\"".equals(result)) done.onReceiveValue(WAIT);
             else if ("\"READY\"".equals(result)) done.onReceiveValue(READY);
             else if ("\"SUBMITTED\"".equals(result)) done.onReceiveValue(SUBMITTED);
+            else if ("\"WRONG_CREDENTIALS\"".equals(result)) done.onReceiveValue(WRONG_CREDENTIALS);
+            else if ("\"LOCKED\"".equals(result)) done.onReceiveValue(LOCKED);
             else done.onReceiveValue(MANUAL);
         });
     }

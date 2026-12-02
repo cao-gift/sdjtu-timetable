@@ -15,6 +15,21 @@
     function visibleElements(root, selector) {
         return Array.from(root.querySelectorAll(selector)).filter(visible);
     }
+    const lockedPattern = /(?:账号|账户|用户).{0,6}(?:已?锁定|被锁定|冻结|禁用)|锁定\s*\d+\s*分钟|密码错误次数过多|尝试次数过多|错误次数超限/i;
+    const wrongCredPattern = /(?:用户名|账号|账户|学号|工号)?(?:或|\/)?密码(?:不?正确|错误|有误|不匹配|无效)|密码错误|认证失败|身份认证失败|登录失败.{0,8}密码|Invalid\s+credentials|Bad\s+credentials/i;
+    function authFailureState() {
+        const noticeSelector = '[role=alert]:not(:empty),.ant-message-error,.ant-message-notice,.ant-notification-notice,' +
+            '.ant-alert,.ant-form-explain:not(:empty),.ant-form-item-explain-error:not(:empty),' +
+            '[role=dialog],.ant-modal,#msg,.errors,.error-msg,.login-error,[class*=error i]:not(input):not(form)';
+        const notices = visibleElements(document, noticeSelector);
+        for (let i = 0; i < notices.length; i++) {
+            const text = (notices[i].textContent || '').replace(/\s+/g, ' ').trim();
+            if (!text || text.length > 260) continue;
+            if (lockedPattern.test(text)) return 'LOCKED';
+            if (wrongCredPattern.test(text)) return 'WRONG_CREDENTIALS';
+        }
+        return '';
+    }
     function challenge() {
         return visibleElements(document, '[role=dialog],.ant-modal,.ant-notification-notice,.ant-message-error,' +
             '[role=alert]:not(:empty),.ant-form-explain:not(:empty),.ant-form-item-explain-error:not(:empty),' +
@@ -23,6 +38,8 @@
     }
 
     const form = document.getElementById('normalLoginForm');
+    const failure = authFailureState();
+    if (failure) return failure;
     if (challenge()) return 'MANUAL';
     if (!form || document.readyState === 'loading') return 'WAIT';
     const user = form.querySelector('input#nameInput[name=username][autocomplete=username]');

@@ -112,7 +112,8 @@ public final class Http {
                     if (code != 307 && code != 308) method = "GET";
                     continue;
                 }
-                String body = (code >= 200 && code < 300) ? readBody(conn, o.maxBytes) : "";
+                String body = (code >= 200 && code < 300) ? readBody(conn, o.maxBytes)
+                        : (code == 403 ? readBody(conn, Math.min(o.maxBytes > 0 ? o.maxBytes : 4096, 4096)) : "");
                 return new Response(code, currentUrl, body, false, false, false, "");
             } finally {
                 if (conn != null) conn.disconnect();
