@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "tag": "v1.7.2",
-  "versionName": "1.7.2",
-  "versionCode": 84,
-  "name": "驴驴课表 v1.7.2",
-  "notes": "1. **修复自动登录停留在统一门户、未自动进入教务系统的问题**：移除门户首页尚未就绪时的抢跳竞态，改为门户就绪后直跳教务 SSO + 退回门户自动点击「教务系统」卡片双保险，并将登录阶段切回稳定的隐藏 WebView 通道（同时完整保留登录后的课表、成绩、空教室、培养方案与考试安排 HTTP 直连秒出）。\n2. **新增账号或密码错误 / 账号锁定精准提示**：实时识别统一门户返回的「账号或密码错误」与「账号已锁定 / 尝试次数过多」提示，命中后立即暂停自动登录防止锁号，并弹出统一的纸墨 / 磨砂玻璃提示卡，支持一键「修改账号密码」后自动重试。\n3. **收紧 HTTP 403 与 IP 限制判定**：仅当响应正文确实命中「当前 IP 被禁止访问」等学校防火墙提示时才报 IP 限制，避免普通 403 误报中断同步；同步修复后台静默预登误暂停与 Cookie 路径隔离问题。",
-  "apkUrl": "/downloads/lvlv-v1.7.2.apk",
-  "githubApkUrl": "https://github.com/cao-gift/sdjtu-timetable/releases/download/v1.7.2/lvlv-v1.7.2.apk",
+  "tag": "v1.7.3",
+  "versionName": "1.7.3",
+  "versionCode": 85,
+  "name": "驴驴课表 v1.7.3",
+  "notes": "1. **考试安排新增「提前考试监考老师」与「正常考试座位号」清晰展示**：同时兼容正常期末考试表（座位号，不误读授课教师）与随堂提前考试表（监考老师），完整支持多行英文监考名、多人逗号分隔以及监考老师 / 座位号 / 考场 / 时间等任意字段为空的容错场景，并同步至课表考试详情、考前提醒与系统日历。\n2. **新增学业成绩与 GPA 导出及系统分享**：在「学业成绩」页顶栏新增「导出」按钮，支持按全部学期或单学期导出含总 GPA、加权平均分、各学期汇总与逐门明细的 CSV 表格（UTF-8 BOM，Excel / WPS 无乱码）、TXT 文本成绩单或直接发送文字，一键通过系统分享发给微信文件传输助手。\n3. **精简构建**：清理早期已停用的历史遗留代码，保持安装包小巧稳定。",
+  "apkUrl": "/downloads/lvlv-v1.7.3.apk",
+  "githubApkUrl": "https://github.com/cao-gift/sdjtu-timetable/releases/download/v1.7.3/lvlv-v1.7.3.apk",
   "pageUrl": "/",
-  "fileName": "lvlv-v1.7.2.apk",
-  "size": 3645658,
-  "sha256": "c9960c60fdc1ebfc55b72a677b4a5cc417437440e490911722eff8ecfc07cbcc",
-  "publishedAt": "2026-12-02T13:27:27.303Z"
+  "fileName": "lvlv-v1.7.3.apk",
+  "size": 3637981,
+  "sha256": "7a20907c2d3e1aee4ea92d1149200cfd03cea935525099ce30cea75844839556",
+  "publishedAt": "2026-12-10T12:57:00.299Z"
 }
