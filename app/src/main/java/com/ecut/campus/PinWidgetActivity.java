@@ -56,19 +56,21 @@ public final class PinWidgetActivity extends AppCompatActivity {
         return new Intent(c, PinWidgetActivity.class);
     }
 
-    /** 设置里的按钮：让用户选择要添加的小组件样式（今日课程 / 4×4 周课表网格 / 2×2 倒计时 / 4×1 进度条）。 */
+    /** 设置里的按钮：让用户选择要添加的小组件样式（今日课程 / 4×4 周课表网格 / 2×2 倒计时 / 4×1 进度条 / 2×2 考试倒计时）。 */
     static void choose(android.app.Activity a) {
         GaugeDialog.pickList(a, "WIDGET · 桌面小组件", "选择要添加的桌面组件",
                 new String[]{
                         "今日课程（4×2，可缩 2×2）",
                         "本周课表网格（4×4，可缩 4×3）",
                         "下一节课倒计时（2×2）",
-                        "今日进度条（4×1）"
+                        "今日进度条（4×1）",
+                        "考试倒计时（2×2，可拉 4×2）"
                 }, -1, which -> {
                     Intent i = intent(a);
                     if (which == 1) i.putExtra(EXTRA_WIDGET, "week");
                     else if (which == 2) i.putExtra(EXTRA_WIDGET, "countdown");
                     else if (which == 3) i.putExtra(EXTRA_WIDGET, "progress");
+                    else if (which == 4) i.putExtra(EXTRA_WIDGET, "exam");
                     else i.putExtra(EXTRA_WIDGET, "class");
                     a.startActivity(i);
                 });
@@ -158,6 +160,7 @@ public final class PinWidgetActivity extends AppCompatActivity {
         if ("week".equals(k)) return WeekGridWidget.class;
         if ("countdown".equals(k)) return CountdownWidget.class;
         if ("progress".equals(k)) return DayProgressWidget.class;
+        if ("exam".equals(k)) return ExamCountdownWidget.class;
         return ClassWidget.class;
     }
 
@@ -167,7 +170,9 @@ public final class PinWidgetActivity extends AppCompatActivity {
         Class<?> p = selectedProvider();
         String label = p == WeekGridWidget.class ? "本周课表网格 · 4×4，可缩 4×3"
                 : (p == CountdownWidget.class ? "下一节课倒计时 · 2×2"
-                : (p == DayProgressWidget.class ? "今日进度条 · 4×1" : "今日课程 · 4×2，可拉成 2×2"));
+                : (p == DayProgressWidget.class ? "今日进度条 · 4×1"
+                : (p == ExamCountdownWidget.class ? "考试倒计时 · 2×2，可拉 4×2"
+                : "今日课程 · 4×2，可拉成 2×2")));
         ((TextView) findViewById(R.id.pin_name)).setText(label);
     }
 
@@ -221,15 +226,14 @@ public final class PinWidgetActivity extends AppCompatActivity {
                     countBefore = placed();
                     m.requestPinAppWidget(new ComponentName(this, selectedProvider()),
                             null, pinCallback());
-                    android.widget.Toast.makeText(this, "已经请过桌面了；没弹窗的话就按上面几步手动加",
-                            android.widget.Toast.LENGTH_LONG).show();
+                    GaugeNotice.showLong(this, "已经请过桌面了；没弹窗的话就按上面几步手动加");
                     return;
                 }
             } catch (Exception ignored) {
                 // 落到下面的提示
             }
         }
-        android.widget.Toast.makeText(this, "这个桌面不支持一键添加，按上面几步手动加", android.widget.Toast.LENGTH_LONG).show();
+        GaugeNotice.showLong(this, "这个桌面不支持一键添加，按上面几步手动加");
     }
 
     private PendingIntent pinCallback() {
@@ -391,13 +395,13 @@ public final class PinWidgetActivity extends AppCompatActivity {
             try {
                 startActivity(i);
                 fromSettings = true;
-                android.widget.Toast.makeText(this, "找到「桌面快捷方式」打开，再回到驴驴课表", android.widget.Toast.LENGTH_LONG).show();
+                GaugeNotice.showLong(this, "找到「桌面快捷方式」打开，再回到驴驴课表");
                 return;
             } catch (Exception ignored) {
                 // 这家没有这个页面，或不让打开，试下一个
             }
         }
-        android.widget.Toast.makeText(this, "打不开权限页，去 设置 → 应用 → 驴驴课表 → 权限 里找「桌面快捷方式」", android.widget.Toast.LENGTH_LONG).show();
+        GaugeNotice.showLong(this, "打不开权限页，去 设置 → 应用 → 驴驴课表 → 权限 里找「桌面快捷方式」");
     }
 
     private static Intent comp(String pkg, String cls) {

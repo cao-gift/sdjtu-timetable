@@ -3,7 +3,6 @@ package com.ecut.campus;
 import android.app.Activity;
 import android.content.Context;
 import android.os.Build;
-import android.widget.Toast;
 
 import com.ecut.campus.data.DiagBundle;
 import com.ecut.campus.data.Timetable;
@@ -364,6 +363,14 @@ public final class DiagLog {
                         .append(" · ").append(e.totalWeeks).append("周 · ").append(e.courseCount).append("门")
                         .append(e.custom ? " · 自建" : "").append('\n');
             }
+            File qDir = com.ecut.campus.data.SemesterArchive.quarantineDir(ctx);
+            File[] qFiles = qDir.isDirectory() ? qDir.listFiles(File::isFile) : null;
+            if (qFiles != null && qFiles.length > 0) {
+                x.append("损坏归档隔离备份: ").append(qFiles.length).append(" 份\n");
+                for (File qf : qFiles) {
+                    x.append("  ! ").append(qf.getName()).append(" (").append(qf.length()).append(" B)\n");
+                }
+            }
         });
 
         section(sb, "本地课表", x -> {
@@ -500,7 +507,7 @@ public final class DiagLog {
             log(a, "diag", "已导出诊断包 " + name + " · 快照 " + snaps.size() + " 份");
             ShareFiles.send(a, out, "application/zip", "驴驴课表诊断包 v" + BuildConfig.VERSION_NAME, "发送诊断包");
         } catch (Throwable e) {
-            Toast.makeText(a, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "导出失败：" + e.getMessage());
         }
     }
 

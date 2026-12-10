@@ -100,7 +100,7 @@ public final class ExamReminder {
                 .setContentTitle(title)
                 .setContentText(text == null || text.isEmpty() ? "请提前核对准考证与考场" : text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
-                .setColor(0xFFFF4A1C)
+                .setColor(androidx.core.content.ContextCompat.getColor(c, R.color.g_accent))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)

@@ -90,13 +90,61 @@ public class GradesExporterTest {
     }
 
     @Test
+    public void exportsAllSemestersXlsxValidZipAndWording() throws Exception {
+        Grades g = sampleGrades();
+        byte[] xlsx = GradesExporter.toXlsx(g, "ALL", GradeSort.DEFAULT, "2026-12-10 21:30");
+        assertTrue(xlsx.length > 500);
+        // ZIP 魔数 PK\x03\x04
+        assertEquals('P', (char) xlsx[0]);
+        assertEquals('K', (char) xlsx[1]);
+
+        String sheetXml = readZipEntry(xlsx, "xl/worksheets/sheet1.xml");
+        assertTrue(sheetXml.contains("驴驴课表 · 学业成绩单（仅供参考）"));
+        assertFalse(sheetXml.contains("口径仅供参考"));
+        assertTrue(sheetXml.contains("2026-12-10 21:30"));
+        assertTrue(sheetXml.contains("各学期汇总"));
+        assertTrue(sheetXml.contains("高等数学A"));
+        assertTrue(sheetXml.contains("M101"));
+        assertTrue(sheetXml.contains("未通过"));
+        assertTrue(sheetXml.contains("<cols>"));
+        assertTrue(sheetXml.contains("<mergeCell ref=\"A1:I1\"/>"));
+    }
+
+    @Test
     public void handlesEmptyGradesAndGeneratesSafeFileNames() {
         assertEquals("", GradesExporter.toCsv(new Grades(), "ALL", GradeSort.DEFAULT, ""));
         assertEquals("", GradesExporter.toPlainText(null, "ALL", GradeSort.DEFAULT, ""));
+        assertEquals(0, GradesExporter.toXlsx(new Grades(), "ALL", GradeSort.DEFAULT, "").length);
         assertEquals("", GradesExporter.toCsv(sampleGrades(), "2099-2100-1", GradeSort.DEFAULT, ""));
-        assertEquals("lvlv_grades_all_20261210.csv",
-                GradesExporter.suggestedFileName("ALL", "csv", "20261210"));
-        assertEquals("lvlv_grades_2025-2026-2_20261210.txt",
-                GradesExporter.suggestedFileName("2025-2026-2", "txt", "20261210"));
+        assertEquals("学业成绩_全部学期_20261210.xlsx",
+                GradesExporter.suggestedFileName("ALL", null, "20261210"));
+        assertEquals("学业成绩_全部学期_20261210.xlsx",
+                GradesExporter.suggestedFileName("ALL", "xlsx", "20261210"));
+        assertEquals("学业成绩_2025-2026-2_20261210.xlsx",
+                GradesExporter.suggestedFileName("2025-2026-2", "xlsx", "20261210"));
+        // 核验纯文本与 CSV 也改为「仅供参考」
+        String csv = GradesExporter.toCsv(sampleGrades(), "ALL", GradeSort.DEFAULT, "2026-12-10 20:50");
+        assertTrue(csv.contains("（仅供参考）"));
+        assertFalse(csv.contains("口径仅供参考"));
+        String txt = GradesExporter.toPlainText(sampleGrades(), "ALL", GradeSort.DEFAULT, "2026-12-10 20:50");
+        assertTrue(txt.contains("（仅供参考）"));
+        assertFalse(txt.contains("口径仅供参考"));
+    }
+
+    private static String readZipEntry(byte[] zipBytes, String name) throws Exception {
+        try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(zipBytes))) {
+            java.util.zip.ZipEntry e;
+            while ((e = zis.getNextEntry()) != null) {
+                if (name.equals(e.getName())) {
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[1024];
+                    int n;
+                    while ((n = zis.read(buf)) > 0) out.write(buf, 0, n);
+                    return out.toString(java.nio.charset.StandardCharsets.UTF_8.name());
+                }
+            }
+        }
+        throw new AssertionError("Missing zip entry: " + name);
     }
 }

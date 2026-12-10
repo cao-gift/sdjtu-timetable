@@ -3,15 +3,17 @@ package com.ecut.campus.data;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 培养方案 × 本地成绩 × 当前课表 联动匹配器（纯 Java，无 Android 依赖）。
- * 优先按课程号（code）精确匹配，兜底按规范化课程名匹配，避免因强智方案页缺少修读列导致无法估算毕业学分进度。
+ * 优先按课程号（code）精确匹配，兜底按规范化课程名匹配，并保留完整匹配溯源信息
+ * （命中学期、课程号、课程名、成绩来源以及老记录缺课号/同名多记录提示）。
  */
 public final class PlanProgress {
 
@@ -22,13 +24,100 @@ public final class PlanProgress {
         UNTAKEN
     }
 
+    public enum MatchSource {
+        GRADES_BY_CODE,
+        GRADES_BY_NAME,
+        TIMETABLE_BY_CODE,
+        TIMETABLE_BY_NAME,
+        PLAN_RAW_STATUS,
+        NONE
+    }
+
+    /** 单条本地成绩或课表候选记录（用于修读状态溯源解释）。 */
+    public static final class TraceRecord {
+        public final String origin;     // "本地成绩" | "当前课表"
+        public final String termId;
+        public final String termName;
+        public final String code;
+        public final String name;
+        public final String score;
+        public final boolean passed;
+
+        public TraceRecord(String origin, String termId, String termName,
+                           String code, String name, String score, boolean passed) {
+            this.origin = origin == null ? "" : origin;
+            this.termId = termId == null ? "" : termId.trim();
+            this.termName = termName == null ? "" : termName.trim();
+            this.code = code == null ? "" : code.trim();
+            this.name = name == null ? "" : name.trim();
+            this.score = score == null ? "" : score.trim();
+            this.passed = passed;
+        }
+
+        public String termDisplay() {
+            if (!termName.isEmpty() && !termName.equals(termId)) {
+                return termId.isEmpty() ? termName : termId + "（" + termName + "）";
+            }
+            return termId.isEmpty() ? "未标明学期" : termId;
+        }
+    }
+
     public static final class CourseMatch {
         public final Status status;
         public final String scoreLabel;
+        public final MatchSource source;
+        public final TraceRecord matchedRecord;
+        public final List<TraceRecord> candidates;
+        public final boolean legacyMissingCode;
 
         public CourseMatch(Status status, String scoreLabel) {
+            this(status, scoreLabel, MatchSource.NONE, null, Collections.emptyList(), false);
+        }
+
+        public CourseMatch(Status status, String scoreLabel, MatchSource source,
+                           TraceRecord matchedRecord, List<TraceRecord> candidates,
+                           boolean legacyMissingCode) {
             this.status = status;
             this.scoreLabel = scoreLabel == null ? "" : scoreLabel;
+            this.source = source == null ? MatchSource.NONE : source;
+            this.matchedRecord = matchedRecord;
+            this.candidates = candidates == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(candidates));
+            this.legacyMissingCode = legacyMissingCode;
+        }
+
+        /** 生成清晰可读的匹配依据说明，重点提示老记录缺课号与同名多条候选。 */
+        public String explanation() {
+            switch (source) {
+                case GRADES_BY_CODE:
+                    return "按课程号精确匹配到本地成绩";
+                case GRADES_BY_NAME:
+                    if (legacyMissingCode && candidates.size() > 1) {
+                        return "本地成绩记录缺少课程号，按课程名回退匹配（共发现 " + candidates.size() + " 条同名记录，请核对）";
+                    }
+                    if (legacyMissingCode) {
+                        return "本地成绩记录缺少课程号，已按课程名回退匹配";
+                    }
+                    if (candidates.size() > 1) {
+                        return "按课程名匹配到本地成绩（共发现 " + candidates.size() + " 条同名记录，优先展示已通过记录）";
+                    }
+                    return "课程号未命中，已按课程名匹配到本地成绩";
+                case TIMETABLE_BY_CODE:
+                    return "按课程号精确匹配到当前学期课表";
+                case TIMETABLE_BY_NAME:
+                    if (legacyMissingCode) {
+                        return "本地课表记录缺少课程号，已按课程名回退匹配";
+                    }
+                    if (candidates.size() > 1) {
+                        return "按课程名匹配到当前学期课表（共 " + candidates.size() + " 条同名课）";
+                    }
+                    return "按课程名匹配到当前学期课表";
+                case PLAN_RAW_STATUS:
+                    return "来自教务培养方案原始修读状态文本";
+                default:
+                    return "暂未在本地成绩或当前课表中匹配到修读记录";
+            }
         }
     }
 
@@ -63,12 +152,12 @@ public final class PlanProgress {
         }
     }
 
-    private final Map<String, Grades.CourseGrade> passedByCode = new HashMap<>();
-    private final Map<String, Grades.CourseGrade> passedByName = new HashMap<>();
-    private final Map<String, Grades.CourseGrade> failedByCode = new HashMap<>();
-    private final Map<String, Grades.CourseGrade> failedByName = new HashMap<>();
-    private final Set<String> activeCodes = new HashSet<>();
-    private final Set<String> activeNames = new HashSet<>();
+    private final Map<String, List<TraceRecord>> passedByCode = new HashMap<>();
+    private final Map<String, List<TraceRecord>> passedByName = new HashMap<>();
+    private final Map<String, List<TraceRecord>> failedByCode = new HashMap<>();
+    private final Map<String, List<TraceRecord>> failedByName = new HashMap<>();
+    private final Map<String, List<TraceRecord>> activeByCode = new HashMap<>();
+    private final Map<String, List<TraceRecord>> activeByName = new HashMap<>();
     private final boolean hasLocalData;
 
     private PlanProgress(Grades grades, Timetable timetable) {
@@ -76,69 +165,136 @@ public final class PlanProgress {
         if (grades != null && grades.semesters != null) {
             for (Grades.SemesterGrades sem : grades.semesters) {
                 if (sem == null || sem.courses == null) continue;
+                String termId = sem.id == null ? "" : sem.id;
+                String termName = sem.name == null ? "" : sem.name;
                 for (Grades.CourseGrade cg : sem.courses) {
                     if (cg == null) continue;
                     any = true;
                     String code = normCode(cg.code);
                     String name = normName(cg.name);
+                    TraceRecord rec = new TraceRecord("本地成绩", termId, termName,
+                            cg.code, cg.name, cg.score, cg.isPassed);
                     if (cg.isPassed) {
-                        if (!code.isEmpty()) passedByCode.putIfAbsent(code, cg);
-                        if (!name.isEmpty()) passedByName.putIfAbsent(name, cg);
+                        if (!code.isEmpty()) addTo(passedByCode, code, rec);
+                        if (!name.isEmpty()) addTo(passedByName, name, rec);
                     } else {
-                        if (!code.isEmpty()) failedByCode.putIfAbsent(code, cg);
-                        if (!name.isEmpty()) failedByName.putIfAbsent(name, cg);
+                        if (!code.isEmpty()) addTo(failedByCode, code, rec);
+                        if (!name.isEmpty()) addTo(failedByName, name, rec);
                     }
                 }
             }
         }
         if (timetable != null && timetable.courses != null) {
+            String termId = timetable.semester == null ? "" : timetable.semester.id;
+            String termName = timetable.semester == null ? "" : timetable.semester.name;
             for (Timetable.Course c : timetable.courses) {
                 if (c == null) continue;
                 any = true;
                 String code = normCode(c.code);
                 String name = normName(c.name);
-                if (!code.isEmpty()) activeCodes.add(code);
-                if (!name.isEmpty()) activeNames.add(name);
+                TraceRecord rec = new TraceRecord("当前课表", termId, termName,
+                        c.code, c.name, "修读中", false);
+                if (!code.isEmpty()) addTo(activeByCode, code, rec);
+                if (!name.isEmpty()) addTo(activeByName, name, rec);
             }
         }
         this.hasLocalData = any;
+    }
+
+    private static void addTo(Map<String, List<TraceRecord>> map, String key, TraceRecord rec) {
+        map.computeIfAbsent(key, k -> new ArrayList<>()).add(rec);
     }
 
     public static PlanProgress index(Grades grades, Timetable timetable) {
         return new PlanProgress(grades, timetable);
     }
 
-    /** 判定单门培养方案课程的综合修读状态（本地成绩 > 当前在读课表 > 教务原状态文本）。 */
+    /** 判定单门培养方案课程的综合修读状态并附带完整溯源（本地成绩 > 当前在读课表 > 教务原状态文本）。 */
     public CourseMatch match(String code, String name, String rawStatus) {
         String c = normCode(code);
         String n = normName(name);
 
-        Grades.CourseGrade passed = !c.isEmpty() ? passedByCode.get(c) : null;
-        if (passed == null && !n.isEmpty()) passed = passedByName.get(n);
-        if (passed != null) {
-            String sc = passed.score == null ? "" : passed.score.trim();
-            return new CourseMatch(Status.PASSED, sc.isEmpty() ? "已通过" : sc);
+        // 1. 本地成绩（已通过）：先按课程号精确匹配，再按规范化课程名回退
+        List<TraceRecord> passedCodeList = !c.isEmpty() ? passedByCode.get(c) : null;
+        if (passedCodeList != null && !passedCodeList.isEmpty()) {
+            TraceRecord best = passedCodeList.get(0);
+            String sc = best.score.isEmpty() ? "已通过" : best.score;
+            return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_CODE,
+                    best, passedCodeList, false);
+        }
+        List<TraceRecord> passedNameList = !n.isEmpty() ? passedByName.get(n) : null;
+        if (passedNameList != null && !passedNameList.isEmpty()) {
+            TraceRecord best = pickBestNameCandidate(passedNameList, c);
+            String sc = best.score.isEmpty() ? "已通过" : best.score;
+            boolean missingCode = best.code.isEmpty();
+            List<TraceRecord> allSameName = combineSameName(n);
+            return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_NAME,
+                    best, allSameName, missingCode);
         }
 
-        if ((!c.isEmpty() && activeCodes.contains(c)) || (!n.isEmpty() && activeNames.contains(n))) {
-            return new CourseMatch(Status.IN_PROGRESS, "修读中");
+        // 2. 当前课表（修读中）：先课程号，再课程名
+        List<TraceRecord> activeCodeList = !c.isEmpty() ? activeByCode.get(c) : null;
+        if (activeCodeList != null && !activeCodeList.isEmpty()) {
+            return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_CODE,
+                    activeCodeList.get(0), activeCodeList, false);
+        }
+        List<TraceRecord> activeNameList = !n.isEmpty() ? activeByName.get(n) : null;
+        if (activeNameList != null && !activeNameList.isEmpty()) {
+            TraceRecord best = pickBestNameCandidate(activeNameList, c);
+            boolean missingCode = best.code.isEmpty();
+            return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_NAME,
+                    best, combineSameName(n), missingCode);
         }
 
-        Grades.CourseGrade failed = !c.isEmpty() ? failedByCode.get(c) : null;
-        if (failed == null && !n.isEmpty()) failed = failedByName.get(n);
-        if (failed != null) {
-            String sc = failed.score == null ? "" : failed.score.trim();
-            return new CourseMatch(Status.FAILED, sc.isEmpty() ? "未通过" : sc);
+        // 3. 本地成绩（未通过）
+        List<TraceRecord> failedCodeList = !c.isEmpty() ? failedByCode.get(c) : null;
+        if (failedCodeList != null && !failedCodeList.isEmpty()) {
+            TraceRecord best = failedCodeList.get(0);
+            String sc = best.score.isEmpty() ? "未通过" : best.score;
+            return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_CODE,
+                    best, failedCodeList, false);
+        }
+        List<TraceRecord> failedNameList = !n.isEmpty() ? failedByName.get(n) : null;
+        if (failedNameList != null && !failedNameList.isEmpty()) {
+            TraceRecord best = pickBestNameCandidate(failedNameList, c);
+            String sc = best.score.isEmpty() ? "未通过" : best.score;
+            boolean missingCode = best.code.isEmpty();
+            return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_NAME,
+                    best, combineSameName(n), missingCode);
         }
 
+        // 4. 培养方案原始修读状态文本
         String raw = rawStatus == null ? "" : rawStatus.trim();
         if (raw.contains("已修") || raw.contains("通过") || raw.contains("免修")) {
-            return new CourseMatch(Status.PASSED, raw);
+            return new CourseMatch(Status.PASSED, raw, MatchSource.PLAN_RAW_STATUS, null,
+                    Collections.emptyList(), false);
         }
         if (raw.contains("在修") || raw.contains("修读中") || raw.contains("选修中")) {
-            return new CourseMatch(Status.IN_PROGRESS, raw);
+            return new CourseMatch(Status.IN_PROGRESS, raw, MatchSource.PLAN_RAW_STATUS, null,
+                    Collections.emptyList(), false);
         }
-        return new CourseMatch(Status.UNTAKEN, "");
+        return new CourseMatch(Status.UNTAKEN, "", MatchSource.NONE, null, Collections.emptyList(), false);
+    }
+
+    /** 同名回退时，若方案有课程号，优先挑缺课号的老记录（避免误优先其它不同编号同名课）。 */
+    private static TraceRecord pickBestNameCandidate(List<TraceRecord> list, String planNormCode) {
+        if (!planNormCode.isEmpty()) {
+            for (TraceRecord r : list) {
+                if (r.code.isEmpty()) return r;
+            }
+        }
+        return list.get(0);
+    }
+
+    private List<TraceRecord> combineSameName(String normName) {
+        List<TraceRecord> all = new ArrayList<>();
+        List<TraceRecord> p = passedByName.get(normName);
+        if (p != null) all.addAll(p);
+        List<TraceRecord> a = activeByName.get(normName);
+        if (a != null) all.addAll(a);
+        List<TraceRecord> f = failedByName.get(normName);
+        if (f != null) all.addAll(f);
+        return all;
     }
 
     /** 汇总整份培养方案的毕业学分完成度。 */

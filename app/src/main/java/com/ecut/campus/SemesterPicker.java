@@ -9,7 +9,6 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -247,12 +246,12 @@ final class SemesterPicker {
                         if (!e.id.equals(entry.id)) { fallback = e.id; break; }
                     }
                     if (!SemesterArchive.deleteSemester(a, entry.id)) {
-                        Toast.makeText(a, "删除失败", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(a, "删除失败");
                         return;
                     }
                     if (wasActive && !fallback.isEmpty()) switchToSemester(fallback);
                     a.refreshTimetableTab();
-                    Toast.makeText(a, "已删除：" + name, Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(a, "已删除：" + name);
                     dismissSemesterPicker();
                     show();
                 })
@@ -275,7 +274,7 @@ final class SemesterPicker {
         }
 
         a.refreshTimetableTab();
-        Toast.makeText(a, "已切换到 " + target.semester.name, Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(a, "已切换到 " + target.semester.name);
     }
 
     private void promptCreateSemester() {
@@ -293,8 +292,7 @@ final class SemesterPicker {
                     Timetable t = SemesterArchive.createCustomSemester(a, name);
                     Prefs.setCurrentWeek(a, 1);
                     a.refreshTimetableTab();
-                    Toast.makeText(a, "已创建并切换：" + t.semester.name,
-                            Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(a, "已创建并切换：" + t.semester.name);
                 })
                 .show();
     }

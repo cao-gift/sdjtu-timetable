@@ -5,6 +5,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -23,23 +25,27 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 查空教室页面的条件构造、顶部条件卡、节次筛选条与教室节次矩阵卡片渲染（从 SdjtuStudyActivity 拆出）。
+ * 查空教室页面的条件构造、顶部条件卡、目标时段/节次筛选条与极简节次矩阵卡片渲染。
+ * - 首行：「1号楼 305　可用至 16:20」（等宽时间直达决策）
+ * - 第二行：极简节次矩阵（留白=空闲、填充=占用、短横线=未知、细竖线=当前节次）
+ * - 支持「按目标起止节次找自习室」与「从现在起连空推荐」互补。
  */
 final class SdjtuStudyRoomsRenderer {
 
     static final class RoomEntry {
-        final String building, room, state, badge;
+        final String building, room, state, badge, untilPhrase;
         final List<SdjtuStudyFormat.PeriodSlot> periods;
         final int freeCount;
         final SdjtuStudyFormat.StudyRecommendation rec;
 
-        RoomEntry(String building, String room, String state, String badge,
+        RoomEntry(String building, String room, String state, String badge, String untilPhrase,
                   List<SdjtuStudyFormat.PeriodSlot> periods, int freeCount,
                   SdjtuStudyFormat.StudyRecommendation rec) {
             this.building = building;
             this.room = room;
             this.state = state;
             this.badge = badge;
+            this.untilPhrase = untilPhrase == null ? "" : untilPhrase;
             this.periods = periods;
             this.freeCount = freeCount;
             this.rec = rec == null ? SdjtuStudyFormat.StudyRecommendation.EMPTY : rec;
@@ -96,7 +102,8 @@ final class SdjtuStudyRoomsRenderer {
     }
 
     void renderHeroCard(LinearLayout heroCard, @Nullable JSONObject data, JSONObject request,
-                        long syncedAt, int defaultWeek, boolean busy, boolean awaitingLogin,
+                        long syncedAt, int defaultWeek, int targetStartSec, int targetEndSec,
+                        boolean busy, boolean awaitingLogin,
                         Runnable onQuery, Runnable onPick) {
         heroCard.removeAllViews();
         heroCard.setVisibility(View.VISIBLE);
@@ -111,6 +118,7 @@ final class SdjtuStudyRoomsRenderer {
                 cond == null ? buildingFallback : cond.optString("buildingLabel", buildingFallback));
         String weekNum = cond == null ? "" : cond.optString("week");
         if (weekNum.isEmpty()) weekNum = String.valueOf(defaultWeek);
+        int weekInt = parseIntSafe(weekNum, defaultWeek);
         int dayNum = data != null && data.optJSONObject("query") != null && data.optJSONObject("query").optInt("day") > 0
                 ? data.optJSONObject("query").optInt("day")
                 : (cond != null && !cond.optString("day").isEmpty()
@@ -132,9 +140,15 @@ final class SdjtuStudyRoomsRenderer {
         place.setText(campusLabel + (buildingLabel.isEmpty() ? "" : "  ·  " + buildingLabel));
         heroCard.addView(place);
 
+        String dateLabel = SdjtuStudyFormat.formatQueryDate(
+                WeekMath.normalizeToMonday(Prefs.semesterStartDate(a)), weekInt, dayNum);
         StringBuilder meta = new StringBuilder();
-        meta.append("第 ").append(weekNum).append(" 周  ·  ").append(SdjtuStudyFormat.weekdayLabel(dayNum));
-        meta.append("  ·  ").append(periodLbl.isEmpty() ? "全部节次" : periodLbl);
+        meta.append("第 ").append(weekNum).append(" 周  ·  ").append(dateLabel);
+        if (targetStartSec > 0 && targetEndSec >= targetStartSec) {
+            meta.append("  ·  目标第 ").append(targetStartSec).append("–").append(targetEndSec).append(" 节连空");
+        } else {
+            meta.append("  ·  ").append(periodLbl.isEmpty() ? "全部节次" : periodLbl);
+        }
         if (!roomFilter.isEmpty()) meta.append("  ·  教室 ").append(roomFilter);
         TextView sub = text(12.5f, G.SUB);
         sub.setTypeface(Typeface.MONOSPACE);
@@ -161,9 +175,11 @@ final class SdjtuStudyRoomsRenderer {
         heroCard.setOnClickListener(null);
     }
 
-    /** 渲染节次筛选胶囊条；返回校正后的 selectedPeriodFilter。 */
+    /** 渲染节次筛选与「按目标时段找自习室」胶囊条；返回校正后的 selectedPeriodFilter。 */
     String renderPeriodBar(LinearLayout periodBarBox, @Nullable JSONObject data,
-                           String selectedPeriodFilter, java.util.function.Consumer<String> onSelect) {
+                           String selectedPeriodFilter, int targetStartSec, int targetEndSec,
+                           java.util.function.Consumer<String> onSelectPeriod,
+                           Runnable onPickTargetRange) {
         periodBarBox.removeAllViews();
         if (data == null) {
             periodBarBox.setVisibility(View.GONE);
@@ -176,18 +192,27 @@ final class SdjtuStudyRoomsRenderer {
             return "";
         }
         periodBarBox.setVisibility(View.VISIBLE);
-        addPeriodChip(periodBarBox, "", "全部时段", selectedPeriodFilter, onSelect);
+        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
+
+        addChip(periodBarBox, "全部时段", !rangeActive && selectedPeriodFilter.isEmpty(),
+                v -> onSelectPeriod.accept(""));
+
+        String rangeLabel = rangeActive
+                ? "第 " + targetStartSec + "–" + targetEndSec + " 节连空 ▾"
+                : "按时段找自习室 ▾";
+        addChip(periodBarBox, rangeLabel, rangeActive, v -> onPickTargetRange.run());
+
         for (int i = 0; i < periods.length(); i++) {
             String p = periods.optString(i).trim();
             if (p.isEmpty()) continue;
-            addPeriodChip(periodBarBox, p, SdjtuStudyFormat.shortPeriodLabel(p), selectedPeriodFilter, onSelect);
+            addChip(periodBarBox, SdjtuStudyFormat.shortPeriodLabel(p),
+                    !rangeActive && p.equals(selectedPeriodFilter),
+                    v -> onSelectPeriod.accept(p));
         }
         return selectedPeriodFilter;
     }
 
-    private void addPeriodChip(LinearLayout periodBarBox, String value, String label,
-                               String selectedPeriodFilter, java.util.function.Consumer<String> onSelect) {
-        boolean selected = value.equals(selectedPeriodFilter);
+    private void addChip(LinearLayout periodBarBox, String label, boolean selected, View.OnClickListener onClick) {
         TextView tv = new TextView(a);
         tv.setText(label);
         tv.setTextSize(12.5f);
@@ -203,7 +228,7 @@ final class SdjtuStudyRoomsRenderer {
             bg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
         }
         tv.setBackground(bg);
-        tv.setOnClickListener(v -> onSelect.accept(value));
+        tv.setOnClickListener(onClick);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMarginEnd(dp(8));
         periodBarBox.addView(tv, lp);
@@ -226,6 +251,7 @@ final class SdjtuStudyRoomsRenderer {
     }
 
     RowsResult buildRows(@Nullable JSONObject data, String needle, String selectedPeriodFilter,
+                         int targetStartSec, int targetEndSec,
                          boolean freeOnly, int actualCurrentWeek, int todayDayOfWeek,
                          int nowMinutes, ScheduleSettings schedule) {
         List<SdjtuStudyActivity.Item> items = new ArrayList<>();
@@ -246,6 +272,7 @@ final class SdjtuStudyRoomsRenderer {
         }
         boolean isQueryingToday = (queriedWeek <= 0 || queriedWeek == actualCurrentWeek)
                 && (queriedDay <= 0 || queriedDay == todayDayOfWeek);
+        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
 
         List<RoomEntry> matched = new ArrayList<>();
         int totalRecords = records == null ? 0 : records.length();
@@ -261,27 +288,42 @@ final class SdjtuStudyRoomsRenderer {
             if (r == null) continue;
             String rawName = r.optString("name");
             SdjtuStudyFormat.RoomLabel split = SdjtuStudyFormat.splitRoomLabel(rawName, buildingHint);
-            String state = SdjtuStudyFormat.effectiveState(r, selectedPeriodFilter);
-            if ("free".equals(state)) totalFree++;
-            SdjtuStudyFormat.StudyRecommendation rec = SdjtuStudyFormat.evaluateStudy(
-                    r, selectedPeriodFilter, isQueryingToday, nowMinutes, schedule);
-            if (rec.fromNowMode) {
-                fromNowActive = true;
-                if (rec.streakSections > 0) {
-                    nowFreeCount++;
-                    if (rec.untilDayEnd) {
-                        untilEndCount++;
-                        if (untilEndTime.isEmpty()) untilEndTime = rec.untilTime;
+            String state;
+            SdjtuStudyFormat.StudyRecommendation rec;
+
+            if (rangeActive) {
+                boolean rangeFree = SdjtuStudyFormat.isFreeForSectionRange(r, targetStartSec, targetEndSec);
+                state = rangeFree ? "free" : "busy";
+                if (rangeFree) totalFree++;
+                if (!rangeFree) continue; // 目标时段模式只列全段连续空闲的房间
+                rec = SdjtuStudyFormat.evaluateTargetRange(r, targetStartSec, targetEndSec, schedule);
+            } else {
+                state = SdjtuStudyFormat.effectiveState(r, selectedPeriodFilter);
+                if ("free".equals(state)) totalFree++;
+                rec = SdjtuStudyFormat.evaluateStudy(
+                        r, selectedPeriodFilter, isQueryingToday, nowMinutes, schedule);
+                if (rec.fromNowMode) {
+                    fromNowActive = true;
+                    if (rec.streakSections > 0) {
+                        nowFreeCount++;
+                        if (rec.untilDayEnd) {
+                            untilEndCount++;
+                            if (untilEndTime.isEmpty()) untilEndTime = rec.untilTime;
+                        }
                     }
                 }
+                if (freeOnly && !"free".equals(state)) continue;
             }
+
             if (!needle.isEmpty() && !(rawName + " " + split.room + " " + split.building)
                     .toLowerCase(Locale.ROOT).contains(needle)) continue;
-            if (freeOnly && !"free".equals(state)) continue;
             if (!split.building.isEmpty()) distinctBuildings.add(split.building);
+
             String badge = rec.badgeOverride.isEmpty()
-                    ? SdjtuStudyFormat.roomBadge(r, selectedPeriodFilter) : rec.badgeOverride;
-            matched.add(new RoomEntry(split.building, split.room, state, badge,
+                    ? SdjtuStudyFormat.roomBadge(r, rangeActive ? "" : selectedPeriodFilter)
+                    : rec.badgeOverride;
+            String untilPhrase = SdjtuStudyFormat.availableUntilPhrase(rec, state);
+            matched.add(new RoomEntry(split.building, split.room, state, badge, untilPhrase,
                     SdjtuStudyFormat.roomPeriods(r),
                     SdjtuStudyFormat.freePeriodCount(r), rec));
         }
@@ -295,29 +337,35 @@ final class SdjtuStudyRoomsRenderer {
             if (x.rec.untilDayEnd != y.rec.untilDayEnd) {
                 return x.rec.untilDayEnd ? -1 : 1;
             }
-            if (selectedPeriodFilter.isEmpty() && x.rec.maxAnyStreakSections != y.rec.maxAnyStreakSections) {
+            if (!rangeActive && selectedPeriodFilter.isEmpty() && x.rec.maxAnyStreakSections != y.rec.maxAnyStreakSections) {
                 return Integer.compare(y.rec.maxAnyStreakSections, x.rec.maxAnyStreakSections);
             }
-            if (selectedPeriodFilter.isEmpty() && x.freeCount != y.freeCount) {
+            if (!rangeActive && selectedPeriodFilter.isEmpty() && x.freeCount != y.freeCount) {
                 return Integer.compare(y.freeCount, x.freeCount);
             }
             return x.room.compareToIgnoreCase(y.room);
         });
 
-        boolean showBuildingOnCard = distinctBuildings.size() > 1;
+        boolean showBuildingOnCard = distinctBuildings.size() > 1 || !buildingHint.isEmpty();
         for (RoomEntry e : matched) {
             items.add(SdjtuStudyActivity.Item.room(e, showBuildingOnCard));
         }
 
+        String legend = "\n浅绿 空闲 · 浅灰 占用 · — 未知 · 竖线 当前节次";
         String countText;
         if (data == null) {
             countText = "";
         } else if (totalRecords == 0) {
             countText = "本次教务查询返回 0 间教室";
         } else if (matched.isEmpty()) {
-            countText = freeOnly
-                    ? "当前筛选时段暂无空闲教室（共 " + totalRecords + " 间，可切「全部教室」查看）"
-                    : "没有符合搜索条件的教室";
+            countText = rangeActive
+                    ? "第 " + targetStartSec + "–" + targetEndSec + " 节暂无全段连续空闲教室（共查 " + totalRecords + " 间）"
+                    : (freeOnly
+                            ? "当前筛选时段暂无空闲教室（共 " + totalRecords + " 间，可切「全部教室」查看）"
+                            : "没有符合搜索条件的教室");
+        } else if (rangeActive) {
+            countText = "第 " + targetStartSec + "–" + targetEndSec + " 节全段连空 "
+                    + matched.size() + "/" + totalRecords + " 间" + legend;
         } else if (fromNowActive && selectedPeriodFilter.isEmpty()) {
             StringBuilder sb = new StringBuilder();
             sb.append("显示 ").append(matched.size()).append(" 间 · 此刻起空闲 ")
@@ -325,114 +373,164 @@ final class SdjtuStudyRoomsRenderer {
             if (untilEndCount > 0 && !untilEndTime.isEmpty()) {
                 sb.append("（").append(untilEndCount).append(" 间可连坐至 ").append(untilEndTime).append("）");
             }
-            countText = sb.toString();
+            countText = sb.append(legend).toString();
         } else {
             String scopeLbl = selectedPeriodFilter.isEmpty()
                     ? "当天有空闲" : SdjtuStudyFormat.shortPeriodLabel(selectedPeriodFilter) + "空闲";
-            countText = "显示 " + matched.size() + " 间 · " + scopeLbl + " " + totalFree + "/" + totalRecords + " 间";
+            countText = "显示 " + matched.size() + " 间 · " + scopeLbl + " "
+                    + totalFree + "/" + totalRecords + " 间" + legend;
         }
         return new RowsResult(items, countText);
     }
 
-    View bindRoomCard(SdjtuStudyActivity.Item item, String selectedPeriodFilter) {
+    View bindRoomCard(SdjtuStudyActivity.Item item, String selectedPeriodFilter,
+                      int targetStartSec, int targetEndSec) {
         RoomEntry r = item.room;
         LinearLayout outer = new LinearLayout(a);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setPadding(0, 0, 0, dp(10));
 
         LinearLayout card = SdjtuStudyActivity.makeCard(a);
+
+        // 首行：「1号楼 305　可用至 16:20」—— 房间号与连续可用时间并排一眼扫清
         LinearLayout top = new LinearLayout(a);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout nameCol = new LinearLayout(a);
-        nameCol.setOrientation(LinearLayout.VERTICAL);
-        TextView roomTv = text(17.5f, G.INK);
+        String titleText = item.showBuilding
+                ? SdjtuStudyFormat.formatCompactRoomTitle(r.building, r.room)
+                : r.room;
+        TextView roomTv = text(16.5f, G.INK);
         roomTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        roomTv.setText(r.room);
-        nameCol.addView(roomTv);
-        if (item.showBuilding && !r.building.isEmpty()) {
-            TextView bldTv = text(11.5f, G.SUB);
-            bldTv.setText(r.building);
-            nameCol.addView(bldTv);
-        }
-        top.addView(nameCol, new LinearLayout.LayoutParams(0, -2, 1f));
+        roomTv.setText(titleText);
+        roomTv.setSingleLine(true);
+        roomTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        top.addView(roomTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        boolean badgeBusyNow = r.rec.fromNowMode && r.rec.streakSections == 0 && "free".equals(r.state);
-        int badgeFg = badgeBusyNow ? G.SUB
-                : "free".equals(r.state) ? freeChipFg() : "unknown".equals(r.state) ? warnChipFg() : G.MUTE;
-        int badgeBgColor = badgeBusyNow ? G.CHIP
-                : "free".equals(r.state) ? freeChipBg() : "unknown".equals(r.state) ? warnChipBg() : G.CHIP;
+        boolean busyNow = r.rec.fromNowMode && r.rec.streakSections == 0 && "free".equals(r.state);
+        boolean hasUntil = r.untilPhrase.startsWith("可用至");
+        int untilColor = hasUntil
+                ? (r.rec.recommended ? freeChipFg() : G.INK)
+                : (busyNow ? G.SUB : ("unknown".equals(r.state) ? warnChipFg() : G.MUTE));
 
-        TextView badge = text(11.5f, badgeFg);
-        badge.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        badge.setPadding(dp(9), dp(4), dp(9), dp(4));
-        GradientDrawable bbg = new GradientDrawable();
-        bbg.setCornerRadius(dp(G.GLASS ? 12 : 4));
-        bbg.setColor(badgeBgColor);
-        badge.setBackground(bbg);
-        badge.setText(r.badge);
-        top.addView(badge);
+        TextView untilTv = text(13.5f, untilColor);
+        untilTv.setTypeface(Typeface.create(Typeface.MONOSPACE, hasUntil ? Typeface.BOLD : Typeface.NORMAL));
+        untilTv.setPadding(dp(10), 0, 0, 0);
+        untilTv.setSingleLine(true);
+        untilTv.setText(r.untilPhrase);
+        top.addView(untilTv);
         card.addView(top);
 
-        if (!r.rec.hintText.isEmpty()) {
-            int hintColor = r.rec.recommended ? freeChipFg() : (badgeBusyNow ? G.MUTE : G.SUB);
-            TextView hintTv = text(12f, hintColor);
-            if (r.rec.recommended) hintTv.setTypeface(Typeface.DEFAULT_BOLD);
-            hintTv.setPadding(0, dp(5), 0, 0);
-            hintTv.setText(r.rec.hintText);
-            card.addView(hintTv);
-        }
-
+        // 第二行：节次矩阵（浅绿=空闲、浅灰=占用、—=未知、细竖线=当前节次）
+        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
         if (!r.periods.isEmpty()) {
             LinearLayout strip = new LinearLayout(a);
             strip.setOrientation(LinearLayout.HORIZONTAL);
             strip.setPadding(0, dp(10), 0, 0);
+
             for (int i = 0; i < r.periods.size(); i++) {
                 SdjtuStudyFormat.PeriodSlot slot = r.periods.get(i);
                 boolean isFree = "free".equals(slot.state);
                 boolean isUnknown = "unknown".equals(slot.state);
-                boolean focused = !selectedPeriodFilter.isEmpty() && selectedPeriodFilter.equals(slot.period);
-                boolean isAnchor = selectedPeriodFilter.isEmpty() && r.rec.fromNowMode && i == r.rec.anchorSlotIndex;
+                boolean focused = !rangeActive && !selectedPeriodFilter.isEmpty()
+                        && selectedPeriodFilter.equals(slot.period);
+                boolean inTargetRange = false;
+                if (rangeActive) {
+                    int[] pr = SdjtuStudyFormat.parsePeriodRange(slot.period);
+                    if (pr != null && pr[1] >= targetStartSec && pr[0] <= targetEndSec) {
+                        inTargetRange = true;
+                    }
+                }
+                boolean isCurrentSlot = !rangeActive && selectedPeriodFilter.isEmpty()
+                        && r.rec.fromNowMode && i == r.rec.anchorSlotIndex;
+
+                FrameLayout cellWrap = new FrameLayout(a);
 
                 LinearLayout cell = new LinearLayout(a);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER);
-                cell.setPadding(dp(4), dp(6), dp(4), dp(6));
+                cell.setPadding(dp(3), dp(5), dp(3), dp(5));
 
                 GradientDrawable cbg = new GradientDrawable();
-                cbg.setCornerRadius(dp(G.GLASS ? 10 : 4));
-                cbg.setColor(isFree ? freeChipBg() : isUnknown ? warnChipBg() : G.CHIP);
-                if (focused) cbg.setStroke(dp(1.5f), G.INK);
-                else if (isAnchor) cbg.setStroke(Math.max(1, dp(1.25f)), isFree ? freeChipFg() : G.STROKE);
+                cbg.setCornerRadius(dp(G.GLASS ? 8 : 5));
+                if (isFree) {
+                    // 保持柔和浅绿填充表达空闲
+                    cbg.setColor(freeChipBg());
+                    if (inTargetRange) {
+                        cbg.setStroke(Math.max(1, dp(1.4f)), G.INK);
+                    } else if (focused || isCurrentSlot) {
+                        cbg.setStroke(Math.max(1, dp(1.4f)), freeChipFg());
+                    }
+                } else if (isUnknown) {
+                    cbg.setColor(warnChipBg());
+                    if (focused || isCurrentSlot) {
+                        cbg.setStroke(Math.max(1, dp(1.4f)), warnChipFg());
+                    }
+                } else {
+                    // 浅灰填充表达占用
+                    cbg.setColor(G.CHIP);
+                    if (focused || isCurrentSlot) {
+                        cbg.setStroke(Math.max(1, dp(1.4f)), focused ? G.INK : G.STROKE);
+                    }
+                }
                 cell.setBackground(cbg);
 
-                TextView pLabel = text(10.5f, isFree ? freeChipFg() : isUnknown ? warnChipFg() : G.MUTE);
+                int slotFg = isFree ? freeChipFg() : (isUnknown ? warnChipFg() : G.MUTE);
+                TextView pLabel = text(10f, slotFg);
                 pLabel.setTypeface(Typeface.MONOSPACE);
                 pLabel.setSingleLine(true);
                 pLabel.setText(slot.shortLabel.replace("节", ""));
                 cell.addView(pLabel);
 
-                TextView pState = text(11.5f, isFree ? freeChipFg() : isUnknown ? warnChipFg() : G.MUTE);
-                pState.setTypeface(Typeface.DEFAULT_BOLD);
-                pState.setText(isFree ? "空" : isUnknown ? "?" : "占");
-                cell.addView(pState);
+                TextView stateTv = text(11f, slotFg);
+                stateTv.setTypeface(isFree ? Typeface.DEFAULT_BOLD : Typeface.MONOSPACE);
+                stateTv.setSingleLine(true);
+                stateTv.setPadding(0, dp(1), 0, 0);
+                stateTv.setText(isFree ? "空" : (isUnknown ? "—" : "占"));
+                cell.addView(stateTv);
 
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, -2, 1f);
-                if (i > 0) clp.setMarginStart(dp(6));
-                strip.addView(cell, clp);
+                cellWrap.addView(cell, new FrameLayout.LayoutParams(-1, -2));
+
+                // 当前节次：左侧内缩细竖线精准定位（纸墨朱砂 / 玻璃砖红）
+                if (isCurrentSlot) {
+                    View cursor = new View(a);
+                    GradientDrawable curBg = new GradientDrawable();
+                    curBg.setCornerRadius(dp(1));
+                    curBg.setColor(G.alarm());
+                    cursor.setBackground(curBg);
+                    FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                            Math.max(2, dp(2)), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+                    clp.setMargins(dp(2), dp(5), 0, dp(5));
+                    cellWrap.addView(cursor, clp);
+                }
+
+                cellWrap.setContentDescription(slot.shortLabel
+                        + (isFree ? " 空闲" : isUnknown ? " 未知" : " 占用")
+                        + (isCurrentSlot ? "，当前节次" : ""));
+
+                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, -2, 1f);
+                if (i > 0) wlp.setMarginStart(dp(5));
+                strip.addView(cellWrap, wlp);
             }
             card.addView(strip);
+        }
+
+        if (!r.rec.hintText.isEmpty() && (rangeActive || busyNow || !hasUntil)) {
+            TextView hintTv = text(11.5f, busyNow ? G.MUTE : G.SUB);
+            hintTv.setTypeface(Typeface.MONOSPACE);
+            hintTv.setPadding(0, dp(6), 0, 0);
+            hintTv.setText(r.rec.hintText);
+            card.addView(hintTv);
         }
 
         outer.addView(card);
         return outer;
     }
 
-    static int freeChipBg() { return G.NIGHT ? 0xFF1E3324 : 0xFFE6F0E8; }
-    static int freeChipFg() { return G.NIGHT ? 0xFF8CD19B : 0xFF2F5D3A; }
-    static int warnChipBg() { return G.NIGHT ? 0xFF332619 : 0xFFF3EAE0; }
-    static int warnChipFg() { return G.NIGHT ? 0xFFE8A464 : 0xFFB4540A; }
+    static int freeChipBg() { return G.mix(G.OK, G.CARD, G.NIGHT ? 0.78f : 0.86f); }
+    static int freeChipFg() { return G.OK; }
+    static int warnChipBg() { return G.mix(G.WARN, G.CARD, G.NIGHT ? 0.78f : 0.86f); }
+    static int warnChipFg() { return G.WARN; }
 
     static String labelOfOption(@Nullable JSONObject cond, String arrayKey, String value, String fallback) {
         if (cond != null && value != null && !value.isEmpty()) {

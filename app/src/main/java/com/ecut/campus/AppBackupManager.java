@@ -4,12 +4,15 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.net.Uri;
-import android.widget.Toast;
-
-import androidx.appcompat.app.AlertDialog;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import com.ecut.campus.data.AppBackup;
+import com.ecut.campus.data.ArchiveQuarantine;
 import com.ecut.campus.data.CourseTodo;
 import com.ecut.campus.data.SemesterArchive;
 
@@ -25,19 +28,23 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 全量本地数据打包备份与一键恢复：
- * 打包课表归档、作息、外观/显示偏好、地点隐藏词组、同学分享码、作业待办与小工具偏好；
- * 不导出任何门户账号密码或 Cookie。
+ * - 导出为 ZIP 包（backup.json + 被待办引用的 todo_photos/*）；
+ * - 恢复兼容新版 ZIP 与旧版纯 JSON；
+ * - 恢复前完整校验并展示「项目｜本机｜备份」三列对比弹窗，课表归档替换带 .bak 自动回滚。
+ * - 不导出任何门户账号密码或 Cookie。
  */
 final class AppBackupManager {
 
     static final int REQ_RESTORE = 2002;
     private static final String ARCHIVE_FILE = "timetable_semesters.json";
-    private static final String ARCHIVE_TMP = "timetable_semesters.json.tmp";
 
     private AppBackupManager() {}
 
@@ -51,21 +58,36 @@ final class AppBackupManager {
             JSONObject todos = CourseTodoStore.load(a).toJson();
             JSONObject fun = exportFun(a);
 
+            // 收集所有被作业待办引用的照片文件
+            Map<String, byte[]> photos = new LinkedHashMap<>();
+            Set<String> refNames = AppBackup.referencedPhotoNames(todos);
+            for (String fn : refNames) {
+                File pf = TodoPhotoStore.fileOf(a, fn);
+                if (pf != null && pf.isFile() && pf.length() > 0) {
+                    try {
+                        photos.put(fn, ArchiveQuarantine.readAllBytes(pf));
+                    } catch (Throwable e) {
+                        DiagLog.error(a, "backup", "读取待办附图失败: " + fn, e);
+                    }
+                }
+            }
+
             String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date());
             JSONObject bundle = AppBackup.build(BuildConfig.VERSION_NAME, now,
                     archive, schedule, prefs, friends, todos, fun);
+            bundle.put("todoPhotoCount", photos.size());
 
             String stamp = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
-            File out = ShareFiles.exportFile(a, "lvlv_backup_" + stamp + ".json");
+            File out = ShareFiles.exportFile(a, "lvlv_backup_" + stamp + ".zip");
             try (FileOutputStream fos = new FileOutputStream(out)) {
-                fos.write(bundle.toString(2).getBytes(StandardCharsets.UTF_8));
+                AppBackup.writeZipBundle(fos, bundle, photos);
                 fos.flush();
             }
-            ShareFiles.send(a, out, "application/json",
+            ShareFiles.send(a, out, "application/zip",
                     "驴驴课表全量备份 v" + BuildConfig.VERSION_NAME, "导出全量备份");
         } catch (Exception e) {
             DiagLog.error(a, "backup", "导出全量备份失败", e);
-            Toast.makeText(a, "备份失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "备份失败：" + e.getMessage());
         }
     }
 
@@ -76,50 +98,171 @@ final class AppBackupManager {
         try {
             a.startActivityForResult(intent, REQ_RESTORE);
         } catch (Exception e) {
-            Toast.makeText(a, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "无法打开文件选择器");
         }
     }
 
     static void handleRestoreUri(Activity a, Uri uri, Runnable onRestored) {
         if (uri == null) return;
         try {
-            String raw = readUri(a, uri);
-            JSONObject backup = AppBackup.parseAndValidate(raw);
-            new AlertDialog.Builder(a)
-                    .setTitle("确认恢复全量备份")
-                    .setMessage(AppBackup.summarize(backup))
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("一键恢复", (d, w) -> {
-                        if (applyRestore(a, backup)) {
-                            Toast.makeText(a, "备份已恢复", Toast.LENGTH_SHORT).show();
+            byte[] raw = readUriBytes(a, uri);
+            AppBackup.Bundle bundle = AppBackup.readBundle(raw);
+            AppBackup.validateBeforeRestore(bundle.json);
+
+            AppBackup.LocalSnapshot local = captureLocalSnapshot(a);
+            List<AppBackup.CompareRow> rows = AppBackup.buildComparison(local, bundle);
+            View table = buildCompareView(a, bundle, rows);
+
+            String ver = bundle.json.optString("appVersion", "?");
+            String at = bundle.json.optString("exportedAt", "");
+            String meta = "来自 v" + ver + (at.isEmpty() ? "" : " · " + at)
+                    + (bundle.zipArchive ? " · 完整备份包" : " · 旧版 JSON");
+
+            GaugeDialog.centerCustom(a,
+                    "RESTORE · 恢复确认",
+                    "确认覆盖本机数据",
+                    meta,
+                    table,
+                    "一键恢复",
+                    () -> {
+                        if (applyRestore(a, bundle)) {
+                            GaugeNotice.show(a, "备份已恢复");
                             if (onRestored != null) onRestored.run();
                         } else {
-                            Toast.makeText(a, "部分数据恢复失败，请重试", Toast.LENGTH_LONG).show();
+                            GaugeNotice.showLong(a, "恢复未完成，原课表已自动保留，请重试");
                         }
-                    })
-                    .show();
+                    },
+                    "取消",
+                    null,
+                    true);
         } catch (Exception e) {
             DiagLog.error(a, "backup", "恢复备份解析失败", e);
             DiagLog.failDialog(a, "备份文件无法恢复", "原因：" + e.getMessage());
         }
     }
 
-    private static boolean applyRestore(Context c, JSONObject backup) {
+    private static AppBackup.LocalSnapshot captureLocalSnapshot(Context c) {
+        JSONObject localArch = readJsonObject(new File(c.getFilesDir(), ARCHIVE_FILE));
+        int[] sc = AppBackup.countSemestersAndCourses(localArch);
+        CourseTodo localTodos = CourseTodoStore.load(c);
+        int localTodoCount = localTodos.items.size();
+        int localPhotoCount = 0;
         try {
+            for (String fn : AppBackup.referencedPhotoNames(localTodos.toJson())) {
+                File f = TodoPhotoStore.fileOf(c, fn);
+                if (f != null && f.isFile() && f.length() > 0) localPhotoCount++;
+            }
+        } catch (Throwable ignored) {}
+        int localFriends = 0;
+        try {
+            localFriends = new JSONArray(
+                    c.getSharedPreferences("friends", Context.MODE_PRIVATE).getString("list", "[]")).length();
+        } catch (Throwable ignored) {}
+        int localSecs = ScheduleSettingsStore.load(c).sectionCount();
+        return new AppBackup.LocalSnapshot(sc[0], sc[1], localTodoCount, localPhotoCount, localFriends, localSecs);
+    }
+
+    /** 构造纸墨三列对比表（项目｜本机｜备份），只列备份实际包含的条目。 */
+    private static View buildCompareView(Activity a, AppBackup.Bundle bundle,
+                                         List<AppBackup.CompareRow> rows) {
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int padH = Ui.dp(a, 20);
+        box.setPadding(padH, Ui.dp(a, 4), padH, Ui.dp(a, 14));
+
+        // 表头：项目 | 本机 | 备份
+        LinearLayout head = new LinearLayout(a);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setPadding(0, Ui.dp(a, 4), 0, Ui.dp(a, 6));
+        head.addView(colText(a, "项目", 11f, G.MUTE, true, Gravity.START),
+                new LinearLayout.LayoutParams(0, -2, 1.0f));
+        head.addView(colText(a, "本机", 11f, G.MUTE, true, Gravity.END),
+                new LinearLayout.LayoutParams(0, -2, 1.1f));
+        head.addView(colText(a, "备份", 11f, G.INK, true, Gravity.END),
+                new LinearLayout.LayoutParams(0, -2, 1.1f));
+        box.addView(head);
+
+        View topHair = new View(a);
+        topHair.setBackgroundColor(G.STROKE);
+        box.addView(topHair, new LinearLayout.LayoutParams(-1, 1));
+
+        for (int i = 0; i < rows.size(); i++) {
+            AppBackup.CompareRow r = rows.get(i);
+            if (i > 0) {
+                View hair = new View(a);
+                hair.setBackgroundColor(G.LINE);
+                box.addView(hair, new LinearLayout.LayoutParams(-1, 1));
+            }
+            LinearLayout row = new LinearLayout(a);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(a, 8), 0, r.note.isEmpty() ? Ui.dp(a, 8) : Ui.dp(a, 3));
+
+            row.addView(colText(a, r.item, 13f, G.INK, true, Gravity.START),
+                    new LinearLayout.LayoutParams(0, -2, 1.0f));
+            row.addView(colText(a, r.localText, 12f, G.SUB, false, Gravity.END),
+                    new LinearLayout.LayoutParams(0, -2, 1.1f));
+            boolean diff = !r.localText.equals(r.backupText);
+            int bakColor = !r.note.isEmpty() ? G.WARN : (diff ? G.INK : G.SUB);
+            row.addView(colText(a, r.backupText, 12f, bakColor, diff, Gravity.END),
+                    new LinearLayout.LayoutParams(0, -2, 1.1f));
+            box.addView(row);
+
+            if (!r.note.isEmpty()) {
+                TextView noteTv = new TextView(a);
+                noteTv.setText(r.note);
+                noteTv.setTextSize(11.5f);
+                noteTv.setTextColor(G.WARN);
+                noteTv.setPadding(0, 0, 0, Ui.dp(a, 8));
+                box.addView(noteTv);
+            }
+        }
+
+        TextView foot = new TextView(a);
+        foot.setText("不含门户账号密码；仅覆盖上方列出的项目。若课表替换失败会自动回滚。");
+        foot.setTextSize(11.5f);
+        foot.setTextColor(G.MUTE);
+        foot.setPadding(0, Ui.dp(a, 10), 0, 0);
+        box.addView(foot);
+        return box;
+    }
+
+    private static TextView colText(Activity a, String text, float sp, int color, boolean bold, int gravity) {
+        TextView tv = new TextView(a);
+        tv.setText(text);
+        tv.setTextSize(sp);
+        tv.setTextColor(color);
+        tv.setGravity(gravity);
+        tv.setTypeface(bold ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) : Typeface.MONOSPACE);
+        return tv;
+    }
+
+    private static boolean applyRestore(Context c, AppBackup.Bundle bundle) {
+        try {
+            JSONObject backup = bundle.json;
+            // 1. 写入任何文件前先做完整校验
+            AppBackup.validateBeforeRestore(backup);
+
+            // 2. 先安全替换课表归档（带 .bak 自动回滚与回读校验）；失败直接中止，不动其余数据
             JSONObject arch = backup.optJSONObject("timetableArchive");
             if (arch != null) {
-                File dir = c.getFilesDir();
-                File tmp = new File(dir, ARCHIVE_TMP);
-                File dst = new File(dir, ARCHIVE_FILE);
-                try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                    fos.write(arch.toString().getBytes(StandardCharsets.UTF_8));
-                    fos.flush();
-                    fos.getFD().sync();
+                File dst = new File(c.getFilesDir(), ARCHIVE_FILE);
+                byte[] bytes = arch.toString().getBytes(StandardCharsets.UTF_8);
+                boolean replaced = AppBackup.replaceArchiveSafely(dst, bytes, ArchiveQuarantine.DEFAULT_OPS);
+                if (!replaced) {
+                    DiagLog.log(c, "backup", "课表归档替换或回读校验失败，已回滚原课表并中止恢复");
+                    return false;
                 }
-                if (dst.exists()) dst.delete();
-                tmp.renameTo(dst);
+                // 确认归档可读并同步镜像
+                String activeId = SemesterArchive.activeSemesterId(c);
+                if (!activeId.isEmpty() && SemesterArchive.loadSemester(c, activeId) == null) {
+                    DiagLog.log(c, "backup", "替换后无法读取当前学期，中止恢复");
+                    return false;
+                }
                 SemesterArchive.ensureActiveMirror(c);
             }
+
+            // 3. 归档安全落盘后再恢复其余数据
             JSONObject sched = backup.optJSONObject("schedule");
             if (sched != null) {
                 ScheduleSettingsStore.save(c, ScheduleSettings.fromJson(sched.toString()));
@@ -133,6 +276,7 @@ final class AppBackupManager {
             }
             JSONObject todos = backup.optJSONObject("todos");
             if (todos != null) {
+                restoreTodoPhotos(c, bundle.todoPhotos);
                 CourseTodoStore.save(c, CourseTodo.fromJson(todos));
             }
             JSONObject fun = backup.optJSONObject("fun");
@@ -140,11 +284,25 @@ final class AppBackupManager {
 
             ClassReminder.reschedule(c);
             ExamReminder.reschedule(c);
+            TodoReminder.reschedule(c);
             ClassWidget.updateAll(c.getApplicationContext());
             return true;
         } catch (Throwable t) {
             DiagLog.error(c, "backup", "应用全量备份失败", t);
             return false;
+        }
+    }
+
+    private static void restoreTodoPhotos(Context c, Map<String, byte[]> photos) {
+        if (photos == null || photos.isEmpty()) return;
+        for (Map.Entry<String, byte[]> e : photos.entrySet()) {
+            String name = e.getKey();
+            byte[] data = e.getValue();
+            if (!AppBackup.isSafePhotoFilename(name) || data == null || data.length == 0) continue;
+            File dst = TodoPhotoStore.fileOf(c, name);
+            if (dst == null) continue;
+            ArchiveQuarantine.replaceFileSafely(dst, data, f -> f.isFile() && f.length() == data.length,
+                    ArchiveQuarantine.DEFAULT_OPS);
         }
     }
 
@@ -250,7 +408,7 @@ final class AppBackupManager {
         }
     }
 
-    private static String readUri(Context c, Uri uri) throws Exception {
+    private static byte[] readUriBytes(Context c, Uri uri) throws Exception {
         try (InputStream is = c.getContentResolver().openInputStream(uri);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             if (is != null) {
@@ -258,7 +416,7 @@ final class AppBackupManager {
                 int n;
                 while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
             }
-            return bos.toString("UTF-8");
+            return bos.toByteArray();
         }
     }
 }

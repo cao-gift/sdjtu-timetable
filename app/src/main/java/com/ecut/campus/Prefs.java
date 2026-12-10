@@ -211,6 +211,9 @@ public final class Prefs {
     /** 上次成功同步课表的时间戳（毫秒）。 */
     public static long timetableSyncedAt(Context ctx) { return sp(ctx).getLong("tt_synced_at", 0L); }
     public static void setTimetableSyncedAt(Context ctx, long t) { sp(ctx).edit().putLong("tt_synced_at", t).apply(); }
+    /** 上次成功同步成绩的时间戳（毫秒）。 */
+    public static long gradesSyncedAt(Context ctx) { return sp(ctx).getLong("grades_synced_at", 0L); }
+    public static void setGradesSyncedAt(Context ctx, long t) { sp(ctx).edit().putLong("grades_synced_at", t).apply(); }
 
     /** 门户/零信任登录是否已失效（同步时检测到跳回登录页）。 */
     public static boolean sessionExpired(Context ctx) { return sp(ctx).getBoolean("session_expired", false); }

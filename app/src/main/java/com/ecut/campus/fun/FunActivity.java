@@ -5,7 +5,6 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -112,7 +111,7 @@ public class FunActivity extends AppCompatActivity {
                 "保存", () -> {
                     String raw = et.getText().toString().trim();
                     if (!raw.isEmpty() && ClassPrice.parseTuition(raw) <= 0) {
-                        Toast.makeText(this, "没看懂这个数，填个整数就行", Toast.LENGTH_SHORT).show();
+                        com.ecut.campus.GaugeNotice.show(this, "没看懂这个数，填个整数就行");
                         return;
                     }
                     FunPrefs.setTuitionRaw(this, raw);

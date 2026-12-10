@@ -21,7 +21,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /** 明示同意后才保存本人交院门户凭据（纸墨 / 磨砂玻璃统一弹窗样式）。 */
 final class SdjtuCredentialsDialog {
@@ -158,8 +157,7 @@ final class SdjtuCredentialsDialog {
                 boolean removed = SdjtuCredentials.clear(activity);
                 dialog.dismiss();
                 if (refresh != null) refresh.run();
-                Toast.makeText(activity, removed ? "已清除凭据，自动登录已关闭" : "已停用自动登录，请重试清除",
-                        Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(activity, removed ? "已清除凭据，自动登录已关闭" : "已停用自动登录，请重试清除");
             });
             bar.addView(clearBtn, new LinearLayout.LayoutParams(-2, dp(activity, 42)));
             bar.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
@@ -201,8 +199,7 @@ final class SdjtuCredentialsDialog {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 dialog.dismiss();
                 if (refresh != null) refresh.run();
-                Toast.makeText(activity, saved ? "自动登录已启用" : "保存失败，请重试",
-                        Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(activity, saved ? "自动登录已启用" : "保存失败，请重试");
             });
         };
         saveBtn.setOnClickListener(v -> submitAction.run());

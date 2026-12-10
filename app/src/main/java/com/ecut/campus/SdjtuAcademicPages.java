@@ -165,8 +165,7 @@ final class SdjtuAcademicPages {
                             manualAuthOnly = true;
                             if (SdjtuAutoLogin.isWrongCredentialsMessage(message)
                                     || (message != null && message.contains("账号受限"))) {
-                                android.widget.Toast.makeText(view.getContext(), message,
-                                        android.widget.Toast.LENGTH_LONG).show();
+                                GaugeNotice.showLong(view.getContext(), message);
                             }
                         }
 

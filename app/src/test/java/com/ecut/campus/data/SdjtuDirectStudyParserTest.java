@@ -139,7 +139,7 @@ public class SdjtuDirectStudyParserTest {
         assertEquals("from-a", northPlan.postParams.get("zc"));
         assertEquals("to-a", northPlan.postParams.get("zc2"));
 
-        // 切到南区：需前端 JS onchange 刷新楼栋，正确触发 WebView 兜底
+        // 切到南区且未提供教学楼：需前端 JS onchange 刷新楼栋，正确触发 WebView 兜底
         JSONObject reqSouth = new JSONObject()
                 .put("roomAction", "query")
                 .put("roomConditions", new JSONObject().put("campus", "south").put("week", "1").put("day", "2"));
@@ -147,6 +147,34 @@ public class SdjtuDirectStudyParserTest {
                 formHtml, BASE + "kbcx/kbxx_classroom", reqSouth);
         assertTrue(southPlan.recognized);
         assertTrue(southPlan.needsWebViewCascade);
+
+        // 级联表单初始教学楼为空，但请求已携带上次记住的精确校区值与教学楼值：直接 HTTP POST
+        String cascadeFormHtml = "<html><body><form action='/jsxsd/kbcx/kbxx_classroom_ifr'>"
+                + "校区:<select name='xqbh' onchange='loadJxl()'>"
+                + "<option value='' selected>---请选择---</option>"
+                + "<option value='1'>示例校区A</option>"
+                + "<option value='2'>示例校区B</option></select>"
+                + "教学楼:<select name='jxlbh'><option value=''>---请选择---</option></select>"
+                + "周次:<select name='zc1'><option value='16'>第16周</option></select>"
+                + "星期:<select name='xq1'><option value='4'>星期四</option></select>"
+                + "节次:<select name='jc1'><option value='01'>第1节</option></select>"
+                + "</form></body></html>";
+        JSONObject reqSaved = new JSONObject()
+                .put("roomAction", "query")
+                .put("roomConditions", new JSONObject()
+                        .put("campus", "1").put("campusLabel", "示例校区A")
+                        .put("building", "101").put("buildingLabel", "示例1号教学楼")
+                        .put("week", "16").put("day", "4").put("period", ""));
+        SdjtuDirectStudyParser.RoomFormPlan savedPlan = SdjtuDirectStudyParser.parseRoomForm(
+                cascadeFormHtml, BASE + "kbcx/kbxx_classroom", reqSaved);
+        assertTrue(savedPlan.recognized);
+        assertFalse(savedPlan.needsWebViewCascade);
+        assertTrue(savedPlan.readyToPost);
+        assertEquals("1", savedPlan.postParams.get("xqbh"));
+        assertEquals("101", savedPlan.postParams.get("jxlbh"));
+        assertEquals("16", savedPlan.postParams.get("zc1"));
+        assertEquals("01", savedPlan.postParams.get("jc1")); // 无空选项时不覆写为非法空串
+        assertTrue(savedPlan.summary.contains("示例1号教学楼"));
 
         // 解析教室节次矩阵结果（对齐 sdjtu-rooms-grid.html）
         String gridHtml = fixture("sdjtu-rooms-grid.html");

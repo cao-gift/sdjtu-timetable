@@ -154,7 +154,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         failed = false;
         boolean autoLogin = !Prefs.hasPortalSession(this) || Prefs.sessionExpired(this);
         message = autoLogin ? "正在自动登录并同步考试安排…" : "正在同步考试安排…";
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, message);
         query = SdjtuExamQuery.start(this, findViewById(R.id.study_sync_host), new SdjtuExamQuery.Callback() {
             @Override public void onSuccess(JSONObject data) {
                 query = null;
@@ -169,9 +169,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     message = "";
                     ExamReminder.reschedule(SdjtuExamActivity.this);
                     ClassWidget.updateAll(getApplicationContext());
-                    android.widget.Toast.makeText(SdjtuExamActivity.this,
-                            count > 0 ? "考试安排已更新：" + count + " 场" : "考试安排同步完毕：本学期暂无考试",
-                            android.widget.Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(SdjtuExamActivity.this, count > 0 ? "考试安排已更新：" + count + " 场" : "考试安排同步完毕：本学期暂无考试");
                 } else message = "已取得本次考试安排，保存到手机失败。";
                 render();
             }
@@ -188,8 +186,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     shown = cached;
                     message += " 当前显示上次完整结果。";
                 } else if (count > 0) {
-                    android.widget.Toast.makeText(SdjtuExamActivity.this,
-                            "考试安排部分同步：" + count + " 场", android.widget.Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(SdjtuExamActivity.this, "考试安排部分同步：" + count + " 场");
                 }
                 render();
                 if (needsLogin && allowLoginPrompt) openLogin(reason);
@@ -243,7 +240,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
 
         String summary = shown == null ? "" : shown.optString("term") + " 学期";
         if (shown != null && shown == cached) {
-            summary += "  ·  上次同步 " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(syncedAt));
+            summary += "  ·  " + com.ecut.campus.data.SyncTimeFormat.formatLabel(syncedAt, now);
         }
         scope.setText(summary);
         scope.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
@@ -291,9 +288,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         if (next) Notify.requestPermissionIfNeeded(this);
         ExamReminder.reschedule(this);
         render();
-        android.widget.Toast.makeText(this,
-                next ? "已开启考前一天与考前一小时提醒" : "已关闭考试提醒",
-                android.widget.Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, next ? "已开启考前一天与考前一小时提醒" : "已关闭考试提醒");
     }
 
     private void exportExamsIcs() {
@@ -302,7 +297,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         String ics = com.ecut.campus.data.IcsExporter.exportExams(list,
                 term.isEmpty() ? "考试安排 · 驴驴课表" : term + " 考试安排 · 驴驴课表");
         if (ics == null || ics.isEmpty()) {
-            android.widget.Toast.makeText(this, "暂无明确日期的考试可导出", android.widget.Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "暂无明确日期的考试可导出");
             return;
         }
         try {
@@ -312,7 +307,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
             }
             ShareFiles.send(this, out, "text/calendar", null, "导出考试到系统日历");
         } catch (Exception e) {
-            android.widget.Toast.makeText(this, "导出失败：" + e.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "导出失败：" + e.getMessage());
         }
     }
 

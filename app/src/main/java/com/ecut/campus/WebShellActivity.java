@@ -19,7 +19,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -231,7 +230,7 @@ public class WebShellActivity extends AppCompatActivity {
                     setResult(RESULT_OK);
                     if (!academicNotified) {
                         academicNotified = true;
-                        Toast.makeText(WebShellActivity.this, "已进入教务系统，正在继续同步…", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(WebShellActivity.this, "已进入教务系统，正在继续同步…");
                     }
                     finish();
                     return;
@@ -240,7 +239,7 @@ public class WebShellActivity extends AppCompatActivity {
                     academicNotified = true;
                     View hintBox = findViewById(R.id.web_hint);
                     if (hintBox != null) hintBox.setVisibility(View.GONE);
-                    Toast.makeText(WebShellActivity.this, "已进入教务系统，登录状态已保存，现在可以返回了", Toast.LENGTH_LONG).show();
+                    GaugeNotice.showLong(WebShellActivity.this, "已进入教务系统，登录状态已保存，现在可以返回了");
                 }
                 if (!isAcademicLookup()) findViewById(R.id.btn_import_page).setVisibility(View.VISIBLE);
             }
@@ -324,12 +323,12 @@ public class WebShellActivity extends AppCompatActivity {
                 if (SdjtuStudyStore.save(this, academicFeature, result.optJSONObject("data"), System.currentTimeMillis())) {
                     setResult(RESULT_OK, new Intent().putExtra(EXTRA_STUDY_SAVED, true));
                     finish();
-                } else Toast.makeText(this, "本次结果未能保存，请重试。", Toast.LENGTH_SHORT).show();
+                } else GaugeNotice.show(this, "本次结果未能保存，请重试。");
             } else if (hasEntry) {
                 setResult(RESULT_OK);
                 finish();
             } else {
-                Toast.makeText(this, "请先在教务页面打开对应功能并显示查询结果，再点「读取此页」。", Toast.LENGTH_LONG).show();
+                GaugeNotice.showLong(this, "请先在教务页面打开对应功能并显示查询结果，再点「读取此页」。");
             }
         });
     }
@@ -409,7 +408,7 @@ public class WebShellActivity extends AppCompatActivity {
                 String url = request.getUrl().toString();
                 if ("about:blank".equals(url) && !request.isForMainFrame()) return false;
                 if (SdjtuPortal.isSchoolUrl(url)) return false;
-                if (request.isForMainFrame()) Toast.makeText(WebShellActivity.this, "仅支持校内 HTTPS 页面", Toast.LENGTH_SHORT).show();
+                if (request.isForMainFrame()) GaugeNotice.show(WebShellActivity.this, "仅支持校内 HTTPS 页面");
                 return true;
             }
 
@@ -494,7 +493,7 @@ public class WebShellActivity extends AppCompatActivity {
     private void importThisPage() {
         if (importing || webView == null || !SdjtuPortal.isSchoolUrl(webView.getUrl())) return;
         importing = true;
-        Toast.makeText(this, "正在读取强智教务课表…", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "正在读取强智教务课表…");
         webView.evaluateJavascript(QiangzhiSource.extractionJs(null, null), raw -> {
             importing = false;
             if (webView == null || isFinishing() || !SdjtuPortal.isSchoolUrl(webView.getUrl())) return;
@@ -571,7 +570,7 @@ public class WebShellActivity extends AppCompatActivity {
                             ? SemesterArchive.saveSemester(this, merged, false)
                             : TimetableStore.save(this, merged);
                     if (!saved) {
-                        Toast.makeText(this, "课表写入本地失败", Toast.LENGTH_LONG).show();
+                        GaugeNotice.showLong(this, "课表写入本地失败");
                         return;
                     }
                     SemesterArchive.unifyColors(this);
@@ -583,7 +582,7 @@ public class WebShellActivity extends AppCompatActivity {
                     ClassReminder.reschedule(getApplicationContext());
                     NextClassNotice.update(getApplicationContext());
                     DiagLog.log(this, "import", "已导入 " + merged.courses.size() + " 门");
-                    Toast.makeText(this, "已导入 " + res.courseCount + " 门课", Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(this, "已导入 " + res.courseCount + " 门课");
                 })
                 .show();
     }
@@ -606,7 +605,7 @@ public class WebShellActivity extends AppCompatActivity {
         webView.evaluateJavascript(PageSample.collectJs(), raw -> {
             String sample = PageSample.sanitize(unwrapJsString(raw));
             if (sample.isEmpty()) {
-                Toast.makeText(this, "没能读取页面结构", Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(this, "没能读取页面结构");
                 return;
             }
             DiagLog.savePageSample(this, sample);

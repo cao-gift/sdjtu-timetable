@@ -7,7 +7,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -116,7 +115,7 @@ public class AboutActivity extends AppCompatActivity {
                 if (userTap) Updater.showDialog(this, r, false);
             } else {
                 setUpdate("已是最新版本", "✓", G.MUTE);
-                if (userTap) Toast.makeText(this, "已是最新版本", Toast.LENGTH_SHORT).show();
+                if (userTap) GaugeNotice.show(this, "已是最新版本");
             }
         });
     }
@@ -126,6 +125,6 @@ public class AboutActivity extends AppCompatActivity {
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("email", Updater.FEEDBACK_EMAIL));
         }
-        Toast.makeText(this, "已复制 " + Updater.FEEDBACK_EMAIL, Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "已复制 " + Updater.FEEDBACK_EMAIL);
     }
 }

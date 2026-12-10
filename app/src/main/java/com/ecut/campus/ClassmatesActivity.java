@@ -10,7 +10,6 @@ import android.provider.MediaStore;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
@@ -123,7 +122,7 @@ public class ClassmatesActivity extends AppCompatActivity {
             i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i, REQ_CAPTURE_QR);
         } catch (Throwable e) {
-            Toast.makeText(this, "无法打开相机，可改从相册选择二维码图片", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "无法打开相机，可改从相册选择二维码图片");
         }
     }
 
@@ -149,7 +148,7 @@ public class ClassmatesActivity extends AppCompatActivity {
         if (target == null) return;
         final Uri uri = target;
         final File cleanup = toClean;
-        Toast.makeText(this, "正在识别二维码…", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "正在识别二维码…");
         Bg.io(() -> {
             try {
                 return QrBitmap.decodeUri(getApplicationContext(), uri);
@@ -159,7 +158,7 @@ public class ClassmatesActivity extends AppCompatActivity {
         }, decoded -> {
             if (isFinishing() || isDestroyed()) return;
             if (decoded == null || decoded.trim().isEmpty()) {
-                Toast.makeText(this, "未识别出二维码，请确保画面清晰或直接粘贴分享码", Toast.LENGTH_LONG).show();
+                GaugeNotice.showLong(this, "未识别出二维码，请确保画面清晰或直接粘贴分享码");
             } else {
                 importText(decoded);
             }
@@ -189,11 +188,10 @@ public class ClassmatesActivity extends AppCompatActivity {
     private void importText(String text) {
         FriendStore.Friend f = FriendStore.add(this, text, null);
         if (f == null) {
-            Toast.makeText(this, "没认出课表分享码", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "没认出课表分享码");
             return;
         }
-        Toast.makeText(this, "已添加「" + f.name + "」的课表 · " + f.shared.timetable.courses.size() + " 门",
-                Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "已添加「" + f.name + "」的课表 · " + f.shared.timetable.courses.size() + " 门");
         render();
         offerSchedule(f);
     }
@@ -218,7 +216,7 @@ public class ClassmatesActivity extends AppCompatActivity {
                     theirs.ensureCovers(ScheduleSettings.maxSectionUsed(
                             com.ecut.campus.data.TimetableStore.load(this)));
                     if (ScheduleSettingsStore.save(this, theirs)) {
-                        Toast.makeText(this, "已换成「" + f.name + "」的上课时间", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(this, "已换成「" + f.name + "」的上课时间");
                         ClassReminder.reschedule(this);
                         ClassWidget.updateAll(this);
                     }

@@ -17,7 +17,6 @@ import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 
@@ -347,10 +346,10 @@ final class TimetablePoster {
             v.clear();
             v.put(MediaStore.Images.Media.IS_PENDING, 0);
             cr.update(uri, v, null, null);
-            Toast.makeText(a, "课表图片已保存到相册 · Pictures/驴驴课表", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "课表图片已保存到相册 · Pictures/驴驴课表");
         } catch (Exception e) {
             if (uri != null) cr.delete(uri, null, null);
-            Toast.makeText(a, "保存失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "保存失败：" + e.getMessage());
         }
     }
 
@@ -364,7 +363,7 @@ final class TimetablePoster {
             }
             ShareFiles.send(a, out, "image/png", null, "分享纸墨课表图片");
         } catch (Exception e) {
-            Toast.makeText(a, "分享失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "分享失败：" + e.getMessage());
         }
     }
 }

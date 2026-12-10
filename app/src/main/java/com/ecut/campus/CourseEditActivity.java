@@ -10,7 +10,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
@@ -450,7 +449,7 @@ public class CourseEditActivity extends AppCompatActivity {
             String v = Timetable.Session.formatHm(h * 60 + m);
             if (start) timeStart = v; else timeEnd = v;
             if (Timetable.Session.minutesOf(timeEnd) <= Timetable.Session.minutesOf(timeStart)) {
-                Toast.makeText(this, "结束时间要晚于开始时间", Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(this, "结束时间要晚于开始时间");
             }
             dirty = true;
             renderSectionSelector();
@@ -627,7 +626,7 @@ public class CourseEditActivity extends AppCompatActivity {
 
     private void deleteCurrentSession() {
         if (draftSessions.size() <= 1) {
-            Toast.makeText(this, "至少保留一个时段", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "至少保留一个时段");
             return;
         }
         draftSessions.remove(selectedSessionIndex);
@@ -653,11 +652,11 @@ public class CourseEditActivity extends AppCompatActivity {
     private void save() {
         String name = etName.getText().toString().trim();
         if (name.isEmpty()) {
-            Toast.makeText(this, "请填写课程名称", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "请填写课程名称");
             return;
         }
         if (customTime && Timetable.Session.minutesOf(timeEnd) <= Timetable.Session.minutesOf(timeStart)) {
-            Toast.makeText(this, "结束时间要晚于开始时间", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "结束时间要晚于开始时间");
             return;
         }
         saveFormIntoSession();
@@ -681,11 +680,11 @@ public class CourseEditActivity extends AppCompatActivity {
         if (TimetableStore.save(this, timetable)) {
             if (oldName != null) com.ecut.campus.fun.FunPrefs.renameAbsence(this, timetable, oldName, name);
             dirty = false;
-            Toast.makeText(this, "已保存课程：" + name, Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "已保存课程：" + name);
             setResult(RESULT_OK);
             finish();
         } else {
-            Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "保存失败，请重试");
         }
     }
 
@@ -715,7 +714,7 @@ public class CourseEditActivity extends AppCompatActivity {
                         setResult(RESULT_OK);
                         finish();
                     } else {
-                        Toast.makeText(this, "删除失败，请重试", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(this, "删除失败，请重试");
                     }
                 })
                 .show();

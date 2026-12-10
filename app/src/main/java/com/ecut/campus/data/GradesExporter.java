@@ -8,12 +8,13 @@ import java.util.Locale;
  * 学业成绩导出器（纯 Java，无 Android 依赖，便于 JVM 单测）。
  *
  * 支持导出包含 GPA、加权平均分、各学期汇总与逐门成绩的：
- * 1. CSV 表格（带 UTF-8 BOM，Excel / WPS / 微信文件预览无乱码）
- * 2. 纯文本成绩单（TXT 文件或直接通过系统分享发给微信文件传输助手）
+ * 1. Excel 表格（.xlsx，微信文件传输助手 / WPS / Excel 可直接打开，自适应列宽不截断）
+ * 2. CSV 表格（带 UTF-8 BOM）与纯文本成绩单（微信文字分享）
  */
 public final class GradesExporter {
 
     private static final String UTF8_BOM = "\uFEFF";
+    public static final String MIME_XLSX = XlsxWriter.MIME_XLSX;
 
     private GradesExporter() {}
 
@@ -68,17 +69,85 @@ public final class GradesExporter {
         return semesterFilter;
     }
 
-    /** 生成 ASCII 安全文件名，确保微信文件传输助手与各系统文件管理器兼容。 */
+    /** 生成可读的中文默认文件名（过滤系统非法路径字符）。 */
     public static String suggestedFileName(String semesterFilter, String ext, String dateStamp) {
         String scope = (semesterFilter == null || semesterFilter.isEmpty() || "ALL".equals(semesterFilter))
-                ? "all"
-                : semesterFilter.replaceAll("[^A-Za-z0-9_-]", "");
-        if (scope.isEmpty()) scope = "all";
+                ? "全部学期"
+                : semesterFilter.trim().replaceAll("[\\\\/:*?\"<>|\\s]+", "");
+        if (scope.isEmpty()) scope = "全部学期";
         String stamp = dateStamp == null ? "" : dateStamp.replaceAll("[^0-9_-]", "");
-        String cleanExt = (ext == null || ext.isEmpty()) ? "csv" : ext.replaceAll("[^A-Za-z0-9]", "");
+        String cleanExt = (ext == null || ext.isEmpty()) ? "xlsx" : ext.replaceAll("[^A-Za-z0-9]", "");
         return stamp.isEmpty()
-                ? "lvlv_grades_" + scope + "." + cleanExt
-                : "lvlv_grades_" + scope + "_" + stamp + "." + cleanExt;
+                ? "学业成绩_" + scope + "." + cleanExt
+                : "学业成绩_" + scope + "_" + stamp + "." + cleanExt;
+    }
+
+    /** 导出标准 Excel (.xlsx) 字节数组，微信可直接打开预览；范围内无课程时返回空数组。 */
+    public static byte[] toXlsx(Grades grades, String semesterFilter, int sortMode, String exportedAt) {
+        Scope sc = resolveScope(grades, semesterFilter, sortMode);
+        if (sc == null || sc.rows.isEmpty()) return new byte[0];
+
+        XlsxWriter wb = new XlsxWriter();
+        XlsxWriter.Sheet sheet = wb.addSheet("学业成绩")
+                .minColumnWidths(14, 14, 24, 14, 9, 10, 9, 12, 10);
+
+        sheet.addTitleRow("驴驴课表 · 学业成绩单（仅供参考）", 9);
+        sheet.addRow(22.0, false,
+                XlsxWriter.Cell.text("导出范围", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.text(sc.label, XlsxWriter.STYLE_SUMMARY_TEXT),
+                XlsxWriter.Cell.text("导出时间", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.text(safe(exportedAt), XlsxWriter.STYLE_SUMMARY_TEXT));
+        sheet.addRow(22.0, false,
+                XlsxWriter.Cell.text("GPA", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.number(sc.gpa, XlsxWriter.STYLE_SUMMARY_NUM_2),
+                XlsxWriter.Cell.text("加权平均分", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.number(sc.weightedScore, XlsxWriter.STYLE_SUMMARY_NUM_1),
+                XlsxWriter.Cell.text("已修学分", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.number(sc.totalCredit, XlsxWriter.STYLE_SUMMARY_NUM_1),
+                XlsxWriter.Cell.text("课程门数", XlsxWriter.STYLE_SUMMARY_KEY),
+                XlsxWriter.Cell.integer(sc.rows.size(), XlsxWriter.STYLE_NUM_INT),
+                XlsxWriter.Cell.text("通过 " + sc.passedCount + " / 未通过 " + sc.failedCount, XlsxWriter.STYLE_CELL));
+
+        if (sc.allSemesters && sc.semesters.size() > 1) {
+            sheet.addBlankRow();
+            sheet.addSectionRow("各学期汇总", 5);
+            sheet.addHeaderRow("学期", "GPA", "加权平均分", "已修学分", "课程门数");
+            for (Grades.SemesterGrades s : sc.semesters) {
+                sheet.addRow(20.0, false,
+                        XlsxWriter.Cell.text(safe(s.id), XlsxWriter.STYLE_CELL),
+                        XlsxWriter.Cell.number(s.gpa, XlsxWriter.STYLE_NUM_2),
+                        XlsxWriter.Cell.number(s.weightedScore, XlsxWriter.STYLE_NUM_1),
+                        XlsxWriter.Cell.number(s.totalCredit, XlsxWriter.STYLE_NUM_1),
+                        XlsxWriter.Cell.integer(s.courses.size(), XlsxWriter.STYLE_NUM_INT));
+            }
+        }
+
+        sheet.addBlankRow();
+        sheet.addSectionRow("成绩明细", 9);
+        sheet.addHeaderRow("学期", "课程编号", "课程名称", "课程性质", "学分", "成绩", "绩点", "考核方式", "是否通过");
+        for (TaggedCourse tc : sc.rows) {
+            Grades.CourseGrade c = tc.course;
+            String scoreStr = safe(c.score);
+            XlsxWriter.Cell scoreCell = parsePureNumber(scoreStr) != null
+                    ? XlsxWriter.Cell.number(parsePureNumber(scoreStr),
+                    scoreStr.contains(".") ? XlsxWriter.STYLE_NUM_1 : XlsxWriter.STYLE_NUM_INT)
+                    : XlsxWriter.Cell.text(scoreStr, XlsxWriter.STYLE_CELL);
+            XlsxWriter.Cell gpCell = c.gradePoint != null
+                    ? XlsxWriter.Cell.number(c.gradePoint, XlsxWriter.STYLE_NUM_2)
+                    : XlsxWriter.Cell.text("", XlsxWriter.STYLE_CELL);
+            sheet.addRow(20.0, false,
+                    XlsxWriter.Cell.text(tc.semesterId, XlsxWriter.STYLE_CELL),
+                    XlsxWriter.Cell.text(safe(c.code), XlsxWriter.STYLE_CELL),
+                    XlsxWriter.Cell.text(safe(c.name), XlsxWriter.STYLE_CELL),
+                    XlsxWriter.Cell.text(safe(c.nature), XlsxWriter.STYLE_CELL),
+                    XlsxWriter.Cell.number(c.credit, XlsxWriter.STYLE_NUM_1),
+                    scoreCell,
+                    gpCell,
+                    XlsxWriter.Cell.text(safe(c.examType), XlsxWriter.STYLE_CELL),
+                    XlsxWriter.Cell.text(c.isPassed ? "通过" : "未通过",
+                            c.isPassed ? XlsxWriter.STYLE_STATUS_OK : XlsxWriter.STYLE_STATUS_FAIL));
+        }
+        return wb.toBytes();
     }
 
     /** 导出带 UTF-8 BOM 的 CSV 表格文本；范围内无课程时返回空串。 */
@@ -88,7 +157,7 @@ public final class GradesExporter {
 
         StringBuilder sb = new StringBuilder();
         sb.append(UTF8_BOM);
-        csvRow(sb, "驴驴课表 · 学业成绩单（口径仅供参考）");
+        csvRow(sb, "驴驴课表 · 学业成绩单（仅供参考）");
         csvRow(sb, "导出范围", sc.label, "导出时间", safe(exportedAt));
         csvRow(sb,
                 "GPA", fmt2(sc.gpa),
@@ -149,9 +218,9 @@ public final class GradesExporter {
         }
         sb.append('\n');
         if (exportedAt != null && !exportedAt.trim().isEmpty()) {
-            sb.append("导出时间：").append(exportedAt.trim()).append("（口径仅供参考）\n");
+            sb.append("导出时间：").append(exportedAt.trim()).append("（仅供参考）\n");
         } else {
-            sb.append("口径仅供参考\n");
+            sb.append("仅供参考\n");
         }
 
         if (sc.allSemesters && sc.semesters.size() > 1) {
@@ -291,6 +360,15 @@ public final class GradesExporter {
             return "\"" + s.replace("\"", "\"\"") + "\"";
         }
         return s;
+    }
+
+    private static Double parsePureNumber(String s) {
+        if (s == null || !s.matches("^[0-9]+(?:\\.[0-9]+)?$")) return null;
+        try {
+            return Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String safe(String s) { return s == null ? "" : s.trim(); }

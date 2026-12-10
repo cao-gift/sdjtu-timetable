@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
-import android.widget.Toast;
 
 import com.ecut.campus.data.IcsExporter;
 import com.ecut.campus.data.Timetable;
@@ -28,7 +27,7 @@ final class TimetableFiles {
     static void exportJson(Activity a) {
         Timetable t = TimetableStore.load(a);
         if (t.courses.isEmpty()) {
-            Toast.makeText(a, "当前本地课表为空，请先同步或添加课程", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "当前本地课表为空，请先同步或添加课程");
             return;
         }
         try {
@@ -44,9 +43,9 @@ final class TimetableFiles {
                 fos.write(json.getBytes(StandardCharsets.UTF_8));
                 fos.flush();
             }
-            Toast.makeText(a, "已导出至：" + outFile.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "已导出至：" + outFile.getAbsolutePath());
         } catch (Exception e) {
-            Toast.makeText(a, "导出失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "导出失败：" + e.getMessage());
         }
     }
 
@@ -57,7 +56,7 @@ final class TimetableFiles {
         try {
             a.startActivityForResult(intent, REQ_IMPORT_JSON);
         } catch (Exception e) {
-            Toast.makeText(a, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "无法打开文件选择器");
         }
     }
 
@@ -75,8 +74,7 @@ final class TimetableFiles {
             Timetable imported = TimetableStore.importJson(json);
             Timetable merged = TimetableStore.merge(TimetableStore.load(a), imported);
             TimetableStore.save(a, merged);
-            Toast.makeText(a, "导入成功：共 " + merged.courses.size() + " 门课程",
-                    Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "导入成功：共 " + merged.courses.size() + " 门课程");
             return true;
         } catch (Exception e) {
             DiagLog.error(a, "import", "课表文件导入失败", e);
@@ -88,12 +86,12 @@ final class TimetableFiles {
     /** 导出当前学期课表为 ICS 并弹出系统分享。 */
     static void exportIcs(Activity a, Timetable t, ScheduleSettings schedule) {
         if (t == null || t.semester == null) {
-            Toast.makeText(a, "暂无可导出的课表", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "暂无可导出的课表");
             return;
         }
         String start = WeekMath.normalizeToMonday(t.semester.startDate);
         if (start == null || start.isEmpty()) {
-            Toast.makeText(a, "先在「课表设置」里设置第一周日期，才能导出日历", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "先在「课表设置」里设置第一周日期，才能导出日历");
             return;
         }
         String label = t.semester.name + " · 驴驴课表";
@@ -106,7 +104,7 @@ final class TimetableFiles {
             t.semester.startDate = origStart;
         }
         if (ics == null || ics.isEmpty()) {
-            Toast.makeText(a, "导出失败：课表为空或日期无效", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "导出失败：课表为空或日期无效");
             return;
         }
         try {
@@ -117,7 +115,7 @@ final class TimetableFiles {
             }
             ShareFiles.send(a, out, "text/calendar", null, "分享课表日历");
         } catch (Exception e) {
-            Toast.makeText(a, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "导出失败：" + e.getMessage());
         }
     }
 }

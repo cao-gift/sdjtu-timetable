@@ -19,7 +19,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -28,7 +27,6 @@ import com.ecut.campus.data.CourseTodo;
 import com.ecut.campus.data.Dates;
 import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.TimetableStore;
-import com.google.android.material.snackbar.Snackbar;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -66,7 +64,8 @@ public final class CourseTodoActivity extends AppCompatActivity {
 
     private EditText titleInput, noteInput;
     private TextView coursePickLabel, dueLabelView;
-    private LinearLayout draftPhotoRow, filterBar, listCard;
+    private LinearLayout weekLoadCard, draftPhotoRow, filterBar, listCard;
+    private int selectedWeekDayIdx = -1;
     private String draftDue = "";
     private final List<String> draftPhotos = new ArrayList<>();
     /** 非空表示正在为某条已有待办追加图片；为 null 表示给新待办草稿加图。 */
@@ -88,6 +87,11 @@ public final class CourseTodoActivity extends AppCompatActivity {
         LinearLayout col = Ui.page(this, globalMode ? "返回" : "课表",
                 globalMode ? "作业与待办" : courseName,
                 globalMode ? "全部课程作业时间轴 · 按截止日自动排序" : "作业截止提醒 · 支持拍照与相册附图");
+
+        if (globalMode) {
+            Ui.label(this, col, "WEEK LOAD · 本周负担概览");
+            weekLoadCard = Ui.card(this, col);
+        }
 
         Ui.label(this, col, "NEW · 新建作业或待办");
         LinearLayout form = Ui.card(this, col);
@@ -307,7 +311,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
     private void addDraftTodo() {
         String title = titleInput.getText().toString().trim();
         if (title.isEmpty()) {
-            Toast.makeText(this, "请先填写作业或待办内容", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "请先填写作业或待办内容");
             return;
         }
         String note = noteInput.getText().toString().trim();
@@ -322,7 +326,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         draftPhotos.clear();
         renderDraft();
         renderList();
-        Toast.makeText(this, "已添加", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "已添加");
     }
 
     private void renderFilterBar(int pendingCount, int doneCount) {
@@ -354,7 +358,155 @@ public final class CourseTodoActivity extends AppCompatActivity {
         }
     }
 
+    private void renderWeekLoad() {
+        if (!globalMode || weekLoadCard == null) return;
+        weekLoadCard.removeAllViews();
+
+        String todayYmd = ClassPlans.ymd(System.currentTimeMillis());
+        String start = WeekMath.normalizeToMonday(Prefs.semesterStartDate(this));
+        List<com.ecut.campus.data.WeekLoadSummary.DayLoad> days =
+                com.ecut.campus.data.WeekLoadSummary.build(
+                        TimetableStore.load(this),
+                        ScheduleSettingsStore.load(this),
+                        start,
+                        ExamReminder.loadEntries(this),
+                        book,
+                        todayYmd);
+        if (days.isEmpty()) return;
+
+        // 顶部 7 列（周一..周日）：每列分别显示 课(节数) / 考(场数) / 作(截止数)
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.HORIZONTAL);
+        grid.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
+
+        for (int i = 0; i < days.size(); i++) {
+            final int idx = i;
+            com.ecut.campus.data.WeekLoadSummary.DayLoad d = days.get(i);
+            boolean selected = (idx == selectedWeekDayIdx);
+
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setPadding(Ui.dp(this, 2), Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 6));
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setCornerRadius(Ui.dp(this, G.SMALL_RADIUS));
+            if (selected) {
+                cbg.setColor(G.CHIP);
+                cbg.setStroke(Math.max(1, Ui.dp(this, 1.2f)), G.INK);
+            } else {
+                cbg.setColor(G.CLEAR);
+            }
+            cell.setBackground(cbg);
+
+            TextView dowTv = new TextView(this);
+            dowTv.setText("周" + d.weekdayShort);
+            dowTv.setTextSize(10.5f);
+            dowTv.setTypeface(Typeface.MONOSPACE, d.isToday || selected ? Typeface.BOLD : Typeface.NORMAL);
+            dowTv.setTextColor(d.isToday ? G.alarm() : (selected ? G.INK : G.SUB));
+            cell.addView(dowTv);
+
+            TextView domTv = new TextView(this);
+            domTv.setText(d.dayOfMonth);
+            domTv.setTextSize(10f);
+            domTv.setTypeface(Typeface.MONOSPACE);
+            domTv.setTextColor(d.isToday ? G.alarm() : G.MUTE);
+            domTv.setPadding(0, 0, 0, Ui.dp(this, 4));
+            cell.addView(domTv);
+
+            cell.addView(loadCounterLine("课", d.classSections, d.classSections > 0 ? G.INK : G.MUTE));
+            cell.addView(loadCounterLine("考", d.examCount, d.examCount > 0 ? G.alarm() : G.MUTE));
+            cell.addView(loadCounterLine("作", d.dueTodoCount, d.dueTodoCount > 0 ? G.WARN : G.MUTE));
+
+            cell.setContentDescription("周" + d.weekdayShort + "，" + d.dateYmd
+                    + "，上课 " + d.classSections + " 节，考试 " + d.examCount
+                    + " 场，截止作业 " + d.dueTodoCount + " 项。点按展开或收起明细");
+            cell.setOnClickListener(v -> {
+                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                selectedWeekDayIdx = (selectedWeekDayIdx == idx) ? -1 : idx;
+                renderWeekLoad();
+            });
+            grid.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        weekLoadCard.addView(grid, new LinearLayout.LayoutParams(-1, -2));
+
+        // 图例或展开的当天明细
+        if (selectedWeekDayIdx >= 0 && selectedWeekDayIdx < days.size()) {
+            com.ecut.campus.data.WeekLoadSummary.DayLoad sel = days.get(selectedWeekDayIdx);
+            View hair = new View(this);
+            hair.setBackgroundColor(G.LINE);
+            weekLoadCard.addView(hair, new LinearLayout.LayoutParams(-1, 1));
+
+            LinearLayout detail = new LinearLayout(this);
+            detail.setOrientation(LinearLayout.VERTICAL);
+            detail.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 12));
+
+            TextView head = new TextView(this);
+            head.setText(Dates.md(sel.dateYmd) + " 周" + sel.weekdayShort
+                    + (sel.isToday ? "（今天）" : "")
+                    + "  ·  " + sel.classSections + " 节课 · "
+                    + sel.examCount + " 场考试 · " + sel.dueTodoCount + " 项截止");
+            head.setTextSize(12f);
+            head.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            head.setTextColor(G.INK);
+            detail.addView(head);
+
+            if (sel.isEmpty()) {
+                TextView none = new TextView(this);
+                none.setText("当天暂无课程、考试或截止作业。");
+                none.setTextSize(12.5f);
+                none.setTextColor(G.MUTE);
+                none.setPadding(0, Ui.dp(this, 6), 0, 0);
+                detail.addView(none);
+            } else {
+                addLoadDetailGroup(detail, "考试", sel.examDetails, G.alarm());
+                addLoadDetailGroup(detail, "截止作业", sel.dueTodoDetails, G.WARN);
+                addLoadDetailGroup(detail, "课程", sel.classDetails, G.SUB);
+            }
+            weekLoadCard.addView(detail, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            TextView tip = new TextView(this);
+            tip.setText("课 = 上课节数 · 考 = 考试场数 · 作 = 截止作业 · 点击某天查看明细");
+            tip.setTextSize(10.5f);
+            tip.setTypeface(Typeface.MONOSPACE);
+            tip.setTextColor(G.MUTE);
+            tip.setGravity(Gravity.CENTER);
+            tip.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), Ui.dp(this, 10));
+            weekLoadCard.addView(tip, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private TextView loadCounterLine(String tag, int count, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(tag + (count > 0 ? String.valueOf(count) : "·"));
+        tv.setTextSize(11f);
+        tv.setTypeface(Typeface.create(Typeface.MONOSPACE, count > 0 ? Typeface.BOLD : Typeface.NORMAL));
+        tv.setTextColor(color);
+        tv.setPadding(0, Ui.dp(this, 1), 0, Ui.dp(this, 1));
+        return tv;
+    }
+
+    private void addLoadDetailGroup(LinearLayout parent, String label, List<String> rows, int labelColor) {
+        if (rows == null || rows.isEmpty()) return;
+        TextView cap = new TextView(this);
+        cap.setText(label);
+        cap.setTextSize(11f);
+        cap.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        cap.setTextColor(labelColor);
+        cap.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2));
+        parent.addView(cap);
+        for (String line : rows) {
+            TextView tv = new TextView(this);
+            tv.setText("· " + line);
+            tv.setTextSize(12.5f);
+            tv.setTypeface(Typeface.MONOSPACE);
+            tv.setTextColor(G.INK);
+            tv.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+            parent.addView(tv);
+        }
+    }
+
     private void renderList() {
+        renderWeekLoad();
         listCard.removeAllViews();
         List<CourseTodo.Item> all = globalMode ? book.allItems() : book.forCourse(courseName);
         int pendingCount = 0, doneCount = 0;
@@ -531,29 +683,14 @@ public final class CourseTodoActivity extends AppCompatActivity {
         rescheduleAll();
         renderList();
 
-        View root = findViewById(android.R.id.content);
-        if (root == null) {
-            for (String ph : orphanedPhotos) TodoPhotoStore.delete(this, ph);
-            return;
-        }
-        final boolean[] undone = {false};
-        Snackbar bar = Snackbar.make(root, "已删除「" + item.title + "」", 5000);
-        bar.setAction("撤销", v -> {
-            undone[0] = true;
+        GaugeNotice.showUndo(this, "已删除「" + item.title + "」", "撤销", () -> {
             book.restoreItem(item, rawIndex);
             CourseTodoStore.save(this, book);
             rescheduleAll();
             renderList();
+        }, () -> {
+            for (String ph : orphanedPhotos) TodoPhotoStore.delete(CourseTodoActivity.this, ph);
         });
-        bar.addCallback(new Snackbar.Callback() {
-            @Override
-            public void onDismissed(Snackbar transientBottomBar, int event) {
-                if (!undone[0]) {
-                    for (String ph : orphanedPhotos) TodoPhotoStore.delete(CourseTodoActivity.this, ph);
-                }
-            }
-        });
-        bar.show();
     }
 
     /** 立即移除附图并提供「撤销」，避免手滑删掉黑板/习题照片。 */
@@ -562,28 +699,11 @@ public final class CourseTodoActivity extends AppCompatActivity {
         CourseTodoStore.save(this, book);
         renderList();
 
-        View root = findViewById(android.R.id.content);
-        if (root == null) {
-            TodoPhotoStore.delete(this, filename);
-            return;
-        }
-        final boolean[] undone = {false};
-        Snackbar bar = Snackbar.make(root, "已移除附图", 5000);
-        bar.setAction("撤销", v -> {
-            undone[0] = true;
+        GaugeNotice.showUndo(this, "已移除附图", "撤销", () -> {
             book.addPhoto(itemId, filename);
             CourseTodoStore.save(this, book);
             renderList();
-        });
-        bar.addCallback(new Snackbar.Callback() {
-            @Override
-            public void onDismissed(Snackbar transientBottomBar, int event) {
-                if (!undone[0]) {
-                    TodoPhotoStore.delete(CourseTodoActivity.this, filename);
-                }
-            }
-        });
-        bar.show();
+        }, () -> TodoPhotoStore.delete(CourseTodoActivity.this, filename));
     }
 
     private View thumbView(List<String> allPhotos, int index, TodoPhotoViewerDialog.OnDeletePhoto onDelete) {
@@ -633,7 +753,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(i, REQ_TAKE_PHOTO);
         } catch (Throwable e) {
-            Toast.makeText(this, "无法打开相机，可改从相册选择图片", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "无法打开相机，可改从相册选择图片");
         }
     }
 
@@ -650,7 +770,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         if (requestCode == REQ_PICK_PHOTO && data != null && data.getData() != null) {
             String saved = TodoPhotoStore.importFromUri(this, data.getData());
             if (saved == null) {
-                Toast.makeText(this, "图片读取失败", Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(this, "图片读取失败");
                 return;
             }
             attachSavedPhoto(saved);
@@ -659,7 +779,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             pendingCaptureFile = null;
             if (!TodoPhotoStore.compressInPlace(f)) {
                 f.delete();
-                Toast.makeText(this, "拍照保存失败", Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(this, "拍照保存失败");
                 return;
             }
             attachSavedPhoto(f.getName());

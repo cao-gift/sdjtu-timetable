@@ -194,7 +194,8 @@
         return choices;
     }
     function setValue(select,value) {
-        if (select.value===value && select.selectedIndex >= 0) return false;
+        if (select.value===value && (!select.options || select.selectedIndex >= 0)) return false;
+        if (select.options && !optionsOf(select).some(function(o){return o.value===value;})) return false;
         select.value=value;
         ['input','change'].forEach(function(type){select.dispatchEvent(new select.ownerDocument.defaultView.Event(type,{bubbles:true}));});
         return true;
@@ -752,7 +753,7 @@
                 if (room) array(doc.querySelectorAll('td,p,.no-data,.empty')).forEach(function(e) {
                     if (request.capture && (current && current.contains(e) || !resultPath.test(doc.location.pathname) &&
                         !/查询结果|课表结果/.test(doc.title) && !e.closest('table#kbtable,table#dataList'))) return;
-                    if (e.getClientRects().length && /^(?:暂无(?:教室|数据|记录)|没有符合条件的(?:教室|记录)|未查询到(?:符合条件的)?(?:教室|数据|记录)|无教室记录)[。！!]?$/i.test(compact(e.textContent)))
+                    if (e.getClientRects().length && /^(?:暂无(?:空闲)?(?:教室|数据|记录)|没有(?:查询到)?符合条件的(?:教室|记录)|未(?:查询|找)到(?:符合条件的)?(?:教室|数据|记录)|无(?:空闲)?教室(?:记录)?|查询结果为空)[。！!]?$/i.test(compact(e.textContent)))
                         empty.push(e);
                 });
                 inherited=room;

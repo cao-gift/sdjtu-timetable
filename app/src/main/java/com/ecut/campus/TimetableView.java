@@ -184,6 +184,7 @@ public class TimetableView extends View {
     private final TimetableBlockRenderer blockRenderer;
 
     private final List<HitBlock> hitBlocks = new ArrayList<>();
+    private final TimetableTouchHelper a11yHelper;
     /** 每周的停课/调课/放假叠加层，按周缓存，课表或开学日期变了就清空。 */
     private final java.util.Map<Integer, com.ecut.campus.data.WeekOverlay> overlays = new java.util.HashMap<>();
     private com.ecut.campus.data.WeekOverlay overlay = com.ecut.campus.data.WeekOverlay.empty(0);
@@ -206,7 +207,7 @@ public class TimetableView extends View {
     private boolean moved;
     private int activePointerId = MotionEvent.INVALID_POINTER_ID;
     private VelocityTracker velocityTracker;
-    private ValueAnimator pageAnimator;
+    private androidx.dynamicanimation.animation.SpringAnimation pageSpring;
     private boolean pageAnimating;
     /** 正在吸附、尚未提交的翻页方向；0 表示无。快速连续滑动时由新手势立即提交。 */
     private int pendingCommit;
@@ -258,6 +259,9 @@ public class TimetableView extends View {
 
         todayDayOfWeek = WeekMath.todayDayOfWeek();
         setWillNotDraw(false);
+        setFocusable(true);
+        a11yHelper = new TimetableTouchHelper(this);
+        androidx.core.view.ViewCompat.setAccessibilityDelegate(this, a11yHelper);
     }
 
     public void setSchedule(ScheduleSettings settings) {
@@ -560,6 +564,8 @@ public class TimetableView extends View {
         if (!isPrimary) {
             hitBlocks.clear();
             if (savedHits != null) hitBlocks.addAll(savedHits);
+        } else {
+            a11yHelper.invalidateRoot();
         }
     }
 
@@ -1031,49 +1037,59 @@ public class TimetableView extends View {
 
     private void settlePage(int direction, float velocityX) {
         if (direction == 0 || !canSwipe(direction)) {
-            animatePageTo(0f, direction, false);
+            animatePageTo(0f, direction, false, velocityX);
             return;
         }
 
         float width = Math.max(1f, pageWidth());
         boolean commit = shouldCommitPage(dragDx, velocityX, width);
         if (commit && listener != null) listener.onWeekSettling(direction);
-        animatePageTo(commit ? -direction * width : 0f, direction, commit);
+        animatePageTo(commit ? -direction * width : 0f, direction, commit, velocityX);
     }
 
-    private void animatePageTo(float target, int direction, boolean commit) {
+    private void animatePageTo(float target, int direction, boolean commit, float velocityX) {
         cancelPageAnimation();
-        final float start = dragDx;
-        final float distance = Math.abs(target - start);
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            dragDx = 0f;
+            invalidate();
+            if (commit && listener != null) listener.onWeekSwipe(direction);
+            return;
+        }
         pageAnimating = true;
         pendingCommit = commit ? direction : 0;
-        pageAnimator = ValueAnimator.ofFloat(0f, 1f);
-        pageAnimator.setDuration(pageAnimatorDuration(distance, pageWidth()));
-        pageAnimator.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
-        pageAnimator.addUpdateListener(animation -> {
-            float fraction = (float) animation.getAnimatedValue();
-            dragDx = start + (target - start) * fraction;
+        androidx.dynamicanimation.animation.FloatValueHolder holder =
+                new androidx.dynamicanimation.animation.FloatValueHolder(dragDx);
+        androidx.dynamicanimation.animation.SpringAnimation spring =
+                new androidx.dynamicanimation.animation.SpringAnimation(holder);
+        spring.setSpring(new androidx.dynamicanimation.animation.SpringForce(target)
+                .setStiffness(420f)
+                .setDampingRatio(commit ? androidx.dynamicanimation.animation.SpringForce.DAMPING_RATIO_NO_BOUNCY : 0.85f));
+        spring.setMinimumVisibleChange(1f);
+        if (Math.abs(velocityX) > 10f) {
+            float cap = dp(3200);
+            spring.setStartVelocity(Math.max(-cap, Math.min(cap, velocityX)));
+        }
+        spring.addUpdateListener((animation, value, velocity) -> {
+            dragDx = value;
             invalidate();
         });
-        pageAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                pageAnimating = false;
-                pageAnimator = null;
-                pendingCommit = 0;
-                dragDx = 0f;
-                invalidate();
-                if (commit && listener != null) listener.onWeekSwipe(direction);
-            }
+        spring.addEndListener((animation, canceled, value, velocity) -> {
+            if (pageSpring == animation) pageSpring = null;
+            if (canceled) return;
+            pageAnimating = false;
+            pendingCommit = 0;
+            dragDx = 0f;
+            invalidate();
+            if (commit && listener != null) listener.onWeekSwipe(direction);
         });
-        pageAnimator.start();
+        pageSpring = spring;
+        spring.start();
     }
 
     private void cancelPageAnimation() {
-        if (pageAnimator != null) {
-            pageAnimator.removeAllListeners();
-            pageAnimator.cancel();
-            pageAnimator = null;
+        if (pageSpring != null) {
+            pageSpring.cancel();
+            pageSpring = null;
         }
         pageAnimating = false;
         pendingCommit = 0;
@@ -1320,6 +1336,150 @@ public class TimetableView extends View {
         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         invalidate();
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        return a11yHelper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return a11yHelper.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onFocusChanged(boolean gainFocus, int direction, @Nullable android.graphics.Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        a11yHelper.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+    }
+
+    /** TalkBack 读屏代理：把可见课块、考试块与冲突簇暴露为可聚焦、可点击的虚拟节点，并支持翻周。 */
+    private final class TimetableTouchHelper extends androidx.customview.widget.ExploreByTouchHelper {
+        TimetableTouchHelper(View host) {
+            super(host);
+        }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            if (y < headerHeight) return INVALID_ID;
+            for (int i = hitBlocks.size() - 1; i >= 0; i--) {
+                if (hitBlocks.get(i).rect.contains(x, y)) return i;
+            }
+            return INVALID_ID;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> virtualViewIds) {
+            for (int i = 0; i < hitBlocks.size(); i++) {
+                RectF r = hitBlocks.get(i).rect;
+                if (r.bottom > headerHeight && r.top < getHeight()) {
+                    virtualViewIds.add(i);
+                }
+            }
+        }
+
+        @Override
+        protected void onPopulateNodeForHost(androidx.core.view.accessibility.AccessibilityNodeInfoCompat node) {
+            super.onPopulateNodeForHost(node);
+            node.setContentDescription("第 " + currentWeek + " 周课表，共 " + hitBlocks.size() + " 个课块");
+            if (currentWeek < totalWeeks) {
+                node.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD);
+            }
+            if (currentWeek > 1) {
+                node.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD);
+            }
+        }
+
+        @Override
+        public boolean performAccessibilityAction(View host, int action, android.os.Bundle args) {
+            if (action == androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD
+                    && currentWeek < totalWeeks && listener != null) {
+                listener.onWeekSwipe(1);
+                host.announceForAccessibility("已切到第 " + (currentWeek + 1) + " 周");
+                return true;
+            }
+            if (action == androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD
+                    && currentWeek > 1 && listener != null) {
+                listener.onWeekSwipe(-1);
+                host.announceForAccessibility("已切到第 " + (currentWeek - 1) + " 周");
+                return true;
+            }
+            return super.performAccessibilityAction(host, action, args);
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int virtualViewId,
+                                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat node) {
+            if (virtualViewId < 0 || virtualViewId >= hitBlocks.size()) {
+                node.setContentDescription("");
+                node.setBoundsInParent(new android.graphics.Rect(0, 0, 1, 1));
+                return;
+            }
+            HitBlock b = hitBlocks.get(virtualViewId);
+            StringBuilder sb = new StringBuilder();
+            if (b.exam != null) {
+                sb.append("考试：").append(b.exam.name);
+                if (!b.exam.timeRaw.isEmpty()) sb.append("，").append(b.exam.timeRaw);
+                if (!b.exam.room.isEmpty()) sb.append("，考场 ").append(b.exam.room);
+                if (!b.exam.seat.isEmpty()) sb.append("，座位号 ").append(b.exam.seat);
+            } else if (b.course != null && b.session != null) {
+                if (b.label != null && !b.label.isEmpty()) sb.append(b.label).append("，");
+                sb.append(b.course.name);
+                if (b.session.dayOfWeek >= 1 && b.session.dayOfWeek <= 7) {
+                    sb.append("，周").append(DAY_NAMES[b.session.dayOfWeek - 1]);
+                }
+                if (b.session.startSection > 0) {
+                    sb.append(" 第").append(b.session.startSection);
+                    if (b.session.endSection > b.session.startSection) {
+                        sb.append("至").append(b.session.endSection);
+                    }
+                    sb.append("节");
+                }
+                if (b.session.location != null && !b.session.location.isEmpty()) {
+                    sb.append("，").append(b.session.location);
+                }
+                if (b.course.teacher != null && !b.course.teacher.isEmpty()) {
+                    sb.append("，").append(b.course.teacher);
+                }
+                if (b.clusterSize > 1) {
+                    sb.append("，时间冲突共 ").append(b.clusterSize).append(" 门课");
+                }
+                if (!b.active) sb.append("，非本周课程");
+            }
+            node.setContentDescription(sb.length() == 0 ? "课程" : sb.toString());
+            node.setClassName("android.widget.Button");
+            node.setClickable(true);
+            node.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_CLICK);
+            if (b.exam == null) {
+                node.setLongClickable(true);
+                node.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_LONG_CLICK);
+            }
+            android.graphics.Rect bounds = new android.graphics.Rect(
+                    Math.max(0, Math.round(b.rect.left)),
+                    Math.max(Math.round(headerHeight), Math.round(b.rect.top)),
+                    Math.max(1, Math.round(b.rect.right)),
+                    Math.max(Math.round(headerHeight) + 1, Math.round(b.rect.bottom)));
+            node.setBoundsInParent(bounds);
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int virtualViewId, int action,
+                                                        @Nullable android.os.Bundle arguments) {
+            if (virtualViewId < 0 || virtualViewId >= hitBlocks.size() || listener == null) return false;
+            HitBlock b = hitBlocks.get(virtualViewId);
+            if (action == androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_CLICK) {
+                handleTap(b.rect.centerX(), b.rect.centerY());
+                return true;
+            }
+            if (action == androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_LONG_CLICK
+                    && b.exam == null) {
+                listener.onSessionLongPress(b.course, b.hitSession, b.active, b.label,
+                        b.adjustId, b.extra, currentWeek);
+                return true;
+            }
+            return false;
+        }
     }
 
     private float dp(float v) {

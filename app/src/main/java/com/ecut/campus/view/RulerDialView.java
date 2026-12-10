@@ -6,11 +6,17 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
+
+import androidx.annotation.NonNull;
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import com.ecut.campus.G;
 
@@ -51,6 +57,62 @@ public class RulerDialView extends View {
         text.setTypeface(Typeface.MONOSPACE);
         big.setTextAlign(Paint.Align.CENTER);
         big.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        setFocusable(true);
+        ViewCompat.setAccessibilityDelegate(this, new AccessibilityDelegateCompat() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(@NonNull View host,
+                                                          @NonNull AccessibilityNodeInfoCompat info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.SeekBar");
+                info.setContentDescription(accessibilityReading());
+                info.setRangeInfo(AccessibilityNodeInfoCompat.RangeInfoCompat.obtain(
+                        AccessibilityNodeInfoCompat.RangeInfoCompat.RANGE_TYPE_INT,
+                        min, max, value));
+                info.setScrollable(max > min);
+                if (value < max) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD);
+                if (value > min) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD);
+                info.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SET_PROGRESS);
+            }
+
+            @Override
+            public boolean performAccessibilityAction(@NonNull View host, int action, Bundle args) {
+                int step = Math.max(1, (max - min) >= 40 ? majorEvery : 1);
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD && value < max) {
+                    applyAccessibleValue(clamp(value + step, min, max));
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD && value > min) {
+                    applyAccessibleValue(clamp(value - step, min, max));
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_SET_PROGRESS.getId()
+                        && args != null) {
+                    float target = args.getFloat(AccessibilityNodeInfoCompat.ACTION_ARGUMENT_PROGRESS_VALUE, value);
+                    applyAccessibleValue(clamp(Math.round(target), min, max));
+                    return true;
+                }
+                return super.performAccessibilityAction(host, action, args);
+            }
+        });
+    }
+
+    private String accessibilityReading() {
+        String num = formatReading(value, scaleDivisor);
+        String lo = formatReading(min, scaleDivisor);
+        String hi = formatReading(max, scaleDivisor);
+        return "刻度尺，当前 " + num + (unit.isEmpty() ? "" : " " + unit)
+                + "，范围 " + lo + " 到 " + hi + (unit.isEmpty() ? "" : " " + unit);
+    }
+
+    private void applyAccessibleValue(int next) {
+        if (anim != null) anim.cancel();
+        value = next;
+        pos = next;
+        lastTick = next;
+        invalidate();
+        if (listener != null) listener.onChanged(next);
+        if (settledListener != null) settledListener.onSettled(next);
+        announceForAccessibility(formatReading(next, scaleDivisor) + (unit.isEmpty() ? "" : " " + unit));
     }
 
     public void configure(int min, int max, int value, String unit) {

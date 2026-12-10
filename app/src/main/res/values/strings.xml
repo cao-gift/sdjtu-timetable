@@ -11,5 +11,6 @@
     <string name="widget_week_desc">4×4 本周课表网格：桌面一屏看清整周排课，支持纸墨与自选背景</string>
     <string name="widget_countdown_desc">2×2 下一节课倒计时：大号等宽倒计时、课名与教室</string>
     <string name="widget_progress_desc">4×1 今日进度条：一眼看清今天上了几节课与下一节</string>
+    <string name="widget_exam_countdown_desc">2×2 考试倒计时：大号等宽倒计时、考场与座位号，拉宽可预告下一场</string>
     <string name="widget_preview_title">今日周二，还有 <font color="#FF4A1C">2</font> 门课要上</string>
 </resources>

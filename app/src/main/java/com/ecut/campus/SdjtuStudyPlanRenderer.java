@@ -40,10 +40,11 @@ final class SdjtuStudyPlanRenderer {
         final String name, code, term, credit, hours, nature, kind, status;
         final PlanProgress.Status progressStatus;
         final String scoreLabel;
+        final PlanProgress.CourseMatch match;
 
         CourseEntry(String name, String code, String term, String credit,
                     String hours, String nature, String kind, String status,
-                    PlanProgress.Status progressStatus, String scoreLabel) {
+                    PlanProgress.CourseMatch match) {
             this.name = name;
             this.code = code;
             this.term = term;
@@ -52,8 +53,9 @@ final class SdjtuStudyPlanRenderer {
             this.nature = nature;
             this.kind = kind;
             this.status = status;
-            this.progressStatus = progressStatus;
-            this.scoreLabel = scoreLabel;
+            this.match = match == null ? new PlanProgress.CourseMatch(PlanProgress.Status.UNTAKEN, "") : match;
+            this.progressStatus = this.match.status;
+            this.scoreLabel = this.match.scoreLabel;
         }
     }
 
@@ -102,8 +104,7 @@ final class SdjtuStudyPlanRenderer {
         top.setGravity(Gravity.CENTER_VERTICAL);
         TextView cap = text(11, G.MUTE);
         cap.setTypeface(Typeface.MONOSPACE);
-        String syncLabel = syncedAt == 0 ? "尚未同步" : "同步于 "
-                + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(syncedAt));
+        String syncLabel = com.ecut.campus.data.SyncTimeFormat.formatLabel(syncedAt, System.currentTimeMillis());
         cap.setText("CURRICULUM · " + syncLabel);
         top.addView(cap, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -330,8 +331,7 @@ final class SdjtuStudyPlanRenderer {
                     c.optString("nature").trim(),
                     c.optString("kind").trim(),
                     rawStatus,
-                    match.status,
-                    match.scoreLabel);
+                    match);
             groups.computeIfAbsent(section, k -> new ArrayList<>()).add(ce);
             groupCredits.put(section, groupCredits.getOrDefault(section, 0.0) + cr);
         }
@@ -504,18 +504,19 @@ final class SdjtuStudyPlanRenderer {
         List<Integer> badgeBgColors = new ArrayList<>(4);
         List<Integer> badgeFgColors = new ArrayList<>(4);
 
+        boolean hasTrace = c.progressStatus != PlanProgress.Status.UNTAKEN;
         if (c.progressStatus == PlanProgress.Status.PASSED) {
             String lbl = c.scoreLabel.isEmpty() || "已通过".equals(c.scoreLabel)
-                    ? "已通过" : "已通过 · " + c.scoreLabel;
+                    ? "已通过 ›" : "已通过 · " + c.scoreLabel + " ›";
             badgeTexts.add(lbl);
             badgeBgColors.add(SdjtuStudyRoomsRenderer.freeChipBg());
             badgeFgColors.add(SdjtuStudyRoomsRenderer.freeChipFg());
         } else if (c.progressStatus == PlanProgress.Status.IN_PROGRESS) {
-            badgeTexts.add("修读中");
+            badgeTexts.add("修读中 ›");
             badgeBgColors.add(G.INK);
             badgeFgColors.add(G.ON_INK);
         } else if (c.progressStatus == PlanProgress.Status.FAILED) {
-            badgeTexts.add(c.scoreLabel.isEmpty() ? "未通过" : "未通过 · " + c.scoreLabel);
+            badgeTexts.add((c.scoreLabel.isEmpty() ? "未通过" : "未通过 · " + c.scoreLabel) + " ›");
             badgeBgColors.add(SdjtuStudyRoomsRenderer.warnChipBg());
             badgeFgColors.add(SdjtuStudyRoomsRenderer.warnChipFg());
         } else if (!c.status.isEmpty()) {
@@ -557,7 +558,57 @@ final class SdjtuStudyPlanRenderer {
             h.rightBox.setVisibility(View.VISIBLE);
             h.creditNumTv.setText(c.credit);
         }
+        if (hasTrace) {
+            h.box.setClickable(true);
+            h.box.setOnClickListener(v -> showTraceDialog(c));
+        } else {
+            h.box.setClickable(false);
+            h.box.setOnClickListener(null);
+        }
         return h.wrap;
+    }
+
+    /** 展示单门培养方案课程的修读状态匹配溯源（命中学期、课程号、课程名、成绩来源与同名候选）。 */
+    private void showTraceDialog(CourseEntry c) {
+        PlanProgress.CourseMatch m = c.match;
+        StringBuilder msg = new StringBuilder();
+        msg.append("方案课程：").append(c.name);
+        if (!c.code.isEmpty()) msg.append("（").append(c.code).append("）");
+        if (!c.term.isEmpty()) msg.append("\n计划学期：").append(c.term);
+        msg.append("\n\n判定依据：").append(m.explanation());
+
+        if (m.matchedRecord != null) {
+            PlanProgress.TraceRecord r = m.matchedRecord;
+            msg.append("\n\n命中记录：");
+            msg.append("\n· 数据来源：").append(r.origin);
+            msg.append("\n· 所在学期：").append(r.termDisplay());
+            msg.append("\n· 课程名称：").append(r.name);
+            msg.append("\n· 课程编号：").append(r.code.isEmpty() ? "无（旧记录缺少课程号）" : r.code);
+            if (!r.score.isEmpty()) {
+                msg.append("\n· 成绩状态：").append(r.score);
+            }
+        } else if (m.source == PlanProgress.MatchSource.PLAN_RAW_STATUS && !c.status.isEmpty()) {
+            msg.append("\n\n教务原状态：").append(c.status);
+        }
+
+        if (m.candidates.size() > 1) {
+            msg.append("\n\n同名候选记录（共 ").append(m.candidates.size()).append(" 条）：");
+            int shown = Math.min(5, m.candidates.size());
+            for (int i = 0; i < shown; i++) {
+                PlanProgress.TraceRecord cand = m.candidates.get(i);
+                msg.append("\n").append(i + 1).append(". [").append(cand.origin).append("] ")
+                        .append(cand.termId.isEmpty() ? "未标学期" : cand.termId)
+                        .append(" · ").append(cand.name)
+                        .append(cand.code.isEmpty() ? "（无课号）" : "（" + cand.code + "）");
+                if (!cand.score.isEmpty()) msg.append(" · ").append(cand.score);
+            }
+        }
+
+        String statusTitle = c.progressStatus == PlanProgress.Status.PASSED ? "已通过"
+                : c.progressStatus == PlanProgress.Status.IN_PROGRESS ? "修读中" : "未通过";
+        GaugeDialog.info(a, "TRACE · 修读状态溯源",
+                c.name + " · " + statusTitle,
+                msg.toString(), "知道了", null, null);
     }
 
     private TextView text(float sp, int color) {

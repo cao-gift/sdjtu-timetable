@@ -8,7 +8,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.widget.Toast;
 
 import java.util.Locale;
 
@@ -74,7 +73,7 @@ final class BgAllow {
             if (start(a, i)) return;
         }
         openDetails(a);
-        Toast.makeText(a, "在「电池 / 耗电」或「权限」里把驴驴课表设为允许后台运行", Toast.LENGTH_LONG).show();
+        GaugeNotice.showLong(a, "在「电池 / 耗电」或「权限」里把驴驴课表设为允许后台运行");
     }
 
     private static void openDetails(Activity a) {

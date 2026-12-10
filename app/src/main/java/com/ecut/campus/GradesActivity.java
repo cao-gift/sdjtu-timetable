@@ -10,7 +10,6 @@ import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -79,15 +78,37 @@ public class GradesActivity extends AppCompatActivity {
 
     private static final class GradeRowHolder {
         final View divider, bar;
-        final TextView tvIdx, tvName, tvMeta, tvScore;
+        final TextView tvName, tvMeta, tvScore;
+        final LinearLayout tagRow;
+        final TextView[] badgePool = new TextView[3];
+        final GradientDrawable[] badgeBgs = new GradientDrawable[3];
 
-        GradeRowHolder(View row) {
+        GradeRowHolder(View row, int dp7, int dp2, int dp4, int dp6) {
             divider = row.findViewById(R.id.grade_row_divider);
             bar = row.findViewById(R.id.grade_color_bar);
-            tvIdx = row.findViewById(R.id.tv_grade_index);
             tvName = row.findViewById(R.id.tv_grade_course_name);
             tvMeta = row.findViewById(R.id.tv_grade_course_meta);
             tvScore = row.findViewById(R.id.tv_grade_score_badge);
+            tagRow = row.findViewById(R.id.grade_tag_row);
+            if (tagRow != null) {
+                for (int i = 0; i < badgePool.length; i++) {
+                    TextView pill = new TextView(row.getContext());
+                    pill.setTextSize(10.5f);
+                    pill.setTypeface(Typeface.DEFAULT_BOLD);
+                    pill.setSingleLine(true);
+                    pill.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    pill.setPadding(dp7, dp2, dp7, dp2);
+                    GradientDrawable pbg = new GradientDrawable();
+                    pbg.setCornerRadius(dp4);
+                    pill.setBackground(pbg);
+                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    plp.setMarginEnd(dp6);
+                    tagRow.addView(pill, plp);
+                    badgePool[i] = pill;
+                    badgeBgs[i] = pbg;
+                }
+            }
             row.setTag(this);
         }
     }
@@ -97,8 +118,17 @@ public class GradesActivity extends AppCompatActivity {
             return gradeRowPool.remove(gradeRowPool.size() - 1);
         }
         View row = inf.inflate(R.layout.item_grade_card, parent, false);
-        new GradeRowHolder(row);
+        new GradeRowHolder(row, dp(7), dp(2), dp(4), dp(6));
         return row;
+    }
+
+    /** 清理教务原始课程名里的多余空格（如「俄语等级课程（口语） （外） (4)」），避免括号被孤立挤到下一行。 */
+    private static String displayCourseName(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim().replaceAll("\\s+", " ");
+        s = s.replaceAll("\\s+([（(])", "$1");
+        s = s.replaceAll("([）)])\\s+", "$1");
+        return s;
     }
 
     /** 本次打开时已经翻开的新成绩。 */
@@ -118,7 +148,7 @@ public class GradesActivity extends AppCompatActivity {
         tv.setPadding(dp(11), dp(6), dp(11), dp(6));
     }
 
-    /** 翻牌：带纸片抬升感（微缩放 + 3D 透视绕竖轴翻转），转到一半换真实分数，再回落并生长刻度条。 */
+    /** 翻牌：纸片微抬 + 3D 透视翻转，转到一半换真实分数，再用弹性（Spring）物理回正并展开刻度条。 */
     private void flipReveal(View box, Runnable showScore, View bar, int barW) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
             showScore.run();
@@ -131,32 +161,46 @@ public class GradesActivity extends AppCompatActivity {
         box.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         box.animate()
                 .rotationY(90f)
-                .scaleX(1.04f)
-                .scaleY(1.04f)
+                .scaleX(1.05f)
+                .scaleY(1.05f)
                 .alpha(0.86f)
-                .setDuration(155)
+                .setDuration(135)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.3f))
                 .withEndAction(() -> {
                     showScore.run();
-                    box.setRotationY(-90f);
-                    box.animate()
-                            .rotationY(0f)
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .alpha(1f)
-                            .setDuration(240)
-                            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
-                            .withEndAction(() -> {
-                                android.animation.ValueAnimator grow = android.animation.ValueAnimator.ofInt(0, barW);
-                                grow.setDuration(340);
-                                grow.setInterpolator(new android.view.animation.DecelerateInterpolator());
-                                grow.addUpdateListener(a -> {
-                                    ViewGroup.LayoutParams l = bar.getLayoutParams();
-                                    l.width = (int) a.getAnimatedValue();
-                                    bar.setLayoutParams(l);
-                                });
-                                grow.start();
-                            }).start();
+                    box.setRotationY(-88f);
+                    box.setAlpha(1f);
+
+                    androidx.dynamicanimation.animation.SpringAnimation rotSpring =
+                            new androidx.dynamicanimation.animation.SpringAnimation(
+                                    box, androidx.dynamicanimation.animation.DynamicAnimation.ROTATION_Y, 0f);
+                    rotSpring.getSpring().setStiffness(340f).setDampingRatio(0.68f);
+                    rotSpring.start();
+
+                    androidx.dynamicanimation.animation.SpringAnimation sxSpring =
+                            new androidx.dynamicanimation.animation.SpringAnimation(
+                                    box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+                    sxSpring.getSpring().setStiffness(380f).setDampingRatio(0.72f);
+                    sxSpring.start();
+
+                    androidx.dynamicanimation.animation.SpringAnimation sySpring =
+                            new androidx.dynamicanimation.animation.SpringAnimation(
+                                    box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+                    sySpring.getSpring().setStiffness(380f).setDampingRatio(0.72f);
+                    sySpring.start();
+
+                    androidx.dynamicanimation.animation.SpringAnimation barSpring =
+                            new androidx.dynamicanimation.animation.SpringAnimation(
+                                    new androidx.dynamicanimation.animation.FloatValueHolder(0f));
+                    barSpring.setSpring(new androidx.dynamicanimation.animation.SpringForce(barW)
+                            .setStiffness(260f).setDampingRatio(0.78f));
+                    barSpring.setMinimumVisibleChange(1f);
+                    barSpring.addUpdateListener((a, value, vel) -> {
+                        ViewGroup.LayoutParams l = bar.getLayoutParams();
+                        l.width = Math.max(0, Math.round(value));
+                        bar.setLayoutParams(l);
+                    });
+                    barSpring.start();
                 }).start();
     }
 
@@ -212,16 +256,33 @@ public class GradesActivity extends AppCompatActivity {
         TextView tvSubtitle = findViewById(R.id.tv_grades_subtitle);
 
         if (tvSubtitle != null) {
-            tvSubtitle.setText(Prefs.isGradesDemo(this)
-                    ? "演示数据 · 仅用于预览界面，不代表真实成绩"
-                    : currentGrades.totalCourseCount() + " 门课程 · "
-                    + currentGrades.semesters.size() + " 个学期 · 本地秒开");
+            if (Prefs.isGradesDemo(this)) {
+                tvSubtitle.setText("演示数据 · 仅用于预览界面，不代表真实成绩");
+            } else {
+                long syncedAt = Prefs.gradesSyncedAt(this);
+                if (syncedAt <= 0L) {
+                    syncedAt = com.ecut.campus.data.SyncTimeFormat.parseIsoMillis(currentGrades.updatedAt);
+                }
+                String syncLabel = com.ecut.campus.data.SyncTimeFormat.formatLabel(
+                        syncedAt, System.currentTimeMillis());
+                String base = currentGrades.totalCourseCount() + " 门课程 · "
+                        + currentGrades.semesters.size() + " 个学期 · " + syncLabel;
+                if (!lastSyncError.isEmpty() && currentGrades.totalCourseCount() > 0) {
+                    tvSubtitle.setText(base + "（本次同步失败，仍显示本地数据）");
+                } else {
+                    tvSubtitle.setText(base);
+                }
+            }
         }
 
         List<Grades.CourseGrade> displayCourses = new ArrayList<>();
+        java.util.IdentityHashMap<Grades.CourseGrade, String> semOfCourse = new java.util.IdentityHashMap<>();
         if ("ALL".equals(selectedSemesterFilter)) {
             for (Grades.SemesterGrades s : currentGrades.semesters) {
-                displayCourses.addAll(s.courses);
+                for (Grades.CourseGrade cg : s.courses) {
+                    displayCourses.add(cg);
+                    semOfCourse.put(cg, s.id);
+                }
             }
             if (tvGpa != null) {
                 tvGpa.setText(String.format(Locale.US, "%.2f", currentGrades.summary.gpa));
@@ -244,7 +305,10 @@ public class GradesActivity extends AppCompatActivity {
             }
             if (matched != null) {
                 matched.recompute();
-                displayCourses.addAll(matched.courses);
+                for (Grades.CourseGrade cg : matched.courses) {
+                    displayCourses.add(cg);
+                    semOfCourse.put(cg, matched.id);
+                }
                 if (tvGpa != null) tvGpa.setText(String.format(Locale.US, "%.2f", matched.gpa));
                 if (tvWeighted != null) {
                     tvWeighted.setText(String.format(Locale.US, "%.1f", matched.weightedScore));
@@ -270,7 +334,7 @@ public class GradesActivity extends AppCompatActivity {
         TextView syncBtn = findViewById(R.id.btn_sync_grades);
         if (syncBtn != null) {
             syncBtn.setEnabled(!busy);
-            syncBtn.setText(syncing ? "同步中…" : "↻ 同步");
+            syncBtn.setText(syncing ? "同步中…" : "同步");
         }
         TextView emptySyncBtn = findViewById(R.id.btn_empty_sync_grades);
         if (emptySyncBtn != null) {
@@ -343,7 +407,6 @@ public class GradesActivity extends AppCompatActivity {
             GradeRowHolder h = (GradeRowHolder) row.getTag();
             if (h.divider != null) h.divider.setVisibility(idx == totalShown ? View.GONE : View.VISIBLE);
             View bar = h.bar;
-            TextView tvIdx = h.tvIdx;
             TextView tvName = h.tvName;
             TextView tvMeta = h.tvMeta;
             TextView tvScore = h.tvScore;
@@ -356,37 +419,115 @@ public class GradesActivity extends AppCompatActivity {
                 scoreBox.setAlpha(1f);
             }
 
-            tvIdx.setText(String.format(Locale.US, "%02d", idx));
             String cid = cg.code == null || cg.code.isEmpty() ? cg.name : cg.code;
+            String cleanName = displayCourseName(cg.name);
             if (newIds.contains(cid)) {
-                android.text.SpannableString sp = new android.text.SpannableString("● " + cg.name);
+                android.text.SpannableString sp = new android.text.SpannableString("● " + cleanName);
                 sp.setSpan(new android.text.style.ForegroundColorSpan(G.ACCENT), 0, 1, 0);
                 tvName.setText(sp);
             } else {
-                tvName.setText(cg.name);
+                tvName.setText(cleanName);
             }
-            String gpText = cg.gradePoint != null ? String.format(Locale.US, "%.2f", cg.gradePoint) : "—";
-            String nature = (cg.nature != null && !cg.nature.isEmpty()) ? cg.nature : "必修";
-            tvMeta.setText(nature + " · " + cg.credit + " 学分 · 绩点 " + gpText);
+
+            // 次行紧凑等宽元数据：课号 · 学期（全部学期时） · 学分（与培养方案保持一致节奏）
+            String creditText = com.ecut.campus.data.SdjtuStudyFormat.formatCredit(cg.credit);
+            List<String> metaParts = new ArrayList<>(3);
+            if (cg.code != null && !cg.code.trim().isEmpty()) metaParts.add(cg.code.trim());
+            if ("ALL".equals(selectedSemesterFilter)) {
+                String semId = semOfCourse.get(cg);
+                if (semId != null && !semId.isEmpty()) metaParts.add(semId);
+            }
+            metaParts.add(creditText + " 学分");
+            tvMeta.setText(android.text.TextUtils.join(" · ", metaParts));
 
             double v = cg.scoreValue != null ? cg.scoreValue : (cg.isPassed ? 85.0 : 50.0);
             boolean failed = !cg.isPassed || v < 60.0;
             int ink = failed ? G.alarm() : G.INK;
-            // 非数字成绩（优秀/合格）字号收小，保持右侧刻度对齐
+            boolean covered = newIds.contains(cid) && !revealed.contains(cid);
+
+            String gpText = cg.gradePoint != null ? String.format(Locale.US, "%.2f", cg.gradePoint) : "";
+            String nature = cg.nature == null ? "" : cg.nature.trim();
+            final String extraTag;
+            if (cg.examType != null && !cg.examType.trim().isEmpty() && !cg.examType.trim().equals(nature)) {
+                extraTag = cg.examType.trim();
+            } else if (cg.category != null && !cg.category.trim().isEmpty() && !cg.category.trim().equals(nature)) {
+                extraTag = cg.category.trim();
+            } else {
+                extraTag = "";
+            }
+
+            // 胶囊行绑定（未翻开的新成绩先遮蔽绩点/通过态，避免剧透）
+            java.util.function.Consumer<Boolean> bindTags = isCovered -> {
+                if (h.tagRow == null) return;
+                List<String> texts = new ArrayList<>(3);
+                List<Integer> bgs = new ArrayList<>(3);
+                List<Integer> fgs = new ArrayList<>(3);
+                List<Boolean> monos = new ArrayList<>(3);
+
+                if (isCovered) {
+                    texts.add("新成绩 · 待翻开");
+                    bgs.add(G.CHIP);
+                    fgs.add(G.SUB);
+                    monos.add(false);
+                } else if (failed) {
+                    texts.add(gpText.isEmpty() ? "未通过" : "未通过 · 绩点 " + gpText);
+                    bgs.add(SdjtuStudyRoomsRenderer.warnChipBg());
+                    fgs.add(SdjtuStudyRoomsRenderer.warnChipFg());
+                    monos.add(!gpText.isEmpty());
+                } else {
+                    texts.add(gpText.isEmpty() ? "已通过" : "绩点 " + gpText);
+                    bgs.add(SdjtuStudyRoomsRenderer.freeChipBg());
+                    fgs.add(SdjtuStudyRoomsRenderer.freeChipFg());
+                    monos.add(!gpText.isEmpty());
+                }
+
+                if (!nature.isEmpty() && texts.size() < h.badgePool.length) {
+                    texts.add(nature);
+                    bgs.add(G.CHIP);
+                    fgs.add(G.SUB);
+                    monos.add(false);
+                }
+                if (!extraTag.isEmpty() && texts.size() < h.badgePool.length) {
+                    texts.add(extraTag);
+                    bgs.add(G.CHIP);
+                    fgs.add(G.SUB);
+                    monos.add(false);
+                }
+
+                h.tagRow.setVisibility(texts.isEmpty() ? View.GONE : View.VISIBLE);
+                for (int i = 0; i < h.badgePool.length; i++) {
+                    if (i < texts.size()) {
+                        h.badgePool[i].setVisibility(View.VISIBLE);
+                        h.badgePool[i].setText(texts.get(i));
+                        h.badgePool[i].setTextColor(fgs.get(i));
+                        h.badgePool[i].setTypeface(monos.get(i)
+                                ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                                : Typeface.DEFAULT_BOLD);
+                        h.badgeBgs[i].setColor(bgs.get(i));
+                    } else {
+                        h.badgePool[i].setVisibility(View.GONE);
+                    }
+                }
+            };
+
+            // 数字分数用 22sp 等宽粗体，文字成绩（优秀/合格/不及格）用 15sp 等宽粗体，右侧严格对齐
             boolean numeric = cg.score != null && cg.score.matches("[0-9.]+");
-            int barW = Math.round(dp(58) * (float) Math.max(0.0, Math.min(100.0, v)) / 100f);
+            int barW = Math.round(dp(56) * (float) Math.max(0.0, Math.min(100.0, v)) / 100f);
             Runnable showScore = () -> {
                 tvScore.setText(cg.score);
                 tvScore.setTextColor(ink);
-                tvScore.setTextSize(numeric ? 22f : 14f);
+                tvScore.setTextSize(numeric ? 22f : 15f);
+                tvScore.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
                 tvScore.setBackground(null);
                 tvScore.setPadding(0, 0, 0, 0);
                 bar.setBackgroundColor(ink);
+                bindTags.accept(false);
             };
             ViewGroup.LayoutParams lp = bar.getLayoutParams();
-            if (newIds.contains(cid) && !revealed.contains(cid)) {
+            if (covered) {
                 // 新成绩先盖着：点一下直接翻开分数
                 coverScore(tvScore);
+                bindTags.accept(true);
                 lp.width = 0;
                 bar.setLayoutParams(lp);
                 row.setOnClickListener(rv -> {
@@ -476,7 +617,7 @@ public class GradesActivity extends AppCompatActivity {
 
     private void showExportMenu() {
         if (currentGrades == null || currentGrades.totalCourseCount() == 0) {
-            Toast.makeText(this, "暂无成绩可导出", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "暂无成绩可导出");
             return;
         }
         String scope = com.ecut.campus.data.GradesExporter.scopeLabel(currentGrades, selectedSemesterFilter);
@@ -490,54 +631,27 @@ public class GradesActivity extends AppCompatActivity {
                 }
             }
         }
-        final double gpaForShare = shownGpa;
-        String caption = "EXPORT · " + scope + " · GPA " + String.format(Locale.US, "%.2f", gpaForShare);
-        String[] items = {
-                "表格文件（CSV，Excel / WPS 可打开）",
-                "文本成绩单（TXT 文件）",
-                "直接发送文字（微信文件传输助手等）"
-        };
-        GaugeDialog.pickList(this, caption, "导出学业成绩", items, -1, which -> {
-            String nowText = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-                    .format(new java.util.Date());
-            String dateStamp = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US)
-                    .format(new java.util.Date());
-            String subject = "学业成绩单 · " + scope + "（GPA " + String.format(Locale.US, "%.2f", gpaForShare) + "）";
-            if (which == 0) {
-                String csv = com.ecut.campus.data.GradesExporter.toCsv(
-                        currentGrades, selectedSemesterFilter, sortMode, nowText);
-                shareGradeFile(csv, "csv", "text/csv", dateStamp, subject);
-            } else if (which == 1) {
-                String txt = com.ecut.campus.data.GradesExporter.toPlainText(
-                        currentGrades, selectedSemesterFilter, sortMode, nowText);
-                shareGradeFile(txt, "txt", "text/plain", dateStamp, subject);
-            } else {
-                String txt = com.ecut.campus.data.GradesExporter.toPlainText(
-                        currentGrades, selectedSemesterFilter, sortMode, nowText);
-                if (txt.isEmpty()) {
-                    Toast.makeText(this, "当前范围内暂无成绩可导出", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                ShareFiles.sendText(this, txt, subject, "分享学业成绩");
-            }
-        });
-    }
-
-    private void shareGradeFile(String content, String ext, String mime, String dateStamp, String subject) {
-        if (content == null || content.isEmpty()) {
-            Toast.makeText(this, "当前范围内暂无成绩可导出", Toast.LENGTH_SHORT).show();
+        String nowText = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                .format(new java.util.Date());
+        String dateStamp = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US)
+                .format(new java.util.Date());
+        String subject = "学业成绩单 · " + scope + "（GPA " + String.format(Locale.US, "%.2f", shownGpa) + "）";
+        byte[] xlsx = com.ecut.campus.data.GradesExporter.toXlsx(
+                currentGrades, selectedSemesterFilter, sortMode, nowText);
+        if (xlsx.length == 0) {
+            GaugeNotice.show(this, "当前范围内暂无成绩可导出");
             return;
         }
         try {
             String fileName = com.ecut.campus.data.GradesExporter.suggestedFileName(
-                    selectedSemesterFilter, ext, dateStamp);
+                    selectedSemesterFilter, "xlsx", dateStamp);
             java.io.File out = ShareFiles.exportFile(this, fileName);
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                fos.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                fos.write(xlsx);
             }
-            ShareFiles.send(this, out, mime, subject, "分享学业成绩");
+            ShareFiles.send(this, out, com.ecut.campus.data.GradesExporter.MIME_XLSX, subject, "分享学业成绩（Excel）");
         } catch (Exception e) {
-            Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "导出失败：" + e.getMessage());
         }
     }
 
@@ -547,7 +661,7 @@ public class GradesActivity extends AppCompatActivity {
 
     private void syncGrades(boolean allowLoginRedirect) {
         if ((activeSync != null && activeSync.isRunning()) || awaitingLogin) {
-            Toast.makeText(this, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "正在同步，请稍候");
             return;
         }
         if (allowLoginRedirect && WebShellActivity.needsManualLoginFirst(this)) {
@@ -558,8 +672,7 @@ public class GradesActivity extends AppCompatActivity {
         }
         lastSyncError = "";
         boolean autoLogin = !Prefs.hasPortalSession(this) || Prefs.sessionExpired(this);
-        Toast.makeText(this, autoLogin ? "正在自动登录并同步成绩…" : "正在同步成绩…",
-                Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, autoLogin ? "正在自动登录并同步成绩…" : "正在同步成绩…");
         activeSync = CampusSyncClient.startLazy(this, this::newWebViewForSync, CampusSyncClient.Kind.GRADES,
                 new CampusSyncClient.Callback() {
                     @Override
@@ -567,8 +680,7 @@ public class GradesActivity extends AppCompatActivity {
                         activeSync = null;
                         lastSyncError = "";
                         refresh();
-                        Toast.makeText(GradesActivity.this,
-                                "成绩已更新：" + count + " 门", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(GradesActivity.this, "成绩已更新：" + count + " 门");
                     }
 
                     @Override
@@ -618,7 +730,7 @@ public class GradesActivity extends AppCompatActivity {
                 syncGrades(false);
             } else {
                 refresh();
-                Toast.makeText(this, "登录已取消，可重新点击同步", Toast.LENGTH_SHORT).show();
+                GaugeNotice.show(this, "登录已取消，可重新点击同步");
             }
         }
     }

@@ -67,7 +67,12 @@ public class GpaGaugeChartView extends View {
         dotFillPaint.setStyle(Paint.Style.FILL);
         dotStrokePaint.setStyle(Paint.Style.STROKE);
         textPaint.setTypeface(Typeface.MONOSPACE);
+        setFocusable(true);
+        a11yHelper = new ChartTouchHelper(this);
+        androidx.core.view.ViewCompat.setAccessibilityDelegate(this, a11yHelper);
     }
+
+    private final ChartTouchHelper a11yHelper;
 
     /** 供单测与绘制共用：计算相邻学期 GPA 变化文案（无颜色剧透，纯中性等宽数字）。 */
     public static String trendDeltaLabel(double prevGpa, double currGpa) {
@@ -81,6 +86,7 @@ public class GpaGaugeChartView extends View {
         if (list != null) points.addAll(list);
         selectedId = selectedSemesterId == null ? "ALL" : selectedSemesterId;
         setVisibility(points.size() >= 2 ? VISIBLE : GONE);
+        a11yHelper.invalidateRoot();
         invalidate();
     }
 
@@ -240,6 +246,76 @@ public class GpaGaugeChartView extends View {
             }
         }
         return event.getActionMasked() == MotionEvent.ACTION_DOWN || super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        return a11yHelper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return a11yHelper.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onFocusChanged(boolean gainFocus, int direction, @Nullable android.graphics.Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        a11yHelper.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+    }
+
+    private final class ChartTouchHelper extends androidx.customview.widget.ExploreByTouchHelper {
+        ChartTouchHelper(View host) { super(host); }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            if (xs.length == 0) return INVALID_ID;
+            int best = INVALID_ID;
+            float bestDist = dp(32);
+            for (int i = 0; i < xs.length; i++) {
+                float d = Math.abs(x - xs[i]);
+                if (d < bestDist) { bestDist = d; best = i; }
+            }
+            return best;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> virtualViewIds) {
+            for (int i = 0; i < points.size(); i++) virtualViewIds.add(i);
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int id,
+                                                    androidx.core.view.accessibility.AccessibilityNodeInfoCompat node) {
+            if (id < 0 || id >= points.size()) {
+                node.setContentDescription("");
+                node.setBoundsInParent(new android.graphics.Rect(0, 0, 1, 1));
+                return;
+            }
+            Point p = points.get(id);
+            boolean sel = p.semesterId.equals(selectedId);
+            node.setContentDescription(p.label + " 学期，GPA " + String.format(Locale.US, "%.2f", p.gpa)
+                    + (sel ? "，已选中" : ""));
+            node.setSelected(sel);
+            node.setClickable(true);
+            node.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_CLICK);
+            float cx = id < xs.length ? xs[id] : dp(20) * (id + 1);
+            float cy = id < ys.length ? ys[id] : getHeight() / 2f;
+            int r = Math.round(dp(20));
+            node.setBoundsInParent(new android.graphics.Rect(
+                    Math.max(0, Math.round(cx - r)), Math.max(0, Math.round(cy - r)),
+                    Math.max(1, Math.round(cx + r)), Math.max(1, Math.round(cy + r))));
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int id, int action, @Nullable android.os.Bundle args) {
+            if (action == androidx.core.view.accessibility.AccessibilityNodeInfoCompat.ACTION_CLICK
+                    && id >= 0 && id < points.size() && listener != null) {
+                listener.onSelect(points.get(id).semesterId);
+                return true;
+            }
+            return false;
+        }
     }
 
     @Override

@@ -7,7 +7,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -321,7 +320,7 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
             refreshPreview();
         } else {
             etFirstStart.setText(settings.firstClassStart);
-            Toast.makeText(this, "时间格式应为 HH:mm", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "时间格式应为 HH:mm");
         }
     }
 
@@ -329,11 +328,11 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
         applyFirstStart();
         syncInputsToModel();
         if (ScheduleSettingsStore.save(this, settings)) {
-            Toast.makeText(this, "上课时间已保存", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "上课时间已保存");
             setResult(RESULT_OK);
             finish();
         } else {
-            Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "保存失败，请重试");
         }
     }
 

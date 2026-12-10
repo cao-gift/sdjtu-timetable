@@ -37,7 +37,7 @@ final class MainSyncHelper {
         return sb;
     }
 
-    /** 课表超过 3 天没同步或需要重新登录时，在副标题后提示一句（文案与各页提示条一致）。 */
+    /** 展示上次成功同步课表的具体时间（沿用空教室页时间表达），登录失效时优先提示重新登录。 */
     static String staleHint(Context ctx) {
         if (Prefs.sessionExpired(ctx)) {
             String hint = com.ecut.campus.data.SessionNotice.subtitleHint(
@@ -47,8 +47,8 @@ final class MainSyncHelper {
         }
         long at = Prefs.timetableSyncedAt(ctx);
         if (at <= 0) return "";
-        long days = (System.currentTimeMillis() - at) / 86_400_000L;
-        return days >= 3 ? "  ·  " + days + " 天前同步" : "";
+        String formatted = com.ecut.campus.data.SyncTimeFormat.format(at, System.currentTimeMillis());
+        return formatted.isEmpty() ? "" : "  ·  上次同步 " + formatted;
     }
 
     static void startSilentSync(MainActivity a, CampusSyncClient.Kind kind) {
@@ -57,7 +57,7 @@ final class MainSyncHelper {
 
     static void startAutoLogin(MainActivity a) {
         if (a.activeSync != null && a.activeSync.isRunning()) {
-            Toast.makeText(a, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "正在同步，请稍候");
             return;
         }
         a.cancelPrewarmSync();
@@ -73,7 +73,7 @@ final class MainSyncHelper {
         SdjtuAutoLogin.clearPause(a);
         a.autoLoginBusy = true;
         a.refreshSettingsTab();
-        Toast.makeText(a, "正在自动登录…", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(a, "正在自动登录…");
         a.activeSync = CampusSyncClient.startLazy(a,
                 () -> (a.isFinishing() || a.isDestroyed()) ? null : a.newWebViewForSync(),
                 CampusSyncClient.Kind.LOGIN,
@@ -85,7 +85,7 @@ final class MainSyncHelper {
                         SdjtuAutoLogin.resetManualFailures(a);
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
-                        Toast.makeText(a, "自动登录完成，已连接教务系统", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(a, "自动登录完成，已连接教务系统");
                     }
 
                     @Override
@@ -122,8 +122,7 @@ final class MainSyncHelper {
                                 return;
                             case TOAST_RETRY_ONCE:
                                 SdjtuAutoLogin.setConsecutiveManualFailures(a, out.nextConsecutiveManualFailures);
-                                Toast.makeText(a, com.ecut.campus.data.AutoLoginDecision.firstFailureToast(out.reason),
-                                        Toast.LENGTH_LONG).show();
+                                GaugeNotice.showLong(a, com.ecut.campus.data.AutoLoginDecision.firstFailureToast(out.reason));
                                 return;
                             case SHOW_VERIFY_DIALOG:
                             default:
@@ -159,7 +158,7 @@ final class MainSyncHelper {
 
     static void startSilentSync(MainActivity a, CampusSyncClient.Kind kind, boolean allowLoginRedirect) {
         if (a.activeSync != null && a.activeSync.isRunning()) {
-            Toast.makeText(a, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "正在同步，请稍候");
             return;
         }
         a.cancelPrewarmSync();
@@ -170,10 +169,9 @@ final class MainSyncHelper {
             return;
         }
         boolean autoLogin = !Prefs.hasPortalSession(a) || Prefs.sessionExpired(a);
-        Toast.makeText(a, autoLogin
+        GaugeNotice.show(a, autoLogin
                         ? "正在自动登录并同步" + kind.label + "…"
-                        : "正在同步" + kind.label + "…",
-                Toast.LENGTH_SHORT).show();
+                        : "正在同步" + kind.label + "…");
         a.activeSync = CampusSyncClient.startLazy(a,
                 () -> (a.isFinishing() || a.isDestroyed()) ? null : a.newWebViewForSync(), kind,
                 new CampusSyncClient.Callback() {
@@ -196,8 +194,7 @@ final class MainSyncHelper {
                                     .setPositiveButton("知道了", null)
                                     .show();
                         } else {
-                            Toast.makeText(a, kind.label + "已更新：" + count + " 门",
-                                    Toast.LENGTH_SHORT).show();
+                            GaugeNotice.show(a, kind.label + "已更新：" + count + " 门");
                         }
                     }
 

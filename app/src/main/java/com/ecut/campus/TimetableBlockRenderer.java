@@ -67,7 +67,7 @@ final class TimetableBlockRenderer {
             // 错层冲突上层叠卡：先描一圈纸底/柔白切缝光环，与底层课程块清晰剥离
             blockPaint.setStyle(Paint.Style.STROKE);
             blockPaint.setStrokeWidth(dp(2.2f));
-            blockPaint.setColor(G.GLASS ? (G.NIGHT ? 0xDD141413 : 0xEBFFFFFF) : G.CARD);
+            blockPaint.setColor(G.GLASS ? G.alpha(G.PAPER, 0xEB) : G.CARD);
             canvas.drawRoundRect(rect, radius, radius, blockPaint);
             blockPaint.setStyle(Paint.Style.FILL);
         }
@@ -80,7 +80,7 @@ final class TimetableBlockRenderer {
                 int fill = bgColor;
                 if (G.GLASS) {
                     int glass = TimetableView.PALETTE_GLASS[colorIdx];
-                    fill = G.NIGHT ? G.alpha(G.mix(glass, 0xFF000000, 0.58f), 0xC8) : G.alpha(glass, 0xD6);
+                    fill = G.NIGHT ? G.alpha(G.mix(glass, G.PAPER, 0.58f), 0xC8) : G.alpha(glass, 0xD6);
                     textColor = TimetableView.glassInk(colorIdx);
                 }
                 blockPaint.setStyle(Paint.Style.FILL);
@@ -112,7 +112,7 @@ final class TimetableBlockRenderer {
                 if (G.GLASS) {
                     blockPaint.setStyle(Paint.Style.STROKE);
                     blockPaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
-                    blockPaint.setColor(G.alpha(0xFFFFFFFF, G.NIGHT ? 0x26 : 0xCC));
+                    blockPaint.setColor(G.CARD_STROKE);
                     canvas.drawRoundRect(rect, radius, radius, blockPaint);
                 }
                 float sw = dp(2f), in = sw / 2f + (G.GLASS ? dp(0.8f) : 0f);
@@ -125,7 +125,7 @@ final class TimetableBlockRenderer {
             } else if (G.GLASS) {
                 blockPaint.setStyle(Paint.Style.FILL);
                 int glass = TimetableView.PALETTE_GLASS[colorIdx];
-                blockPaint.setColor(G.NIGHT ? G.alpha(G.mix(glass, 0xFF000000, 0.58f), 0xC8) : G.alpha(glass, 0xD6));
+                blockPaint.setColor(G.NIGHT ? G.alpha(G.mix(glass, G.PAPER, 0.58f), 0xC8) : G.alpha(glass, 0xD6));
                 canvas.drawRoundRect(rect, radius, radius, blockPaint);
                 if (rainLv > RainForecast.NONE) {
                     painter.drawRainInnerMist(canvas, rect, radius, rainLv, false);
@@ -233,7 +233,6 @@ final class TimetableBlockRenderer {
         mono.setAlpha(isActive ? 235 : 165);
 
         String loc = ClassroomLabel.compact(s.location, hiddenLocationPhrases);
-        String tl = s.hasCustomTime() ? s.timeStart + "–" + s.timeEnd : "";
         String teacher = s.teacherFor(currentWeek, course.teacher).trim();
         float gap = dp(3f);
         boolean hasCode = showCourseCode && course.code != null && !course.code.isEmpty()
@@ -244,7 +243,7 @@ final class TimetableBlockRenderer {
                 sub.getFontSpacing() * 2f);
         if (locationSpace < minRoomReserve) locationSpace = minRoomReserve;
         StaticLayout locL = locationLayout(loc, sub, w, locationSpace);
-        StaticLayout timeL = tl.isEmpty() ? null : textLayout(tl, mono, w, 2, 1f);
+        StaticLayout timeL = s.hasCustomTime() ? customTimeLayout(s.timeStart, s.timeEnd, mono, w) : null;
         StaticLayout teacherL = teacher.isEmpty() ? null : textLayout(teacher, sub, w, 2, 1f);
 
         TextPaint tagCn = bpTagCn;
@@ -369,15 +368,15 @@ final class TimetableBlockRenderer {
         int fill;
         int stroke;
         if (urgent) {
-            fg = G.NIGHT ? G.mix(G.alarm(), 0xFFFFFFFF, 0.22f) : G.alarm();
-            fill = G.NIGHT ? G.alpha(G.mix(G.alarm(), 0xFF171716, 0.64f), 0xEE)
-                    : G.alpha(G.mix(G.alarm(), 0xFFFFFFFF, 0.84f), 0xF4);
+            fg = G.NIGHT ? G.mix(G.alarm(), G.INK, 0.22f) : G.alarm();
+            fill = G.NIGHT ? G.alpha(G.mix(G.alarm(), G.CARD, 0.64f), 0xEE)
+                    : G.alpha(G.mix(G.alarm(), G.CARD, 0.84f), 0xF4);
             stroke = G.alpha(G.alarm(), G.NIGHT ? 0x8C : 0x6E);
         } else {
             fg = textColor;
             if (G.GLASS) {
-                fill = G.NIGHT ? G.alpha(0xFF121211, 0x76) : G.alpha(0xFFFFFFFF, 0xBE);
-                stroke = G.NIGHT ? G.alpha(0xFFFFFFFF, 0x26) : G.alpha(textColor, 0x2C);
+                fill = G.NIGHT ? G.alpha(G.PAPER, 0x88) : G.alpha(G.CARD, 0xCC);
+                stroke = G.NIGHT ? G.CARD_STROKE : G.alpha(textColor, 0x2C);
             } else {
                 fill = G.alpha(textColor, G.NIGHT ? 0x2C : 0x15);
                 stroke = G.alpha(textColor, 0x34);
@@ -453,10 +452,10 @@ final class TimetableBlockRenderer {
         float pillRadius = G.GLASS ? pillH / 2f : dp(3.0f);
 
         int fill = G.GLASS
-                ? (G.NIGHT ? G.alpha(0xFF121211, 0x72) : G.alpha(0xFFFFFFFF, 0xB8))
+                ? (G.NIGHT ? G.alpha(G.PAPER, 0x80) : G.alpha(G.CARD, 0xC4))
                 : G.alpha(textColor, G.NIGHT ? 0x2A : 0x14);
         int stroke = G.GLASS
-                ? (G.NIGHT ? G.alpha(0xFFFFFFFF, 0x24) : G.alpha(textColor, 0x2A))
+                ? (G.NIGHT ? G.CARD_STROKE : G.alpha(textColor, 0x2A))
                 : G.alpha(textColor, 0x32);
 
         badgePaint.setStyle(Paint.Style.FILL);
@@ -552,6 +551,27 @@ final class TimetableBlockRenderer {
                 .setMaxLines(Math.max(1, maxLines))
                 .setEllipsize(TextUtils.TruncateAt.END)
                 .build();
+    }
+
+    /**
+     * 自定义起止时间排版（如考试卡片 10:15–11:45）：优先微缩字号保持单行完整显示；
+     * 若列宽仍不足则在连接符后整段换行（10:15– / 11:45），绝不把时间数字从中间截断。
+     */
+    private StaticLayout customTimeLayout(String start, String end, TextPaint baseMono, int width) {
+        String single = start + "–" + end;
+        float measured = baseMono.measureText(single);
+        if (measured <= width) {
+            return textLayout(single, baseMono, width, 1, 1f);
+        }
+        float minSize = sp(6.8f);
+        float fittedSize = baseMono.getTextSize() * (width / Math.max(1f, measured)) * 0.98f;
+        if (fittedSize >= minSize) {
+            TextPaint compact = new TextPaint(baseMono);
+            compact.setTextSize(fittedSize);
+            return textLayout(single, compact, width, 1, 1f);
+        }
+        String wrapped = start + "–\n" + end;
+        return textLayout(wrapped, baseMono, width, 2, 1f);
     }
 
     private static StaticLayout locationLayout(String location, TextPaint paint, int width, float height) {

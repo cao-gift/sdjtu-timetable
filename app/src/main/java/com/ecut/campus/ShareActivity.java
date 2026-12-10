@@ -15,7 +15,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -106,7 +105,7 @@ public class ShareActivity extends AppCompatActivity {
         FrameLayout previewFrame = new FrameLayout(this);
         GradientDrawable pbg = new GradientDrawable();
         pbg.setCornerRadius(Ui.dp(this, 8));
-        pbg.setColor(0xFFF5F4F0);
+        pbg.setColor(G.PAPER);
         pbg.setStroke(Math.max(1, Ui.dp(this, 1)), G.LINE);
         previewFrame.setBackground(pbg);
         previewFrame.setClipToOutline(true);
@@ -141,14 +140,22 @@ public class ShareActivity extends AppCompatActivity {
         FrameLayout qrBox = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(Ui.dp(this, 8));
-        bg.setColor(0xFFFBFAF7);
+        bg.setColor(G.CARD);
         bg.setStroke(Math.max(1, Ui.dp(this, 1)), G.LINE);
         qrBox.setBackground(bg);
         int pad = Ui.dp(this, 16);
         qrBox.setPadding(pad, pad, pad, pad);
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
-        Bitmap qr = QrBitmap.make(shareCode, 900, 0xFF111111, 0xFFFBFAF7);
+        // 二维码始终用高对比「深墨前景色 + 浅纸静区」，避免深色模式反色影响扫码识别
+        int qrDark = androidx.core.content.ContextCompat.getColor(this, R.color.g_ink);
+        int qrLight = androidx.core.content.ContextCompat.getColor(this, R.color.g_card);
+        if (G.NIGHT) {
+            int swap = qrDark;
+            qrDark = qrLight;
+            qrLight = swap;
+        }
+        Bitmap qr = QrBitmap.make(shareCode, 900, qrDark, qrLight);
         if (qr != null) iv.setImageBitmap(qr);
         qrBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -178,7 +185,7 @@ public class ShareActivity extends AppCompatActivity {
         TextView copy = Ui.button(this, "复制分享码", false, v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("驴驴课表", message));
-            Toast.makeText(this, "已复制，去微信粘贴给同学", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "已复制，去微信粘贴给同学");
         });
         row.addView(send, new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f));
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
@@ -218,7 +225,7 @@ public class ShareActivity extends AppCompatActivity {
 
     private void exportPoster(boolean saveGallery) {
         if (posterPreview == null || posterPreview.isRecycled()) {
-            Toast.makeText(this, "图片正在生成，请稍候", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "图片正在生成，请稍候");
             return;
         }
         String suffix = posterCurrentWeek ? ("w" + currentWeek) : "all";

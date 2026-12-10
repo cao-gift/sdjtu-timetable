@@ -20,7 +20,6 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -118,7 +117,7 @@ public class TimetableSettingsActivity extends AppCompatActivity {
             Prefs.setHiddenLocationPhrases(this, "");
             refreshLocationSection();
             ClassWidget.updateAll(getApplicationContext());
-            Toast.makeText(this, "已清空地点隐藏词组", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "已清空地点隐藏词组");
         });
 
         buildDisplayToggles();
@@ -482,7 +481,7 @@ public class TimetableSettingsActivity extends AppCompatActivity {
                         if (getActivity() instanceof TimetableSettingsActivity) {
                             ((TimetableSettingsActivity) getActivity()).refreshLocationSection();
                         }
-                        Toast.makeText(context, "地点隐藏词组已保存", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(context, "地点隐藏词组已保存");
                     })
                     .create();
             dialog.setOnShowListener(d1 -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
@@ -573,7 +572,7 @@ public class TimetableSettingsActivity extends AppCompatActivity {
                     renderStartDate();
                     refreshPreview();
                     if (!picked.equals(startDate)) {
-                        Toast.makeText(this, "已调整为当周周一：" + startDate, Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(this, "已调整为当周周一：" + startDate);
                     }
                 });
     }
@@ -643,24 +642,24 @@ public class TimetableSettingsActivity extends AppCompatActivity {
     private void save() {
         String normalizedStart = WeekMath.normalizeToMonday(startDate);
         if (normalizedStart.isEmpty()) {
-            Toast.makeText(this, "请先设置开学周一日期", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "请先设置开学周一日期");
             return;
         }
         startDate = normalizedStart;
         int total = parseTotalWeeks();
         Prefs.setDisplayDays(this, displayDays);
         if (!SemesterArchive.updateActiveSemesterMeta(this, startDate, total)) {
-            Toast.makeText(this, "保存失败：找不到当前学期，请先同步课表", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "保存失败：找不到当前学期，请先同步课表");
             return;
         }
         if (!SemesterArchive.ensureActiveMirror(this)) {
-            Toast.makeText(this, "日期已写入主源，但本地镜像刷新失败，请重试", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "日期已写入主源，但本地镜像刷新失败，请重试");
             return;
         }
         Prefs.setCurrentWeek(this, WeekMath.currentWeek(startDate, WeekMath.openWeekSpan(startDate)));
         ClassReminder.reschedule(this);
         ClassWidget.updateAll(this);
-        Toast.makeText(this, "课表设置已保存", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, "课表设置已保存");
         setResult(RESULT_OK);
         finish();
     }

@@ -7,7 +7,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -200,6 +199,8 @@ final class SettingsTab {
                         CourseTodoStore.clear(a);
                         ScheduleSettingsStore.clear(a);
                         Prefs.setLastSyncTime(a, "");
+                        Prefs.setTimetableSyncedAt(a, 0L);
+                        Prefs.setGradesSyncedAt(a, 0L);
                         Prefs.setGradesDemo(a, false);
                         Prefs.setNewGradeKeys(a, java.util.Collections.emptySet());
                         Prefs.setSemesterStartDate(a, "");
@@ -213,8 +214,7 @@ final class SettingsTab {
                         NextClassNotice.update(a.getApplicationContext());
                         a.refreshTimetableTab();
                         refresh();
-                        Toast.makeText(a, credentialsCleared ? "本地数据已清空" : "已清空教务数据并停用自动登录，凭据清除失败",
-                                Toast.LENGTH_LONG).show();
+                        GaugeNotice.showLong(a, credentialsCleared ? "本地数据已清空" : "已清空教务数据并停用自动登录，凭据清除失败");
                     }));
         }
     }
@@ -340,7 +340,7 @@ final class SettingsTab {
             if (changed) RainWeather.clearCache(a);
             renderRainHintSub();
             RainWeather.refreshIfNeeded(a, true, a::refreshTimetableTab);
-            Toast.makeText(a, "已切换为" + chosen.name + "天气", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "已切换为" + chosen.name + "天气");
         });
     }
 
@@ -393,6 +393,7 @@ final class SettingsTab {
             rainSw.setChecked(Prefs.rainHint(a));
         }
         renderRainHintSub();
+        renderClassRemindSub();
 
         bindAccountStatus();
         refreshAboutBadge();
@@ -549,7 +550,7 @@ final class SettingsTab {
             clearPreviewBitmap();
             ClassWidget.updateAll(a.getApplicationContext());
             renderWidgetBg();
-            Toast.makeText(a, "组件背景已恢复默认", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "组件背景已恢复默认");
         });
         android.widget.FrameLayout dialHost = settingsFragment.findViewById(R.id.container_widget_mask_dial);
         if (dialHost != null) {
@@ -757,8 +758,8 @@ final class SettingsTab {
         TextView pinSub = settingsFragment.findViewById(R.id.tv_widget_pin_sub);
         if (pinSub != null) {
             int n = ClassWidget.placedCount(a);
-            pinSub.setText(n > 0 ? "已添加 " + n + " 个 · 今日 / 整周 / 倒计时 / 进度条"
-                    : "今日课程 · 4×4 周课表 · 2×2 倒计时 · 4×1 进度条");
+            pinSub.setText(n > 0 ? "已添加 " + n + " 个 · 今日 / 整周 / 倒计时 / 进度条 / 考试"
+                    : "今日课程 · 4×4 周课表 · 倒计时 · 进度条 · 考试倒计时");
         }
         TextView allowSub = settingsFragment.findViewById(R.id.tv_widget_bg_allow_sub);
         if (allowSub != null) allowSub.setText(BgAllow.status(a));
@@ -766,7 +767,7 @@ final class SettingsTab {
 
     /** 选完图片回来：后台复制缩小，好了刷新小组件和这一栏。 */
     void onWidgetImagePicked(android.net.Uri uri) {
-        Toast.makeText(a, "正在处理图片…", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(a, "正在处理图片…");
         android.content.Context app = a.getApplicationContext();
         Bg.io(() -> {
             boolean ok = WidgetBg.importFrom(app, uri);
@@ -775,31 +776,29 @@ final class SettingsTab {
         }, ok -> {
             if (a.isFinishing() || a.isDestroyed()) return;
             renderWidgetBg();
-            Toast.makeText(a, ok ? "组件背景换好了" : "这张图读不了，换一张试试", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, ok ? "组件背景换好了" : "这张图读不了，换一张试试");
         });
+    }
+
+    private void renderClassRemindSub() {
+        TextView sub = settingsFragment == null ? null : settingsFragment.findViewById(R.id.tv_class_remind_sub);
+        if (sub == null) return;
+        sub.setText(ClassReminder.nextScheduleSummary(a, System.currentTimeMillis()));
     }
 
     private void bindClassRemind() {
         com.google.android.material.materialswitch.MaterialSwitch sw =
                 settingsFragment.findViewById(R.id.switch_class_remind);
-        TextView sub = settingsFragment.findViewById(R.id.tv_class_remind_sub);
         View row = settingsFragment.findViewById(R.id.row_class_remind);
         if (sw == null) return;
-        Runnable label = () -> {
-            if (sub == null) return;
-            String t = "提前 " + Prefs.classRemindLead(a) + " 分钟提醒";
-            if (Prefs.classRemind(a) && !ClassReminder.canNotify(a)) t += " · 通知未开";
-            else if (Prefs.classRemind(a)) t += " · 点此改时间";
-            sub.setText(t);
-        };
         sw.setOnCheckedChangeListener(null);
         sw.setChecked(Prefs.classRemind(a));
-        label.run();
+        renderClassRemindSub();
         sw.setOnCheckedChangeListener((b, on) -> {
             Prefs.setClassRemind(a, on);
             if (on) Notify.requestPermissionIfNeeded(a);
             ClassReminder.reschedule(a);
-            label.run();
+            renderClassRemindSub();
         });
         if (row != null) row.setOnClickListener(v -> {
             if (!Prefs.classRemind(a)) { sw.setChecked(true); return; }
@@ -812,7 +811,7 @@ final class SettingsTab {
             GaugeDialog.pickList(a, "REMIND · 课前提醒", "上课前多久提醒", items, checked, w -> {
                 Prefs.setClassRemindLead(a, REMIND_LEADS[w]);
                 ClassReminder.reschedule(a);
-                label.run();
+                renderClassRemindSub();
             });
         });
     }

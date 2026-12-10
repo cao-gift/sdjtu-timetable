@@ -102,7 +102,7 @@ public final class NextClassNotice {
                 .setContentTitle(n.title)
                 .setContentText(bodyText.replace('\n', ' '))
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(bodyText))
-                .setColor(0xFFFF4A1C)
+                .setColor(androidx.core.content.ContextCompat.getColor(c, R.color.g_accent))
                 .setColorized(n.kind == NextClassText.CURRENT)
                 .setPriority(n.kind == NextClassText.CURRENT
                         ? NotificationCompat.PRIORITY_DEFAULT : NotificationCompat.PRIORITY_LOW)

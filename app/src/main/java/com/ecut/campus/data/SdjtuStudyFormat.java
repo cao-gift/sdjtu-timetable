@@ -475,4 +475,108 @@ public final class SdjtuStudyFormat {
         return new StudyRecommendation(0, 0, maxAnySecs, allFree, allFree ? lastEnd : "", -1,
                 false, allFree, "", hint);
     }
+
+    /** 精简教学楼名用于卡片首行（如「无影山1号教学楼」→「1号楼」，「长清2号实验楼」→「2号实验楼」）。 */
+    public static String shortBuildingLabel(String building) {
+        if (building == null) return "";
+        String s = building.replaceAll("\\s+", "").trim();
+        if (s.isEmpty()) return "";
+        s = s.replaceFirst("^(?:无影山|长清|威海)(?:校区)?", "");
+        s = s.replace("教学楼", "楼");
+        return s.isEmpty() ? building.trim() : s;
+    }
+
+    /** 构造房间首行「楼号 房间号」（避免重复拼接已有楼名）。 */
+    public static String formatCompactRoomTitle(String building, String room) {
+        String r = room == null ? "" : room.trim();
+        String b = shortBuildingLabel(building);
+        if (b.isEmpty()) return r;
+        if (r.isEmpty()) return b;
+        if (r.startsWith(b)) return r;
+        return b + " " + r;
+    }
+
+    /** 根据开学日期、周次和星期格式化具体日期（如「12月14日 周一」）；无开学日期时退回「星期一」。 */
+    public static String formatQueryDate(String semesterStartDate, int week, int day) {
+        if (Dates.valid(semesterStartDate) && week > 0 && day >= 1 && day <= 7) {
+            String ymd = Dates.dateOf(semesterStartDate, week, day);
+            if (!ymd.isEmpty()) {
+                return Dates.md(ymd) + " " + Dates.cnDay(day);
+            }
+        }
+        return weekdayLabel(day);
+    }
+
+    /**
+     * 判断教室在目标起止节次 [startSection, endSection]（闭区间，1-based）内是否全段连续空闲。
+     * 任何与目标区间重叠的节次槽不是 free（busy 或 unknown）即返回 false。
+     */
+    public static boolean isFreeForSectionRange(JSONObject room, int startSection, int endSection) {
+        if (room == null || startSection <= 0 || endSection < startSection) return false;
+        List<PeriodSlot> slots = roomPeriods(room);
+        if (slots.isEmpty()) return false;
+        boolean matchedAny = false;
+        for (PeriodSlot slot : slots) {
+            int[] range = parsePeriodRange(slot.period);
+            if (range == null) continue;
+            if (range[1] >= startSection && range[0] <= endSection) {
+                matchedAny = true;
+                if (!"free".equals(slot.state)) return false;
+            }
+        }
+        return matchedAny;
+    }
+
+    /**
+     * 针对目标起止节次 [startSection, endSection] 计算连续可用时间（可延续至后续连续空闲节次）。
+     */
+    public static StudyRecommendation evaluateTargetRange(JSONObject room, int startSection, int endSection,
+                                                          ScheduleSettings schedule) {
+        if (!isFreeForSectionRange(room, startSection, endSection)) {
+            return StudyRecommendation.EMPTY;
+        }
+        List<PeriodSlot> slots = roomPeriods(room);
+        ScheduleSettings sched = schedule == null ? ScheduleSettings.createDefault() : schedule;
+        int firstIdx = -1;
+        for (int i = 0; i < slots.size(); i++) {
+            int[] r = parsePeriodRange(slots.get(i).period);
+            if (r != null && r[1] >= startSection && r[0] <= endSection) {
+                firstIdx = i;
+                break;
+            }
+        }
+        if (firstIdx < 0) return StudyRecommendation.EMPTY;
+        int streakSecs = 0;
+        int streakSlots = 0;
+        int lastFree = firstIdx;
+        for (int j = firstIdx; j < slots.size(); j++) {
+            if (!"free".equals(slots.get(j).state)) break;
+            streakSecs += periodSectionSpan(slots.get(j).period);
+            streakSlots++;
+            lastFree = j;
+        }
+        boolean untilEnd = (lastFree == slots.size() - 1);
+        String untilTime = slotEndTime(slots.get(lastFree), sched);
+        String rangeLabel = startSection == endSection
+                ? "第" + startSection + "节"
+                : "第" + startSection + "–" + endSection + "节";
+        String hint = rangeLabel + "全段连空"
+                + (untilTime.isEmpty() ? "" : " · 可用至 " + untilTime);
+        String badge = untilTime.isEmpty() ? "全段连空" : "可用至 " + untilTime;
+        return new StudyRecommendation(streakSecs, streakSlots, streakSecs, untilEnd,
+                untilTime, firstIdx, false, true, badge, hint);
+    }
+
+    /** 提取卡片首行紧跟房间号展示的简洁「能坐到几点」短语（如「可用至 16:20」）。 */
+    public static String availableUntilPhrase(StudyRecommendation rec, String state) {
+        if (rec != null && !rec.untilTime.isEmpty() && (rec.streakSections > 0 || rec.untilDayEnd)) {
+            return "可用至 " + rec.untilTime;
+        }
+        if (rec != null && rec.fromNowMode && rec.streakSections == 0) {
+            return "free".equals(state) ? "当前有课" : "今日满课";
+        }
+        if ("free".equals(state)) return "有空闲";
+        if ("unknown".equals(state)) return "待核实";
+        return "已占用";
+    }
 }

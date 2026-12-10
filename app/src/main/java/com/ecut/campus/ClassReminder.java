@@ -46,8 +46,42 @@ public final class ClassReminder {
         long fire = next.getLongExtra(EX_START, 0) - Prefs.classRemindLead(c) * 60_000L;
         fire = Math.max(fire, System.currentTimeMillis() + 1000);
         PendingIntent pi = pending(c, next);
-        if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fire, pi);
-        else am.set(AlarmManager.RTC_WAKEUP, fire, pi);
+        Wake.at(c, fire, pi);
+    }
+
+    /** 供设置页「课前提醒」行直接展示下一次实际提醒时间、无课或权限/降级状态。 */
+    static String nextScheduleSummary(Context c, long now) {
+        int lead = Prefs.classRemindLead(c);
+        boolean enabled = Prefs.classRemind(c);
+        boolean notifyOk = canNotify(c);
+        boolean exactOk = Wake.canScheduleExact(c);
+        com.ecut.campus.data.ReminderPreview.NextEvent nextEv = null;
+        if (enabled && notifyOk) {
+            ClassPlans.Ctx x = ClassPlans.load(c);
+            long leadMs = lead * 60_000L;
+            long today = ClassPlans.midnight(now);
+            outer:
+            for (int d = 0; d < 8; d++) {
+                long mid = ClassPlans.addDays(today, d);
+                String ymd = ClassPlans.ymd(mid);
+                List<DayPlan.Item> items = ClassPlans.day(x, ymd);
+                for (DayPlan.Item it : items) {
+                    long start = ClassPlans.at(mid, it.startMin);
+                    if (start - leadMs <= now) continue;
+                    int fireMin = it.startMin - lead;
+                    String fireDate = ymd;
+                    if (fireMin < 0) {
+                        fireMin += 1440;
+                        fireDate = com.ecut.campus.data.Dates.addDays(ymd, -1);
+                    }
+                    nextEv = new com.ecut.campus.data.ReminderPreview.NextEvent(
+                            fireDate, fireMin, it.startMin, it.name);
+                    break outer;
+                }
+            }
+        }
+        return com.ecut.campus.data.ReminderPreview.describe(
+                enabled, notifyOk, exactOk, lead, nextEv, ClassPlans.ymd(now));
     }
 
     /** 往后 8 天里第一节「提醒时间还没过」的课。 */
@@ -115,7 +149,7 @@ public final class ClassReminder {
                 .setContentTitle(data.getStringExtra(EX_TITLE))
                 .setContentText(safeText.replace('\n', ' '))
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(safeText))
-                .setColor(0xFFFF4A1C)
+                .setColor(ContextCompat.getColor(c, R.color.g_accent))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setSilent(true)

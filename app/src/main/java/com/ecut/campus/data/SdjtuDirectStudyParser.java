@@ -722,25 +722,41 @@ public final class SdjtuDirectStudyParser {
             String defaultCampusVal = defaultCampus != null ? defaultCampus.value : "";
             boolean switchedCampus = !selCampus.isEmpty() && !selCampus.equals(defaultCampusVal);
 
-            // 若切换到了非默认校区，且存在教学楼控件（通常需前端 JS onchange AJAX 刷新楼栋），交回 WebView 执行联动
-            if (switchedCampus && building != null) {
-                out.needsWebViewCascade = true;
-                return out;
+            String wantedBuilding = wanted.optString("building", "").trim();
+            String selBuilding = matchChoice(buildings, wantedBuilding, wanted.optString("buildingHint"));
+            // 若表单的教学楼下拉依赖前端 JS 联动加载（初始为空），但本次查询已携带上次记住的精确校区值与教学楼值，
+            // 直接带参 HTTP POST 查空教室，免去隐藏 WebView 联动等待；若值失效导致结果无法识别，调用方会自动回退 WebView。
+            boolean buildingFromSaved = "query".equals(roomAction)
+                    && !selCampus.isEmpty()
+                    && !wantedBuilding.isEmpty()
+                    && selBuilding.isEmpty()
+                    && buildings.isEmpty();
+            if (buildingFromSaved) {
+                selBuilding = wantedBuilding;
             }
-            if (!selCampus.isEmpty() && building != null && buildings.isEmpty() && campus.hasOnChange) {
+
+            boolean needCascadeForOptions = !"query".equals(roomAction)
+                    && building != null
+                    && (switchedCampus || (!selCampus.isEmpty() && buildings.isEmpty() && campus.hasOnChange));
+            boolean needCascadeForQuery = "query".equals(roomAction)
+                    && building != null
+                    && selBuilding.isEmpty()
+                    && (switchedCampus || (!selCampus.isEmpty() && buildings.isEmpty() && campus.hasOnChange));
+            if (needCascadeForOptions || needCascadeForQuery) {
                 out.needsWebViewCascade = true;
                 return out;
             }
 
-            String selBuilding = matchChoice(buildings, wanted.optString("building"), wanted.optString("buildingHint"));
             if (selBuilding.isEmpty() && wanted.optBoolean("fallbackFirstBuilding", false)
-                    && wanted.optString("building").isEmpty() && !buildings.isEmpty()) {
+                    && wantedBuilding.isEmpty() && !buildings.isEmpty()) {
                 selBuilding = buildings.get(0).value;
             }
             String selWeek = matchExactValue(weeks, wanted.optString("week"));
             String selDay = matchExactValue(days, wanted.optString("day"));
             String selPeriod = matchExactValue(periods, wanted.optString("period"));
             String roomFilter = wanted.optString("room", "").trim();
+            String campusLabel = labelOfChoice(campuses, selCampus, wanted.optString("campusLabel"));
+            String buildingLabel = labelOfChoice(buildings, selBuilding, wanted.optString("buildingLabel"));
 
             try {
                 JSONObject cond = new JSONObject();
@@ -751,6 +767,8 @@ public final class SdjtuDirectStudyParser {
                 cond.put("periods", toJsonChoices(periods));
                 cond.put("campus", selCampus);
                 cond.put("building", selBuilding);
+                if (!campusLabel.isEmpty()) cond.put("campusLabel", campusLabel);
+                if (!buildingLabel.isEmpty()) cond.put("buildingLabel", buildingLabel);
                 cond.put("week", selWeek);
                 cond.put("day", selDay);
                 cond.put("period", selPeriod);
@@ -767,7 +785,7 @@ public final class SdjtuDirectStudyParser {
                 out.chooseMessage = "请选择所在教学楼。";
                 return out;
             }
-            if (!wanted.optString("building").isEmpty() && selBuilding.isEmpty()) {
+            if (!wantedBuilding.isEmpty() && selBuilding.isEmpty()) {
                 out.chooseMessage = "该教学楼不在当前校区的选项中，请重新选择或选全部教学楼。";
                 return out;
             }
@@ -797,11 +815,15 @@ public final class SdjtuDirectStudyParser {
             }
             if (periodStart != null && !periodStart.disabled && wanted.has("period")) {
                 String pVal = !selPeriod.isEmpty() ? selPeriod : emptyOptionValue(periodStart);
-                out.postParams.put(periodStart.key(), pVal);
+                if (!selPeriod.isEmpty() || hasOptionValue(periodStart, pVal)) {
+                    out.postParams.put(periodStart.key(), pVal);
+                }
                 if (periodEnd != null && !periodEnd.disabled) {
                     String peVal = !selPeriod.isEmpty() && hasOptionValue(periodEnd, selPeriod)
                             ? selPeriod : emptyOptionValue(periodEnd);
-                    out.postParams.put(periodEnd.key(), peVal);
+                    if (!selPeriod.isEmpty() || hasOptionValue(periodEnd, peVal)) {
+                        out.postParams.put(periodEnd.key(), peVal);
+                    }
                 }
             }
             if (!roomInputName.isEmpty() && wanted.has("room")) {
@@ -811,7 +833,7 @@ public final class SdjtuDirectStudyParser {
             out.week = parsePositiveInt(selWeek);
             out.day = parsePositiveInt(selDay);
             out.period = "all";
-            out.summary = buildRoomSummary(campuses, selCampus, buildings, selBuilding, out.week, out.day);
+            out.summary = buildRoomSummary(campusLabel, buildingLabel, out.week, out.day);
             out.readyToPost = true;
             return out;
         }
@@ -1484,11 +1506,17 @@ public final class SdjtuDirectStudyParser {
         return arr;
     }
 
-    private static String buildRoomSummary(List<OptionItem> campuses, String cVal,
-                                           List<OptionItem> buildings, String bVal, int week, int day) {
+    private static String labelOfChoice(List<OptionItem> list, String value, String fallbackLabel) {
+        if (value != null && !value.isEmpty()) {
+            for (OptionItem o : list) if (value.equals(o.value)) return o.label;
+        }
+        return fallbackLabel == null ? "" : fallbackLabel.trim();
+    }
+
+    private static String buildRoomSummary(String campusLabel, String buildingLabel, int week, int day) {
         List<String> parts = new ArrayList<>();
-        for (OptionItem o : campuses) if (o.value.equals(cVal)) { parts.add("校区 " + o.label); break; }
-        for (OptionItem o : buildings) if (o.value.equals(bVal)) { parts.add("所在教学楼 " + o.label); break; }
+        if (campusLabel != null && !campusLabel.isEmpty()) parts.add("校区 " + campusLabel);
+        if (buildingLabel != null && !buildingLabel.isEmpty()) parts.add("所在教学楼 " + buildingLabel);
         if (week > 0) parts.add("第" + week + "周");
         if (day >= 1 && day <= 7) parts.add(DAYS[day]);
         StringBuilder sb = new StringBuilder();

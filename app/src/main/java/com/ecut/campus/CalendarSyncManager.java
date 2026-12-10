@@ -11,7 +11,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.CalendarContract;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
@@ -61,7 +60,7 @@ final class CalendarSyncManager {
                     } else if (which == 1) {
                         if (auto) {
                             Prefs.setCalendarAutoSync(a, false);
-                            Toast.makeText(a, "已关闭自动同步系统日历", Toast.LENGTH_SHORT).show();
+                            GaugeNotice.show(a, "已关闭自动同步系统日历");
                             if (onUpdated != null) onUpdated.run();
                         } else {
                             pendingAutoEnable = true;
@@ -101,7 +100,7 @@ final class CalendarSyncManager {
         }
         if (!ok) {
             pendingAutoEnable = false;
-            Toast.makeText(a, "未授予日历权限，可改用「导出 .ics 日历文件」", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, "未授予日历权限，可改用「导出 .ics 日历文件」");
             return;
         }
         if (pendingAutoEnable) {
@@ -112,16 +111,16 @@ final class CalendarSyncManager {
     }
 
     private static void runSyncWithFeedback(Activity a, Runnable onUpdated) {
-        Toast.makeText(a, "正在写入系统日历…", Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(a, "正在写入系统日历…");
         Context app = a.getApplicationContext();
         Bg.io(() -> syncNow(app), res -> {
             if (a.isFinishing() || a.isDestroyed()) return;
             if (res.error != null) {
-                Toast.makeText(a, res.error, Toast.LENGTH_LONG).show();
+                GaugeNotice.showLong(a, res.error);
             } else {
                 String msg = "已写入系统日历：" + res.classCount + " 节课程"
                         + (res.examCount > 0 ? "、" + res.examCount + " 场考试" : "");
-                Toast.makeText(a, msg, Toast.LENGTH_LONG).show();
+                GaugeNotice.showLong(a, msg);
             }
             if (onUpdated != null) onUpdated.run();
         });

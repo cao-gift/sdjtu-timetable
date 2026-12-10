@@ -1,5 +1,7 @@
 package com.ecut.campus;
 
+import android.animation.ValueAnimator;
+import android.os.Bundle;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -7,10 +9,18 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.dynamicanimation.animation.DynamicAnimation;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
+
 /**
  * 拨动周数：按住标题里的大号周数左右拖，像里程表一样一格一格滚，每过一周震一下，
- * 课表跟着实时换；松手停在那一周。单击立刻打开周菜单（不再等双击判定，没有半拍延迟）；
- * 回到本周用底部「课表」再点一下，或周菜单里的「本周」。
+ * 课表跟着实时换；松手停在那一周。单击立刻打开周菜单；
+ * 边缘回弹与数字滚动均采用可打断的 SpringAnimation；同时提供 TalkBack 读屏手势支持。
  */
 public final class WeekScrubber implements View.OnTouchListener {
 
@@ -33,6 +43,8 @@ public final class WeekScrubber implements View.OnTouchListener {
     private boolean scrubbing;
     private int baseWeek, shownWeek;
     private boolean atEdge;
+    private SpringAnimation edgeSpring;
+    private SpringAnimation rollSpring;
 
     public WeekScrubber(View title, Host host) {
         this.host = host;
@@ -47,6 +59,53 @@ public final class WeekScrubber implements View.OnTouchListener {
             public boolean onSingleTapUp(MotionEvent e) {
                 host.onTitleClick(title);
                 return true;
+            }
+        });
+        installAccessibility(title);
+    }
+
+    private void installAccessibility(View title) {
+        title.setFocusable(true);
+        ViewCompat.setAccessibilityDelegate(title, new AccessibilityDelegateCompat() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(@NonNull View hostView,
+                                                          @NonNull AccessibilityNodeInfoCompat info) {
+                super.onInitializeAccessibilityNodeInfo(hostView, info);
+                int cur = host.viewedWeek();
+                int total = host.totalWeeks();
+                int actual = host.actualWeek();
+                String desc = "第 " + cur + " 周，共 " + total + " 周"
+                        + (cur == actual ? "，当前为本周" : "，本周为第 " + actual + " 周")
+                        + "。点按选择周次，上下滑动可切换上一周或下一周";
+                info.setContentDescription(desc);
+                info.setClassName("android.widget.SeekBar");
+                info.setScrollable(total > 1);
+                info.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+                if (cur < total) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD);
+                if (cur > 1) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD);
+            }
+
+            @Override
+            public boolean performAccessibilityAction(@NonNull View hostView, int action, Bundle args) {
+                int cur = host.viewedWeek();
+                int total = host.totalWeeks();
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD && cur < total) {
+                    int next = clamp(cur + 1, total);
+                    host.commitWeek(next);
+                    hostView.announceForAccessibility("已切换到第 " + next + " 周");
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD && cur > 1) {
+                    int prev = clamp(cur - 1, total);
+                    host.commitWeek(prev);
+                    hostView.announceForAccessibility("已切换到第 " + prev + " 周");
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
+                    host.onTitleClick(hostView);
+                    return true;
+                }
+                return super.performAccessibilityAction(hostView, action, args);
             }
         });
     }
@@ -65,6 +124,7 @@ public final class WeekScrubber implements View.OnTouchListener {
     public boolean onTouch(View v, MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                cancelSprings();
                 downX = e.getRawX();
                 scrubbing = false;
                 baseWeek = host.viewedWeek();
@@ -84,13 +144,10 @@ public final class WeekScrubber implements View.OnTouchListener {
                 if (scrubbing) {
                     int raw = baseWeek + stepsFor(dx, stepPx);
                     int w = clamp(raw, host.totalWeeks());
-                    // 拖过第 1 周或最后一周：重震一下、数字顶一下，告诉你到头了
                     boolean edge = raw != w;
                     if (edge && !atEdge) {
                         v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        v.animate().cancel();
-                        v.setTranslationX(raw > w ? -6f : 6f);
-                        v.animate().translationX(0).setDuration(160).start();
+                        springEdgeBump(v, raw > w ? -10f : 10f);
                     }
                     atEdge = edge;
                     if (w != shownWeek) {
@@ -113,7 +170,6 @@ public final class WeekScrubber implements View.OnTouchListener {
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
-                // 被系统打断（来电、手势被抢）不算数：退回拖动前那一周
                 if (scrubbing) {
                     scrubbing = false;
                     if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
@@ -126,13 +182,39 @@ public final class WeekScrubber implements View.OnTouchListener {
         return detector.onTouchEvent(e);
     }
 
-    /** 里程表式滚动：新数字从拖动方向滑进来。 */
-    private static void roll(View v, int dir) {
+    private void cancelSprings() {
+        if (edgeSpring != null) { edgeSpring.cancel(); edgeSpring = null; }
+        if (rollSpring != null) { rollSpring.cancel(); rollSpring = null; }
+    }
+
+    private void springEdgeBump(View v, float offsetPx) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            v.setTranslationX(0f);
+            return;
+        }
+        if (edgeSpring != null) edgeSpring.cancel();
+        v.setTranslationX(offsetPx);
+        edgeSpring = new SpringAnimation(v, DynamicAnimation.TRANSLATION_X, 0f);
+        edgeSpring.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.55f);
+        edgeSpring.start();
+    }
+
+    /** 里程表式弹性滚动：新数字从拖动方向弹入，系统关闭动画时直接到位。 */
+    private void roll(View v, int dir) {
         if (!(v instanceof TextView)) return;
-        float h = v.getHeight() * 0.35f;
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            v.setTranslationY(0f);
+            v.setAlpha(1f);
+            return;
+        }
+        if (rollSpring != null) rollSpring.cancel();
         v.animate().cancel();
+        float h = Math.max(12f, v.getHeight() * 0.34f);
         v.setTranslationY(dir * h);
-        v.setAlpha(0.35f);
-        v.animate().translationY(0).alpha(1f).setDuration(140).start();
+        v.setAlpha(0.45f);
+        v.animate().alpha(1f).setDuration(120L).start();
+        rollSpring = new SpringAnimation(v, DynamicAnimation.TRANSLATION_Y, 0f);
+        rollSpring.getSpring().setStiffness(520f).setDampingRatio(0.74f);
+        rollSpring.start();
     }
 }

@@ -259,6 +259,18 @@
                 android:resource="@xml/widget_day_progress_info" />
         </receiver>
 
+        <receiver
+            android:name=".ExamCountdownWidget"
+            android:exported="false"
+            android:label="考试倒计时">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_exam_countdown_info" />
+        </receiver>
+
         <!-- 考前提醒（考前一天与考前一小时） -->
         <receiver
             android:name=".ExamReminder$Receiver"

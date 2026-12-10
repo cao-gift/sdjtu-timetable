@@ -128,4 +128,29 @@ public class SdjtuStudyFormatTest {
         assertEquals("1号教学楼", SdjtuStudyFormat.defaultBuildingHintForCampus("长清校区"));
         assertEquals("1号教学楼", SdjtuStudyFormat.defaultBuildingHintForCampus("威海校区"));
     }
+
+    @Test
+    public void filtersTargetSectionRangeAndFormatsCompactRoomTitle() throws Exception {
+        ScheduleSettings sched = ScheduleSettings.createDefault();
+        JSONObject room = new JSONObject()
+                .put("name", "无影山1号教学楼 305")
+                .put("periods", new JSONArray()
+                        .put(new JSONObject().put("period", "第1、2节").put("state", "busy"))
+                        .put(new JSONObject().put("period", "第3、4节").put("state", "free"))
+                        .put(new JSONObject().put("period", "第5、6节").put("state", "free"))
+                        .put(new JSONObject().put("period", "第7、8节").put("state", "free"))
+                        .put(new JSONObject().put("period", "第9、10节").put("state", "busy")));
+
+        assertEquals("1号楼 305", SdjtuStudyFormat.formatCompactRoomTitle("无影山1号教学楼", "305"));
+        assertTrue(SdjtuStudyFormat.isFreeForSectionRange(room, 3, 6));
+        assertTrue(SdjtuStudyFormat.isFreeForSectionRange(room, 3, 8));
+        assertFalse(SdjtuStudyFormat.isFreeForSectionRange(room, 1, 4));
+        assertFalse(SdjtuStudyFormat.isFreeForSectionRange(room, 7, 10));
+
+        SdjtuStudyFormat.StudyRecommendation rec = SdjtuStudyFormat.evaluateTargetRange(room, 3, 6, sched);
+        assertEquals(6, rec.streakSections);
+        assertEquals("16:45", rec.untilTime);
+        assertEquals("可用至 16:45", SdjtuStudyFormat.availableUntilPhrase(rec, "free"));
+        assertEquals("8月24日 周一", SdjtuStudyFormat.formatQueryDate("2026-08-24", 1, 1));
+    }
 }

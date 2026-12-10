@@ -12,7 +12,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -263,7 +262,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         JSONObject planData = SdjtuStudyStore.loadPlanData(this);
         List<GpaSimulator.PlannedCourse> extracted = GpaSimulator.extractCurrentCourses(tt, planData, cachedGrades, 85.0);
         if (extracted.isEmpty()) {
-            Toast.makeText(this, "当前学期课表为空，或本学期课程已全部出分", Toast.LENGTH_SHORT).show();
+            com.ecut.campus.GaugeNotice.show(this, "当前学期课表为空，或本学期课程已全部出分");
             return;
         }
         Set<String> existing = new HashSet<>();
@@ -280,7 +279,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             added++;
         }
         if (added == 0) {
-            Toast.makeText(this, "本学期在读课程已在预估列表中", Toast.LENGTH_SHORT).show();
+            com.ecut.campus.GaugeNotice.show(this, "本学期在读课程已在预估列表中");
             return;
         }
         // 同步把导入总学分带入上方剩余学分，方便联动反推
@@ -288,7 +287,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             etRemainCredits.setText(formatNum(sumCr));
         }
         refreshProjection();
-        Toast.makeText(this, "已导入 " + added + " 门在读课（轻点任意行可拨刻度改预估分）", Toast.LENGTH_LONG).show();
+        com.ecut.campus.GaugeNotice.showLong(this, "已导入 " + added + " 门在读课（轻点任意行可拨刻度改预估分）");
     }
 
     /** 轻点已添加的预估课程行：弹出纸墨刻度尺拨盘调预估分数与学分。 */
@@ -361,11 +360,11 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         double credit = parseDouble(etCourseCredit.getText().toString(), -1);
         double score = parseDouble(etCourseScore.getText().toString(), -1);
         if (credit <= 0 || credit > 40) {
-            Toast.makeText(this, "请填写有效学分（如 2.0 或 3.5）", Toast.LENGTH_SHORT).show();
+            com.ecut.campus.GaugeNotice.show(this, "请填写有效学分（如 2.0 或 3.5）");
             return;
         }
         if (score < 0 || score > 100) {
-            Toast.makeText(this, "请填写 0–100 的预估分数", Toast.LENGTH_SHORT).show();
+            com.ecut.campus.GaugeNotice.show(this, "请填写 0–100 的预估分数");
             return;
         }
         String name = etCourseName.getText().toString().trim();
@@ -446,7 +445,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
                     double gpa = parseDouble(etGpa.getText().toString(), -1);
                     double cr = parseDouble(etCr.getText().toString(), -1);
                     if (gpa < 0 || gpa > 5.0 || cr <= 0) {
-                        Toast.makeText(this, "请填写 0–5.0 的 GPA 与大于 0 的已修学分", Toast.LENGTH_SHORT).show();
+                        com.ecut.campus.GaugeNotice.show(this, "请填写 0–5.0 的 GPA 与大于 0 的已修学分");
                         return;
                     }
                     baseline = GpaSimulator.Baseline.of(gpa, cr);

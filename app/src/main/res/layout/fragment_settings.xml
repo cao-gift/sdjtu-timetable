@@ -203,7 +203,7 @@
 
                     <TextView
                         style="@style/G.RowSub"
-                        android:text="按教学楼与节次实时查空" />
+                        android:text="按教学楼与节次实时查询" />
                 </LinearLayout>
 
                 <TextView style="@style/G.RowChevron" />

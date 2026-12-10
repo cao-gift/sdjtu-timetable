@@ -5,25 +5,37 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.os.Bundle;
 import android.util.AttributeSet;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewOutlineProvider;
-import android.view.animation.OvershootInterpolator;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.customview.widget.ExploreByTouchHelper;
+import androidx.dynamicanimation.animation.FloatValueHolder;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
+
+import java.util.List;
 
 /**
  * 悬浮胶囊 Dock：两个入口画在一颗胶囊里，选中块是一颗小胶囊。
  *
- * 点一下：选中块带一点回弹滑过去；按住左右拖：选中块跟着手指走，
- * 经过一个入口轻震一下，松手吸附到最近的那个并切过去。
- * 纸墨 = 墨色胶囊 + 纸色选中块；磨砂玻璃 = 半透明白胶囊 + 墨色选中块。
+ * 点一下：选中块用弹性（Spring）物理平滑滑过去，可随时被手指打断；
+ * 按住左右拖：选中块跟着手指走并带速度松手回弹，经过入口轻震一下；
+ * 支持 TalkBack 读屏逐项聚焦与双击切页。
  */
 public class CapsuleDock extends View {
 
@@ -33,6 +45,7 @@ public class CapsuleDock extends View {
 
     private static final String[] LABELS = {"课表", "设置"};
     private static final int[] ICONS = {R.drawable.ic_nav_timetable, R.drawable.ic_nav_settings};
+    private static final float SPRING_SCALE = 1000f;
 
     private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -47,8 +60,11 @@ public class CapsuleDock extends View {
     private int selected = 0;
     /** 选中块中心所在的位置，单位「格」（0..n-1，可以是小数）。 */
     private float pos = 0f;
-    private ValueAnimator anim;
+    private SpringAnimation springAnim;
+    private VelocityTracker velocityTracker;
     private OnTabSelectedListener listener;
+    private OnTabSelectedListener reselect;
+    private final DockTouchHelper a11yHelper;
 
     private boolean dragging;
     private float downX, downY;
@@ -72,6 +88,7 @@ public class CapsuleDock extends View {
             icons[i] = d == null ? null : d.mutate();
         }
         setClickable(true);
+        setFocusable(true);
         setElevation(G.GLASS ? 0f : 8f * density);
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -79,7 +96,9 @@ public class CapsuleDock extends View {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() / 2f);
             }
         });
-        setContentDescription("底部导航：课表、设置");
+        a11yHelper = new DockTouchHelper(this);
+        ViewCompat.setAccessibilityDelegate(this, a11yHelper);
+        updateDescription();
     }
 
     public void setOnTabSelectedListener(OnTabSelectedListener l) {
@@ -91,24 +110,23 @@ public class CapsuleDock extends View {
         this.reselect = l;
     }
 
-    private OnTabSelectedListener reselect;
-
     /** 外部切页时同步选中块（animate=false 或还没布局时直接就位）。 */
     public void setSelected(int index, boolean animate) {
         index = Math.max(0, Math.min(LABELS.length - 1, index));
         selected = index;
         updateDescription();
-        if (!animate || getWidth() == 0) {
-            if (anim != null) anim.cancel();
+        a11yHelper.invalidateRoot();
+        if (!animate || getWidth() == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+            cancelSpring();
             pos = index;
             invalidate();
             return;
         }
-        animateTo(index);
+        animateTo(index, 0f);
     }
 
     private void updateDescription() {
-        setContentDescription("底部导航，当前：" + LABELS[selected] + "。左右拖动或点按切换：课表、设置");
+        setContentDescription("底部导航，当前：" + LABELS[selected]);
     }
 
     public int selectedTab() {
@@ -119,18 +137,47 @@ public class CapsuleDock extends View {
     public void setBadge(int index, boolean show) {
         if (index < 0 || index >= badges.length || badges[index] == show) return;
         badges[index] = show;
+        a11yHelper.invalidateVirtualView(index);
         invalidate();
     }
 
-    private void animateTo(int index) {
-        if (anim != null) anim.cancel();
-        anim = ValueAnimator.ofFloat(pos, index);
-        anim.setDuration(320);
-        anim.setInterpolator(new OvershootInterpolator(1.4f));
-        anim.addUpdateListener(a -> {
-            pos = (float) a.getAnimatedValue();
+    private void cancelSpring() {
+        if (springAnim != null) {
+            springAnim.cancel();
+            springAnim = null;
+        }
+    }
+
+    private void animateTo(int index, float slotVelocityPerSec) {
+        cancelSpring();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            pos = index;
+            invalidate();
+            return;
+        }
+        FloatValueHolder holder = new FloatValueHolder(pos * SPRING_SCALE);
+        SpringAnimation anim = new SpringAnimation(holder);
+        SpringForce force = new SpringForce(index * SPRING_SCALE)
+                .setStiffness(420f)
+                .setDampingRatio(0.72f);
+        anim.setSpring(force);
+        anim.setMinimumVisibleChange(1f);
+        if (slotVelocityPerSec != 0f) {
+            float clamped = Math.max(-8f, Math.min(8f, slotVelocityPerSec));
+            anim.setStartVelocity(clamped * SPRING_SCALE);
+        }
+        anim.addUpdateListener((animation, value, velocity) -> {
+            pos = value / SPRING_SCALE;
             invalidate();
         });
+        anim.addEndListener((animation, canceled, value, velocity) -> {
+            if (springAnim == animation) springAnim = null;
+            if (!canceled) {
+                pos = index;
+                invalidate();
+            }
+        });
+        springAnim = anim;
         anim.start();
     }
 
@@ -149,11 +196,28 @@ public class CapsuleDock extends View {
         return Math.max(0f, Math.min(n - 1, p));
     }
 
+    private void selectTabByUser(int target, boolean wasDrag, float velocitySlotsPerSec) {
+        animateTo(target, velocitySlotsPerSec);
+        if (target != selected) {
+            selected = target;
+            updateDescription();
+            a11yHelper.invalidateRoot();
+            if (!wasDrag) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            if (listener != null) listener.onTabSelected(target);
+        } else {
+            performClick();
+            if (!wasDrag && reselect != null) reselect.onTabSelected(target);
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         float cell = cellWidth();
+        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
+        velocityTracker.addMovement(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                cancelSpring();
                 downX = e.getX();
                 downY = e.getY();
                 dragging = false;
@@ -163,11 +227,10 @@ public class CapsuleDock extends View {
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 float dx = Math.abs(e.getX() - downX), dy = Math.abs(e.getY() - downY);
-                // 明显是横着拖（横向 > 12dp 且比纵向大）才接管；轻微抖动仍算点按
                 if (!dragging && dx > 12f * density && dx > dy * 1.5f) {
                     dragging = true;
                     pressedSlot = -1;
-                    if (anim != null) anim.cancel();
+                    cancelSpring();
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 }
                 if (dragging) {
@@ -183,32 +246,60 @@ public class CapsuleDock extends View {
             }
             case MotionEvent.ACTION_UP: {
                 boolean wasDrag = dragging;
+                float velSlots = 0f;
+                if (wasDrag && cell > 0f && velocityTracker != null) {
+                    velocityTracker.computeCurrentVelocity(1000);
+                    velSlots = velocityTracker.getXVelocity() / cell;
+                }
+                recycleVelocity();
                 int target = wasDrag ? Math.round(pos)
                         : (pressedSlot >= 0 ? pressedSlot : Math.round(slotAt(e.getX(), pad(), cell, LABELS.length)));
                 dragging = false;
                 pressedSlot = -1;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
-                animateTo(target);
-                if (target != selected) {
-                    selected = target;
-                    updateDescription();
-                    if (!wasDrag) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                    if (listener != null) listener.onTabSelected(target);
-                } else {
-                    performClick();
-                    if (!wasDrag && reselect != null) reselect.onTabSelected(target);
-                }
+                selectTabByUser(target, wasDrag, velSlots);
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
+                recycleVelocity();
                 dragging = false;
                 pressedSlot = -1;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
-                animateTo(selected);
+                animateTo(selected, 0f);
                 return true;
             default:
                 return super.onTouchEvent(e);
         }
+    }
+
+    private void recycleVelocity() {
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelSpring();
+        recycleVelocity();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public boolean dispatchHoverEvent(MotionEvent event) {
+        return a11yHelper.dispatchHoverEvent(event) || super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return a11yHelper.dispatchKeyEvent(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onFocusChanged(boolean gainFocus, int direction, @Nullable Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        a11yHelper.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
     }
 
     @Override
@@ -224,17 +315,17 @@ public class CapsuleDock extends View {
 
         int pillColor, onPill, offColor;
         if (G.GLASS) {
-            // 底栏压在课表上：要够实，后面的课名不能透出来抢字
-            bgPaint.setColor(G.NIGHT ? 0xD91C1C20 : 0xD9FFFFFF);
-            strokePaint.setColor(G.NIGHT ? 0x2EFFFFFF : 0xE6FFFFFF);
+            // 底栏压在课表上：从主题色板取高不透明度磨砂色，深浅色自动跟随
+            int dockFill = ContextCompat.getColor(getContext(), R.color.glass_dialog);
+            bgPaint.setColor(G.alpha(dockFill, 0xDE));
+            strokePaint.setColor(G.CARD_STROKE);
             pillColor = G.alpha(G.INK, 0x14);
             offColor = G.SUB;
         } else {
-            // 纸色胶囊 + 发丝描边，选中块是一层淡墨（不再用整条黑底）
             bgPaint.setColor(G.alpha(G.CARD, 0xF2));
             strokePaint.setColor(G.alpha(G.INK, 0x1C));
             pillColor = G.alpha(G.INK, G.NIGHT ? 0x1A : 0x0F);
-            offColor = G.mix(G.SUB, G.MUTE, 0.4f);  // 比 MUTE 深一点，浅底上约 4.9:1
+            offColor = G.mix(G.SUB, G.MUTE, 0.4f);
         }
         onPill = G.INK;
         tmp.set(0, 0, w, h);
@@ -245,7 +336,6 @@ public class CapsuleDock extends View {
 
         float cell = cellWidth();
         float p = pad();
-        // 选中块：拖动时略微拉长，像被手指拽着
         float stretch = dragging ? 1.06f : 1f;
         float cx = p + cell * (pos + 0.5f);
         float halfW = cell / 2f * stretch;
@@ -254,7 +344,6 @@ public class CapsuleDock extends View {
         float pr = tmp.height() / 2f;
         canvas.drawRoundRect(tmp, pr, pr, pillPaint);
         if (pressedSlot >= 0 && pressedSlot != Math.round(pos)) {
-            // 按着别的格：先在那里浮出一颗淡胶囊，告诉你松手会去哪
             float pcx = p + cell * (pressedSlot + 0.5f);
             tmp.set(pcx - cell / 2f, p, pcx + cell / 2f, h - p);
             pillPaint.setColor(G.alpha(G.INK, 0x0A));
@@ -266,7 +355,6 @@ public class CapsuleDock extends View {
         int offAlpha = (offColor >>> 24) & 0xFF;
         for (int i = 0; i < LABELS.length; i++) {
             float icx = p + cell * (i + 0.5f);
-            // 离选中块越近越接近「选中色」，拖动过程中颜色平滑过渡
             float near = Math.max(0f, 1f - Math.abs(pos - i));
             int color = G.alpha(G.mix(offColor | 0xFF000000, onPill, near),
                     Math.round(offAlpha + (255 - offAlpha) * near));
@@ -292,6 +380,56 @@ public class CapsuleDock extends View {
                 float dotY = h / 2f - 6.5f * density;
                 canvas.drawCircle(dotX, dotY, dotR, badgePaint);
             }
+        }
+    }
+
+    /** TalkBack 虚拟节点代理：把底部导航两个胶囊格暴露为独立可选页签。 */
+    private final class DockTouchHelper extends ExploreByTouchHelper {
+        DockTouchHelper(@NonNull View host) {
+            super(host);
+        }
+
+        @Override
+        protected int getVirtualViewAt(float x, float y) {
+            float cell = cellWidth();
+            if (cell <= 0f) return INVALID_ID;
+            int idx = (int) ((x - pad()) / cell);
+            return (idx >= 0 && idx < LABELS.length) ? idx : INVALID_ID;
+        }
+
+        @Override
+        protected void getVisibleVirtualViews(List<Integer> virtualViewIds) {
+            for (int i = 0; i < LABELS.length; i++) virtualViewIds.add(i);
+        }
+
+        @Override
+        protected void onPopulateNodeForVirtualView(int virtualViewId, @NonNull AccessibilityNodeInfoCompat node) {
+            if (virtualViewId < 0 || virtualViewId >= LABELS.length) return;
+            String label = LABELS[virtualViewId];
+            if (badges[virtualViewId]) label += "，有新版本提示";
+            if (virtualViewId == selected && virtualViewId == 0) {
+                label += "，再次点按可回到本周";
+            }
+            node.setContentDescription(label);
+            node.setClassName("android.widget.TabWidget");
+            node.setSelected(virtualViewId == selected);
+            node.setClickable(true);
+            node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK);
+            float p = pad();
+            float cell = Math.max(1f, cellWidth());
+            int left = Math.round(p + cell * virtualViewId);
+            int right = Math.round(p + cell * (virtualViewId + 1));
+            node.setBoundsInParent(new Rect(left, 0, Math.max(left + 1, right), Math.max(1, getHeight())));
+        }
+
+        @Override
+        protected boolean onPerformActionForVirtualView(int virtualViewId, int action, @Nullable Bundle arguments) {
+            if (action == AccessibilityNodeInfoCompat.ACTION_CLICK
+                    && virtualViewId >= 0 && virtualViewId < LABELS.length) {
+                selectTabByUser(virtualViewId, false, 0f);
+                return true;
+            }
+            return false;
         }
     }
 }

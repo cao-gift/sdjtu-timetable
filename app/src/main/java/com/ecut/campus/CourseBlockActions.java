@@ -11,7 +11,6 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.ecut.campus.data.Dates;
 import com.ecut.campus.data.Timetable;
@@ -301,7 +300,7 @@ final class CourseBlockActions {
         Timetable t = TimetableStore.load(a);
         for (Timetable.Course x : t.courses) if (x.name.equals(name)) x.note = note;
         if (!TimetableStore.save(a, t)) {
-            Toast.makeText(a, "保存失败", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "保存失败");
             return;
         }
         if (refresh != null) refresh.run();

@@ -9,6 +9,8 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -48,6 +50,8 @@ final class SdjtuStudySync {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable inspect = this::inspectDocument;
     private final Runnable retryEntry = this::useNextEntry;
+    private final Runnable submitTimeout = () -> fail(
+            "已提交教务查询，但长时间未返回结果，请检查条件或重试。", false);
     private final JSONObject rawQuery;
     private final String options;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
@@ -58,9 +62,10 @@ final class SdjtuStudySync {
     private JSONObject submittedContext;
     private enum Entry { SAVED_PAGE, STUDENT_HOME, PORTAL }
     private Entry entry;
-    private boolean finished, submitted, installed, evaluating, sawAcademic, ssoOpened;
+    private boolean finished, submitted, installed, evaluating, sawAcademic, ssoOpened, completedCleanly;
     private int document, route, ssoAttempts;
-    private long loginSince, pageSince;
+    private long loginSince, pageSince, evalSince;
+    private String lastStage = "", lastJsAlert = "";
 
     static SdjtuStudySync start(Activity activity, ViewGroup host, SdjtuAcademicPages.Feature feature,
                                 JSONObject query, Callback callback) {
@@ -114,12 +119,14 @@ final class SdjtuStudySync {
                 case SUCCESS:
                     Prefs.setPortalSession(activity, true);
                     Prefs.setSessionExpired(activity, false);
+                    completedCleanly = true;
                     cancel();
                     callback.onSuccess(out.data);
                     return;
                 case CHOOSE:
                     Prefs.setPortalSession(activity, true);
                     Prefs.setSessionExpired(activity, false);
+                    completedCleanly = true;
                     cancel();
                     callback.onChoose(out.message.isEmpty() ? "请选择查询条件后同步" : out.message, out.data);
                     return;
@@ -167,15 +174,40 @@ final class SdjtuStudySync {
             CookieManager cookies = CookieManager.getInstance();
             cookies.setAcceptCookie(true);
             cookies.setAcceptThirdPartyCookies(web, true);
-            web.setWebChromeClient(new WebChromeClient());
+            web.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                    lastJsAlert = message == null ? "" : message.trim();
+                    DiagLog.log(activity, "study", feature.name() + " JS alert: " + lastJsAlert);
+                    if (result != null) result.confirm();
+                    return true;
+                }
+
+                @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                    lastJsAlert = message == null ? "" : message.trim();
+                    DiagLog.log(activity, "study", feature.name() + " JS confirm: " + lastJsAlert);
+                    if (result != null) result.confirm();
+                    return true;
+                }
+
+                @Override public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
+                                                    JsPromptResult result) {
+                    lastJsAlert = message == null ? "" : message.trim();
+                    DiagLog.log(activity, "study", feature.name() + " JS prompt: " + lastJsAlert);
+                    if (result != null) result.cancel();
+                    return true;
+                }
+            });
             web.setWebViewClient(new Client());
             String saved = SdjtuStudyRoute.load(activity, feature);
+            boolean needPortalLogin = !Prefs.hasPortalSession(activity) || Prefs.sessionExpired(activity)
+                    || !SdjtuSessionProbe.hasSchoolCookie(activity);
+            long overallTimeoutMs = needPortalLogin ? 45_000L : 30_000L;
             handler.postDelayed(() -> fail(sawAcademic
                     ? "已进入旧版强智教务，但未取得查询结果，请打开教务原页核对。"
                     : "同步超时，请检查学校门户连接后重试。",
-                    !sawAcademic && (!Prefs.hasPortalSession(activity) || Prefs.sessionExpired(activity))), 60_000L);
-            if (!Prefs.hasPortalSession(activity) || Prefs.sessionExpired(activity)
-                    || !SdjtuSessionProbe.hasSchoolCookie(activity)) {
+                    !sawAcademic && (!Prefs.hasPortalSession(activity) || Prefs.sessionExpired(activity))),
+                    overallTimeoutMs);
+            if (needPortalLogin) {
                 loadEntry(Entry.PORTAL, SdjtuPortal.LOGIN);
             } else if (saved != null && !saved.isEmpty()) {
                 loadEntry(Entry.SAVED_PAGE, saved);
@@ -318,7 +350,7 @@ final class SdjtuStudySync {
         pageSince = SystemClock.elapsedRealtime();
         handler.removeCallbacks(inspect);
         handler.removeCallbacks(retryEntry);
-        if (next != Entry.PORTAL) handler.postDelayed(retryEntry, next == Entry.SAVED_PAGE ? 6_000L : 10_000L);
+        if (next != Entry.PORTAL) handler.postDelayed(retryEntry, 10_000L);
         web.loadUrl(url);
     }
 
@@ -329,7 +361,14 @@ final class SdjtuStudySync {
 
     private void inspectDocument() {
         String url = web == null ? null : web.getUrl();
-        if (!active() || evaluating || !allowed(url)) return;
+        if (!active() || !allowed(url)) return;
+        if (evaluating) {
+            if (evalSince > 0 && SystemClock.elapsedRealtime() - evalSince > 4_000L) {
+                evaluating = false;
+            } else {
+                return;
+            }
+        }
         if (autoLogin.credentialsChanged()) {
             fail("保存的门户账号已更改，请重新同步", false);
             return;
@@ -387,6 +426,7 @@ final class SdjtuStudySync {
                     + "var a=document.__lvlvStudySync;return a?a.portal('" + mode
                     + "'," + navigateInJs + ",false,a.reader," + arguments + "):{stage:'install'};})()";
             evaluating = true;
+            evalSince = SystemClock.elapsedRealtime();
             web.evaluateJavascript(js, raw -> {
                 if (!active() || currentRoute != route) return;
                 JSONObject result;
@@ -396,15 +436,23 @@ final class SdjtuStudySync {
                     result = new JSONObject();
                 }
                 String stage = result.optString("stage");
+                lastStage = stage;
                 // 点击查询可能立即替换顶层文档。该提交针对整轮同步，只确认一次。
                 if ("submitted".equals(stage) || (feature == SdjtuAcademicPages.Feature.EXAMS && "examPage".equals(stage))) {
                     submitted = true;
                     JSONObject context = result.optJSONObject("data");
                     if (context != null) submittedContext = context;
                     handler.removeCallbacks(retryEntry);
+                    handler.removeCallbacks(submitTimeout);
+                    handler.postDelayed(submitTimeout, 15_000L);
+                }
+                // 已停留在目标查询表单页并正在加载联动选项时，取消 10s 入口重试避免中途打断 AJAX。
+                if (!result.optString("entryPage").isEmpty() && entry == Entry.SAVED_PAGE) {
+                    handler.removeCallbacks(retryEntry);
                 }
                 if (currentDocument != document) return;
                 evaluating = false;
+                evalSince = 0;
                 installed = result.length() > 0 && !"install".equals(stage);
                 accept(result, stage);
             });
@@ -467,6 +515,7 @@ final class SdjtuStudySync {
                 Prefs.setPortalSession(activity, true);
                 Prefs.setSessionExpired(activity, false);
                 CookieManager.getInstance().flush();
+                completedCleanly = true;
                 cancel();
                 callback.onSuccess(data);
                 return;
@@ -474,6 +523,7 @@ final class SdjtuStudySync {
                 if (data == null) {
                     fail("未能读取学校提供的查询选项", false);
                 } else {
+                    completedCleanly = true;
                     cancel();
                     callback.onChoose(result.optString("message","请选择查询条件后同步"), data);
                 }
@@ -492,6 +542,9 @@ final class SdjtuStudySync {
 
     private void fail(String message, boolean loginRequired) {
         if (finished) return;
+        String diagInfo = "entry=" + entry + " stage=" + lastStage + " submitted=" + submitted
+                + (lastJsAlert.isEmpty() ? "" : " alert=" + lastJsAlert);
+        DiagLog.log(activity, "study", feature.name() + " 失败: " + message + " (" + diagInfo + ")");
         if (loginRequired) {
             Prefs.setPortalSession(activity, false);
             Prefs.setSessionExpired(activity, true);
@@ -499,9 +552,10 @@ final class SdjtuStudySync {
             // 页面结构无法识别时留一份脱敏快照（只含原因与去参数的页面路径），供诊断包收录。
             String page = "";
             try { page = web == null ? "" : String.valueOf(web.getUrl()); } catch (Throwable ignored) {}
-            DiagLog.saveParseFailureSnapshot(activity, "STUDY_" + feature.name(), message, "",
-                    page.isEmpty() || "null".equals(page) ? "" : "page=" + page);
+            String hint = (page.isEmpty() || "null".equals(page) ? "" : "page=" + page + " ") + diagInfo;
+            DiagLog.saveParseFailureSnapshot(activity, "STUDY_" + feature.name(), message, "", hint.trim());
         }
+        completedCleanly = true;
         cancel();
         callback.onFailure(message, loginRequired);
     }
@@ -512,6 +566,12 @@ final class SdjtuStudySync {
 
     void cancel() {
         if (finished) return;
+        if (!completedCleanly && web != null) {
+            long elapsed = timing.totalMs(SystemClock.elapsedRealtime());
+            DiagLog.log(activity, "study", feature.name() + " 已取消: entry=" + entry
+                    + " stage=" + lastStage + " submitted=" + submitted + " elapsed=" + elapsed + "ms"
+                    + (lastJsAlert.isEmpty() ? "" : " alert=" + lastJsAlert));
+        }
         finished = true;
         directCancelled.set(true);
         autoLogin.stop();

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/gBg"
@@ -45,15 +46,29 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="14dp"
             android:text="导出"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:icon="@drawable/ic_export"
+            app:iconGravity="textStart"
+            app:iconPadding="5dp"
+            app:iconSize="15dp"
+            app:iconTint="?attr/gInk" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_sync_grades"
             style="@style/Gauge.Button.Outline.Compact"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="↻ 同步" />
+            android:paddingStart="12dp"
+            android:paddingEnd="14dp"
+            android:text="同步"
+            app:icon="@drawable/ic_refresh"
+            app:iconGravity="textStart"
+            app:iconPadding="5dp"
+            app:iconSize="15dp"
+            app:iconTint="?attr/gInk" />
     </LinearLayout>
 
     <include

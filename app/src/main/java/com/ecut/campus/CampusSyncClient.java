@@ -603,6 +603,7 @@ public final class CampusSyncClient {
         DiagLog.log(appContext, "sync", kind.label + " 成功: " + count
                 + " · " + timing.formatSummary(nowMs));
         if (kind == Kind.TIMETABLE) Prefs.setTimetableSyncedAt(appContext, System.currentTimeMillis());
+        if (kind == Kind.GRADES) Prefs.setGradesSyncedAt(appContext, System.currentTimeMillis());
         cleanup();
         callback.onSuccess(count);
     }

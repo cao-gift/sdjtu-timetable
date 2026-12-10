@@ -10,7 +10,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
@@ -19,7 +18,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.ecut.campus.data.SemesterArchive;
 import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.TimetableStore;
-import com.google.android.material.color.DynamicColors;
 
 
 public class MainActivity extends AppCompatActivity {
@@ -56,7 +54,6 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
-        DynamicColors.applyToActivityIfAvailable(this);
         super.onCreate(savedInstanceState);
         G.init(this);
         setContentView(R.layout.activity_main);
@@ -100,7 +97,7 @@ public class MainActivity extends AppCompatActivity {
             if (Prefs.currentWeek(this) == actual) return;
             Prefs.setCurrentWeek(this, actual);
             refreshTimetableTab();
-            Toast.makeText(this, "已回到本周（第 " + actual + " 周）", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(this, "已回到本周（第 " + actual + " 周）");
         });
 
         bindTimetableTab();
@@ -356,7 +353,7 @@ public class MainActivity extends AppCompatActivity {
 
                 @Override
                 public void onHint(String message) {
-                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(MainActivity.this, message);
                 }
 
                 @Override
@@ -555,7 +552,7 @@ public class MainActivity extends AppCompatActivity {
         // 导入的课用到了后面的节次就自动扩展，只增不减。
         int usedMax = ScheduleSettings.maxSectionUsed(currentTimetable);
         if (scheduleSettings.ensureCovers(usedMax) && ScheduleSettingsStore.save(this, scheduleSettings)) {
-            Toast.makeText(this, "课表用到了第 " + usedMax + " 节，已改成每天 " + usedMax + " 节", Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(this, "课表用到了第 " + usedMax + " 节，已改成每天 " + usedMax + " 节");
         }
         int week = currentViewedWeek();
         int total = Prefs.totalWeeks(this);

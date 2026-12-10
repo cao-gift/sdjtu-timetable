@@ -64,7 +64,7 @@ final class WidgetBg {
         try {
             a.startActivityForResult(i, REQ_PICK);
         } catch (ActivityNotFoundException e) {
-            android.widget.Toast.makeText(a, "没找到能选图片的应用", android.widget.Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "没找到能选图片的应用");
         }
     }
 

@@ -7,7 +7,6 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.ecut.campus.data.Grades;
 import com.ecut.campus.data.GradesStore;
@@ -46,12 +45,12 @@ final class HistorySync {
      */
     void start() {
         if (a.activeSync != null && a.activeSync.isRunning()) {
-            Toast.makeText(a, "正在同步，请稍候", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "正在同步，请稍候");
             return;
         }
         Grades grades = GradesStore.load(a);
         if (grades.semesters.isEmpty()) {
-            Toast.makeText(a, "先同步一次成绩，才知道要拉取哪些学年", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "先同步一次成绩，才知道要拉取哪些学年");
             return;
         }
         int startYear = earliestGradeYear(grades);
@@ -61,12 +60,12 @@ final class HistorySync {
         int endYear = currentFallYear(thisYear, month);
         int endTerm = currentEndTerm(month);
         if (startYear < 0 || startYear > endYear) {
-            Toast.makeText(a, "无法识别学年范围", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "无法识别学年范围");
             return;
         }
         List<String> plan = plannedTerms(startYear, thisYear, month);
         if (plan.isEmpty()) {
-            Toast.makeText(a, "没有可同步的历史学期", Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "没有可同步的历史学期");
             return;
         }
 
@@ -205,8 +204,7 @@ final class HistorySync {
         dismissProgress();
         a.refreshTimetableTab();
         a.refreshSettingsTab();
-        Toast.makeText(a, savedCount > 0 ? "已取消历史同步（已归档 " + savedCount + " 个学期）" : "已取消历史同步",
-                Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(a, savedCount > 0 ? "已取消历史同步（已归档 " + savedCount + " 个学期）" : "已取消历史同步");
     }
 
     private void dismissProgress() {
@@ -234,7 +232,7 @@ final class HistorySync {
         }
         if (!hasMore(historyCursorYear, historyCursorTerm, historyEndYear, historyEndTerm)) {
             dismissProgress();
-            Toast.makeText(a, summaryMessage(savedCount, skippedCount), Toast.LENGTH_LONG).show();
+            GaugeNotice.showLong(a, summaryMessage(savedCount, skippedCount));
             a.refreshTimetableTab();
             a.refreshSettingsTab();
             return;

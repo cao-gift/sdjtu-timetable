@@ -64,8 +64,7 @@ public final class UpdateInstaller {
         }
         bgDownloading = true;
         if (!silent) {
-            android.widget.Toast.makeText(a, "已开始在 Wi-Fi 下后台下载 " + r.tag + "…",
-                    android.widget.Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(a, "已开始在 Wi-Fi 下后台下载 " + r.tag + "…");
         }
         Bg.run(() -> {
             try {

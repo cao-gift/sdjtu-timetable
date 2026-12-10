@@ -67,7 +67,7 @@ public final class Notify {
                 .setContentTitle(title)
                 .setContentText(fresh.size() == 1 ? fresh.get(0).score : body.toString().replace("\n", " · "))
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
-                .setColor(0xFFFF4A1C)
+                .setColor(ContextCompat.getColor(ctx, R.color.g_accent))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
         try {
@@ -101,7 +101,7 @@ public final class Notify {
                 .setContentTitle(title)
                 .setContentText(first)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(diffSummary))
-                .setColor(0xFFFF4A1C)
+                .setColor(ContextCompat.getColor(ctx, R.color.g_accent))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
         try {

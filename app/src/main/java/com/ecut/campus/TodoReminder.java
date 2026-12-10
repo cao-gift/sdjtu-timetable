@@ -91,7 +91,7 @@ public final class TodoReminder {
                 .setContentTitle(title)
                 .setContentText(safe.replace('\n', ' '))
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(safe))
-                .setColor(0xFFFF4A1C)
+                .setColor(androidx.core.content.ContextCompat.getColor(c, R.color.g_accent))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(true)

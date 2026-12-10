@@ -1,20 +1,95 @@
 package com.ecut.campus.data;
 
+import com.ecut.campus.ScheduleSettings;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
 /**
  * 全量本地备份格式（纯 Java，无 Android 依赖）：
- * 打包课表归档、作息、显示与隐藏词组设置、同学分享码、作业待办与小工具偏好；
- * 严禁包含门户账号密码、Cookie 或会话令牌。
+ * - 新版打包为 ZIP（lvlv_backup_yyyyMMdd_HHmm.zip），内含 backup.json 与 todo_photos/<文件名>；
+ * - 完整兼容旧版纯 JSON（lvlv_backup_yyyyMMdd_HHmm.json）；
+ * - 提供恢复前全量校验、带回滚的课表归档替换与「项目｜本机｜备份」三列差异对比。
+ * - 严禁包含门户账号密码、Cookie 或会话令牌。
  */
 public final class AppBackup {
 
     public static final int SCHEMA_VERSION = 1;
     public static final String KIND = "lvlv_full_backup";
+    public static final String ZIP_ENTRY_JSON = "backup.json";
+    public static final String ZIP_PHOTOS_PREFIX = "todo_photos/";
+    private static final int MAX_PHOTO_BYTES = 12 * 1024 * 1024;
+    private static final int MAX_TOTAL_PHOTO_BYTES = 80 * 1024 * 1024;
 
     private AppBackup() {}
+
+    /** 已解析的备份包：兼容新版 ZIP（含附图字节）与旧版纯 JSON。 */
+    public static final class Bundle {
+        public final JSONObject json;
+        public final Map<String, byte[]> todoPhotos;
+        public final boolean zipArchive;
+
+        public Bundle(JSONObject json, Map<String, byte[]> todoPhotos, boolean zipArchive) {
+            this.json = json;
+            this.todoPhotos = todoPhotos == null
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(todoPhotos));
+            this.zipArchive = zipArchive;
+        }
+    }
+
+    /** 本机当前数据摘要（用于恢复确认弹窗的「本机」列）。 */
+    public static final class LocalSnapshot {
+        public final int semesters;
+        public final int courses;
+        public final int todos;
+        public final int todoPhotos;
+        public final int friends;
+        public final int scheduleSections;
+
+        public LocalSnapshot(int semesters, int courses, int todos, int todoPhotos,
+                             int friends, int scheduleSections) {
+            this.semesters = semesters;
+            this.courses = courses;
+            this.todos = todos;
+            this.todoPhotos = todoPhotos;
+            this.friends = friends;
+            this.scheduleSections = scheduleSections;
+        }
+    }
+
+    /** 恢复确认弹窗的三列对比行（项目｜本机｜备份 + 可选风险/缺图说明）。 */
+    public static final class CompareRow {
+        public final String item;
+        public final String localText;
+        public final String backupText;
+        public final String note;
+
+        public CompareRow(String item, String localText, String backupText, String note) {
+            this.item = item;
+            this.localText = localText;
+            this.backupText = backupText;
+            this.note = note == null ? "" : note;
+        }
+    }
 
     public static JSONObject build(String appVersion,
                                    String exportedAt,
@@ -59,11 +134,239 @@ public final class AppBackup {
         return root;
     }
 
-    /** 生成恢复前确认摘要。 */
-    public static String summarize(JSONObject root) {
-        if (root == null) return "";
-        int semesters = 0, courses = 0;
+    /**
+     * 恢复前完整校验备份内各个区块是否可正常反序列化；
+     * 任一关键结构损坏时抛出 JSONException，确保不会写出一半数据。
+     */
+    public static void validateBeforeRestore(JSONObject root) throws JSONException {
+        if (root == null) throw new JSONException("备份内容为空");
+        if (root.has("timetableArchive") && !root.isNull("timetableArchive")) {
+            JSONObject arch = root.optJSONObject("timetableArchive");
+            if (arch == null) throw new JSONException("课表归档格式损坏");
+            validateArchiveObject(arch);
+        }
+        if (root.has("schedule") && !root.isNull("schedule")) {
+            JSONObject sched = root.optJSONObject("schedule");
+            if (sched == null) throw new JSONException("上课时间配置格式损坏");
+            ScheduleSettings parsed = ScheduleSettings.fromJson(sched.toString());
+            if (parsed == null || parsed.sectionCount() <= 0) {
+                throw new JSONException("上课时间节次配置无效");
+            }
+        }
+        if (root.has("todos") && !root.isNull("todos")) {
+            JSONObject todos = root.optJSONObject("todos");
+            if (todos == null) throw new JSONException("作业待办格式损坏");
+            CourseTodo.fromJson(todos);
+        }
+        if (root.has("friends") && !root.isNull("friends")) {
+            if (root.optJSONArray("friends") == null) throw new JSONException("同学课表列表格式损坏");
+        }
+    }
+
+    /** 校验多学期课表归档对象：若存在 timetables，每一份学期必须可被 Timetable.fromJson 读取。 */
+    public static void validateArchiveObject(JSONObject arch) throws JSONException {
+        if (arch == null) throw new JSONException("课表归档为空");
+        if (arch.has("timetables") && !arch.isNull("timetables")) {
+            JSONArray tts = arch.optJSONArray("timetables");
+            if (tts == null) throw new JSONException("课表学期列表不是数组");
+            for (int i = 0; i < tts.length(); i++) {
+                JSONObject item = tts.optJSONObject(i);
+                if (item == null) throw new JSONException("第 " + (i + 1) + " 份学期课表格式无效");
+                Timetable.fromJson(item);
+            }
+        }
+    }
+
+    /** 提取 todos JSON 中所有合法被引用的作业附图文件名（自动去重并过滤路径穿越字符）。 */
+    public static Set<String> referencedPhotoNames(JSONObject todosJson) {
+        Set<String> out = new LinkedHashSet<>();
+        if (todosJson == null) return out;
+        JSONArray items = todosJson.optJSONArray("items");
+        if (items == null) return out;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            JSONArray photos = item.optJSONArray("photos");
+            if (photos == null) continue;
+            for (int j = 0; j < photos.length(); j++) {
+                String name = photos.optString(j, "").trim();
+                if (isSafePhotoFilename(name)) {
+                    out.add(name);
+                }
+            }
+        }
+        return out;
+    }
+
+    public static boolean isSafePhotoFilename(String name) {
+        return name != null && !name.isEmpty()
+                && !name.contains("/") && !name.contains("\\") && !name.contains("..");
+    }
+
+    /** 将备份 JSON 与作业附图打包为标准 ZIP 字节流。 */
+    public static void writeZipBundle(OutputStream out, JSONObject backupJson,
+                                      Map<String, byte[]> photos) throws IOException, JSONException {
+        try (ZipOutputStream zos = new ZipOutputStream(out)) {
+            zos.putNextEntry(new ZipEntry(ZIP_ENTRY_JSON));
+            zos.write(backupJson.toString(2).getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            if (photos != null) {
+                for (Map.Entry<String, byte[]> e : photos.entrySet()) {
+                    String name = e.getKey();
+                    byte[] data = e.getValue();
+                    if (!isSafePhotoFilename(name) || data == null || data.length == 0) continue;
+                    zos.putNextEntry(new ZipEntry(ZIP_PHOTOS_PREFIX + name));
+                    zos.write(data);
+                    zos.closeEntry();
+                }
+            }
+            zos.finish();
+        }
+    }
+
+    /** 检测原始字节流是否 ZIP 归档（PK\x03\x04）。 */
+    public static boolean isZipBytes(byte[] raw) {
+        return raw != null && raw.length >= 4
+                && raw[0] == 'P' && raw[1] == 'K' && raw[2] == 3 && raw[3] == 4;
+    }
+
+    /**
+     * 读取并校验备份包：自动识别新版 ZIP（含 backup.json + todo_photos/*）与旧版纯 JSON。
+     */
+    public static Bundle readBundle(byte[] rawBytes) throws IOException, JSONException {
+        if (rawBytes == null || rawBytes.length == 0) {
+            throw new JSONException("备份文件为空");
+        }
+        if (!isZipBytes(rawBytes)) {
+            String text = new String(rawBytes, StandardCharsets.UTF_8);
+            JSONObject json = parseAndValidate(text);
+            return new Bundle(json, Collections.emptyMap(), false);
+        }
+
+        String jsonText = null;
+        Map<String, byte[]> photos = new LinkedHashMap<>();
+        int totalPhotoBytes = 0;
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(rawBytes))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (entry.isDirectory() || name == null) {
+                    zis.closeEntry();
+                    continue;
+                }
+                if (ZIP_ENTRY_JSON.equals(name)) {
+                    jsonText = new String(readLimited(zis, 16 * 1024 * 1024), StandardCharsets.UTF_8);
+                } else if (name.startsWith(ZIP_PHOTOS_PREFIX)) {
+                    String fileName = name.substring(ZIP_PHOTOS_PREFIX.length());
+                    if (isSafePhotoFilename(fileName)) {
+                        byte[] img = readLimited(zis, MAX_PHOTO_BYTES);
+                        if (img.length > 0 && totalPhotoBytes + img.length <= MAX_TOTAL_PHOTO_BYTES) {
+                            photos.put(fileName, img);
+                            totalPhotoBytes += img.length;
+                        }
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+        if (jsonText == null) {
+            throw new JSONException("备份压缩包中缺少 backup.json");
+        }
+        JSONObject json = parseAndValidate(jsonText);
+        return new Bundle(json, photos, true);
+    }
+
+    /**
+     * 安全替换课表归档文件：先写入临时文件并备份原文件为 .bak，替换完成后重新读取校验每一份学期；
+     * 任一步骤失败自动回滚保留原归档文件，返回 false。
+     */
+    public static boolean replaceArchiveSafely(File target, byte[] newBytes,
+                                               ArchiveQuarantine.FileOps ops) {
+        return ArchiveQuarantine.replaceFileSafely(target, newBytes, file -> {
+            try {
+                byte[] readBack = ArchiveQuarantine.readAllBytes(file);
+                JSONObject obj = new JSONObject(new String(readBack, StandardCharsets.UTF_8));
+                validateArchiveObject(obj);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }, ops);
+    }
+
+    /** 生成恢复确认弹窗的「项目｜本机｜备份」三列差异列表，只列出备份文件中实际包含的项目。 */
+    public static List<CompareRow> buildComparison(LocalSnapshot local, Bundle backup) {
+        List<CompareRow> rows = new ArrayList<>();
+        if (backup == null || backup.json == null) return rows;
+        LocalSnapshot loc = local == null ? new LocalSnapshot(0, 0, 0, 0, 0, 0) : local;
+        JSONObject root = backup.json;
+
         JSONObject arch = root.optJSONObject("timetableArchive");
+        if (arch != null) {
+            int[] sc = countSemestersAndCourses(arch);
+            String locStr = loc.semesters + " 学期 · " + loc.courses + " 门";
+            String bakStr = sc[0] + " 学期 · " + sc[1] + " 门";
+            rows.add(new CompareRow("课表", locStr, bakStr, ""));
+        }
+
+        JSONObject todos = root.optJSONObject("todos");
+        if (todos != null) {
+            JSONArray arr = todos.optJSONArray("items");
+            int bakTodos = arr == null ? 0 : arr.length();
+            rows.add(new CompareRow("作业待办", loc.todos + " 条", bakTodos + " 条", ""));
+
+            Set<String> refPhotos = referencedPhotoNames(todos);
+            int bakPhotos = backup.todoPhotos.size();
+            if (!refPhotos.isEmpty() || bakPhotos > 0 || loc.todoPhotos > 0) {
+                String bakPhotoStr;
+                String note = "";
+                if (!backup.zipArchive && !refPhotos.isEmpty()) {
+                    bakPhotoStr = "未打包";
+                    note = "旧版 JSON 备份不含附图（待办引用了 " + refPhotos.size() + " 张照片），恢复后仅保留作业文字";
+                } else if (backup.zipArchive) {
+                    int matched = 0;
+                    for (String name : refPhotos) {
+                        if (backup.todoPhotos.containsKey(name)) matched++;
+                    }
+                    bakPhotoStr = matched + " 张";
+                    if (matched < refPhotos.size()) {
+                        note = "其中 " + (refPhotos.size() - matched) + " 张附图在原导出设备中已缺失";
+                    }
+                } else {
+                    bakPhotoStr = "0 张";
+                }
+                rows.add(new CompareRow("作业附图", loc.todoPhotos + " 张", bakPhotoStr, note));
+            }
+        }
+
+        JSONArray friends = root.optJSONArray("friends");
+        if (friends != null) {
+            rows.add(new CompareRow("同学课表", loc.friends + " 位", friends.length() + " 位", ""));
+        }
+
+        JSONObject sched = root.optJSONObject("schedule");
+        if (sched != null) {
+            int bakSecs = 0;
+            try {
+                bakSecs = ScheduleSettings.fromJson(sched.toString()).sectionCount();
+            } catch (Throwable ignored) {}
+            rows.add(new CompareRow("上课时间",
+                    loc.scheduleSections > 0 ? loc.scheduleSections + " 节" : "默认",
+                    bakSecs > 0 ? bakSecs + " 节" : "将覆盖", ""));
+        }
+
+        if (root.optJSONObject("prefs") != null) {
+            rows.add(new CompareRow("显示与偏好", "当前配置", "将覆盖", ""));
+        }
+
+        if (root.optJSONObject("fun") != null) {
+            rows.add(new CompareRow("小工具记录", "当前记录", "将覆盖", ""));
+        }
+        return rows;
+    }
+
+    public static int[] countSemestersAndCourses(JSONObject arch) {
+        int semesters = 0, courses = 0;
         if (arch != null) {
             JSONArray tts = arch.optJSONArray("timetables");
             if (tts != null) {
@@ -75,6 +378,13 @@ public final class AppBackup {
                 }
             }
         }
+        return new int[]{semesters, courses};
+    }
+
+    /** 生成纯文本恢复前确认摘要（保留兼容）。 */
+    public static String summarize(JSONObject root) {
+        if (root == null) return "";
+        int[] sc = countSemestersAndCourses(root.optJSONObject("timetableArchive"));
         JSONArray friends = root.optJSONArray("friends");
         int friendCount = friends == null ? 0 : friends.length();
         JSONObject todos = root.optJSONObject("todos");
@@ -86,11 +396,26 @@ public final class AppBackup {
         String at = root.optString("exportedAt", "");
         if (!at.isEmpty()) sb.append("\n导出时间：").append(at);
         sb.append("\n包含内容：");
-        sb.append(semesters).append(" 个学期（共 ").append(courses).append(" 门课）");
+        sb.append(sc[0]).append(" 个学期（共 ").append(sc[1]).append(" 门课）");
         sb.append("、").append(friendCount).append(" 位同学");
         sb.append("、").append(todoCount).append(" 条作业待办");
         sb.append("，以及上课时间、显示偏好与地点隐藏词组。");
         sb.append("\n\n不会包含门户账号密码；恢复后将覆盖当前本机课表与设置。");
         return sb.toString();
+    }
+
+    private static byte[] readLimited(ZipInputStream zis, int maxBytes) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        int total = 0;
+        while ((n = zis.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) {
+                throw new IOException("备份条目体积超出限制");
+            }
+            bos.write(buf, 0, n);
+        }
+        return bos.toByteArray();
     }
 }

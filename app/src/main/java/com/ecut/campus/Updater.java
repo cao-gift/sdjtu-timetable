@@ -322,7 +322,7 @@ public final class Updater {
             c.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
-            android.widget.Toast.makeText(c, "没有可以打开链接的应用", android.widget.Toast.LENGTH_SHORT).show();
+            GaugeNotice.show(c, "没有可以打开链接的应用");
         }
     }
 }

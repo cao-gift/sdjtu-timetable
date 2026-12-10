@@ -17,7 +17,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
@@ -50,12 +49,13 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     private long syncedAt;
     private String notice = "", term = "";
     private String selectedPeriodFilter = "";
+    private int targetStartSec = 0, targetEndSec = 0;
     private int planStatusFilter = SdjtuStudyPlanRenderer.STATUS_ALL;
     private boolean freeOnly = true;
     private boolean needsLogin, awaitingLogin, allowLoginPrompt, failed;
     private boolean canLocate;
 
-    private Button locateButton, syncButton;
+    private Button locateButton, syncButton, exportButton;
     private SessionBanner banner;
     private EditText search;
     private TextView message, tally, filterToggleBtn;
@@ -78,6 +78,10 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         EdgeToEdge.applyContent(this, true);
         ((TextView) findViewById(R.id.study_title)).setText(feature.title);
         findViewById(R.id.study_back).setOnClickListener(v -> finish());
+        exportButton = findViewById(R.id.study_export);
+        if (exportButton != null) {
+            exportButton.setOnClickListener(v -> exportPlan());
+        }
         syncButton = findViewById(R.id.study_sync);
         syncButton.setOnClickListener(v -> {
             if (rooms()) openRoomConditionPicker();
@@ -98,6 +102,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
 
         if (saved != null) {
             selectedPeriodFilter = saved.getString("selectedPeriodFilter", "");
+            targetStartSec = saved.getInt("targetStartSec", 0);
+            targetEndSec = saved.getInt("targetEndSec", 0);
             planStatusFilter = saved.getInt("planStatusFilter", SdjtuStudyPlanRenderer.STATUS_ALL);
             freeOnly = saved.getBoolean("freeOnly", true);
             term = saved.getString("term", "");
@@ -136,7 +142,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         if (sync != null || awaitingLogin) return;
         JSONObject cachedOptions = choiceData != null ? choiceData : data;
         JSONObject cond = cachedOptions == null ? null : cachedOptions.optJSONObject("roomConditions");
-        if (cond != null && cond.optJSONArray("campuses") != null && cond.optJSONArray("campuses").length() > 0) {
+        if (cond != null && cond.optJSONArray("campuses") != null && cond.optJSONArray("campuses").length() > 0
+                && cond.optJSONArray("buildings") != null && cond.optJSONArray("buildings").length() > 0) {
             chooseRooms(cachedOptions);
         } else {
             put(request, "roomAction", "options");
@@ -310,7 +317,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         } else {
             notice = autoLogin ? "正在自动登录并同步培养方案…" : "正在同步培养方案…";
         }
-        Toast.makeText(this, notice, Toast.LENGTH_SHORT).show();
+        GaugeNotice.show(this, notice);
         needsLogin = false;
         sync = SdjtuStudySync.start(this, findViewById(R.id.study_sync_host), feature, request,
                 new SdjtuStudySync.Callback() {
@@ -334,10 +341,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                     for (int i = 0; i < total; i++) {
                         if ("free".equals(SdjtuStudyFormat.effectiveState(list.optJSONObject(i), ""))) freeCount++;
                     }
-                    Toast.makeText(SdjtuStudyActivity.this,
-                            total > 0 ? "空教室查询完毕：" + freeCount + "/" + total + " 间有空闲"
-                                    : "空教室查询完毕：当前条件暂无教室记录",
-                            Toast.LENGTH_SHORT).show();
+                    GaugeNotice.show(SdjtuStudyActivity.this, total > 0 ? "空教室查询完毕：" + freeCount + "/" + total + " 间有空闲"
+                                    : "空教室查询完毕：当前条件暂无教室记录");
                 } else {
                     if (SdjtuStudyStore.save(SdjtuStudyActivity.this, feature, result, completedAt)) {
                         data = result;
@@ -349,8 +354,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                         notice = "";
                         JSONArray courses = result.optJSONArray("courses");
                         int count = courses == null ? 0 : courses.length();
-                        Toast.makeText(SdjtuStudyActivity.this,
-                                "培养方案已更新：" + count + " 门课程", Toast.LENGTH_SHORT).show();
+                        GaugeNotice.show(SdjtuStudyActivity.this, "培养方案已更新：" + count + " 门课程");
                     } else {
                         notice = "本次培养方案保存失败，请重试。";
                     }
@@ -472,14 +476,77 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                 });
     }
 
+    private void exportPlan() {
+        if (rooms() || data == null) return;
+        JSONArray courses = data.optJSONArray("courses");
+        if (courses == null || courses.length() == 0) {
+            GaugeNotice.show(this, "暂无培养方案可导出");
+            return;
+        }
+        String needle = search == null ? "" : search.getText().toString().trim();
+        boolean hasFilter = !term.isEmpty() || planStatusFilter != SdjtuStudyPlanRenderer.STATUS_ALL || !needle.isEmpty();
+        if (!hasFilter) {
+            sharePlanXlsx("", com.ecut.campus.data.PlanExporter.STATUS_ALL, "", false);
+            return;
+        }
+        String scope = com.ecut.campus.data.PlanExporter.scopeLabel(term, planStatusFilter, needle);
+        String[] items = {
+                "导出全部培养方案（Excel .xlsx）",
+                "仅导出当前筛选：" + scope + "（.xlsx）"
+        };
+        GaugeDialog.pickList(this, "EXPORT · 培养方案", "导出培养方案", items, -1, which -> {
+            if (which == 0) {
+                sharePlanXlsx("", com.ecut.campus.data.PlanExporter.STATUS_ALL, "", false);
+            } else {
+                sharePlanXlsx(term, planStatusFilter, needle, true);
+            }
+        });
+    }
+
+    private void sharePlanXlsx(String termFilter, int statusFilter, String needle, boolean filtered) {
+        com.ecut.campus.data.PlanProgress progress = com.ecut.campus.data.PlanProgress.index(
+                com.ecut.campus.data.GradesStore.load(this),
+                com.ecut.campus.data.TimetableStore.load(this));
+        String nowText = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                .format(new java.util.Date());
+        String dateStamp = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US)
+                .format(new java.util.Date());
+        byte[] xlsx = com.ecut.campus.data.PlanExporter.toXlsx(
+                data, progress, termFilter, statusFilter, needle, nowText);
+        if (xlsx.length == 0) {
+            GaugeNotice.show(this, "当前范围内暂无课程可导出");
+            return;
+        }
+        String planName = data.optString("planChoice").trim();
+        String scope = com.ecut.campus.data.PlanExporter.scopeLabel(termFilter, statusFilter, needle);
+        String subject = (planName.isEmpty() ? "培养方案" : planName) + " · " + scope;
+        try {
+            String fileName = com.ecut.campus.data.PlanExporter.suggestedFileName(filtered, dateStamp);
+            java.io.File out = ShareFiles.exportFile(this, fileName);
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                fos.write(xlsx);
+            }
+            ShareFiles.send(this, out, com.ecut.campus.data.PlanExporter.MIME_XLSX, subject, "分享培养方案（Excel）");
+        } catch (Exception e) {
+            GaugeNotice.showLong(this, "导出失败：" + e.getMessage());
+        }
+    }
+
     private void render() {
         boolean busy = sync != null;
         if (rooms()) {
             syncButton.setVisibility(View.GONE);
+            if (exportButton != null) exportButton.setVisibility(View.GONE);
         } else {
             syncButton.setVisibility(View.VISIBLE);
             syncButton.setEnabled(!busy && !awaitingLogin);
-            syncButton.setText(busy ? "同步中…" : "↻ 同步");
+            syncButton.setText(busy ? "同步中…" : "同步");
+            if (exportButton != null) {
+                JSONArray planCourses = data == null ? null : data.optJSONArray("courses");
+                boolean hasPlan = planCourses != null && planCourses.length() > 0;
+                exportButton.setVisibility(hasPlan ? View.VISIBLE : View.GONE);
+                exportButton.setEnabled(!busy);
+            }
         }
 
         String status = (busy || data != null) ? notice : "";
@@ -489,7 +556,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         banner.update(needsLogin, busy, !awaitingLogin);
 
         if (rooms()) {
-            roomsRenderer.renderHeroCard(heroCard, data, request, syncedAt, actualCurrentWeek(), busy, awaitingLogin,
+            roomsRenderer.renderHeroCard(heroCard, data, request, syncedAt, actualCurrentWeek(),
+                    targetStartSec, targetEndSec, busy, awaitingLogin,
                     () -> {
                         if (!"query".equals(request.optString("roomAction"))) put(request, "roomAction", "query");
                         startSync();
@@ -497,10 +565,15 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                     this::openRoomConditionPicker);
             termBarBox.setVisibility(View.GONE);
             if (planStatusBarBox != null) planStatusBarBox.setVisibility(View.GONE);
-            selectedPeriodFilter = roomsRenderer.renderPeriodBar(periodBarBox, data, selectedPeriodFilter, val -> {
-                selectedPeriodFilter = val;
-                render();
-            });
+            selectedPeriodFilter = roomsRenderer.renderPeriodBar(periodBarBox, data,
+                    selectedPeriodFilter, targetStartSec, targetEndSec,
+                    val -> {
+                        targetStartSec = 0;
+                        targetEndSec = 0;
+                        selectedPeriodFilter = val;
+                        render();
+                    },
+                    this::pickTargetSectionRange);
         } else {
             planRenderer.renderHeroCard(heroCard, data, choiceData, syncedAt, this::choosePlan);
             periodBarBox.setVisibility(View.GONE);
@@ -555,14 +628,73 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         }
     }
 
+    private void pickTargetSectionRange() {
+        int maxSec = Math.max(10, ScheduleSettingsStore.load(this).sectionCount());
+        String[] presets = {
+                "不限时段（恢复默认推荐）",
+                "上午连空（第 1–4 节）",
+                "下午连空（第 5–8 节）",
+                "晚间自习（第 9–10 节）",
+                "下午到晚间（第 5–10 节）",
+                "自定义起止节次…"
+        };
+        GaugeDialog.pickList(this, "STUDY RANGE · 目标时段", "按目标时段找自习室", presets, -1, which -> {
+            if (which == 0) {
+                targetStartSec = 0;
+                targetEndSec = 0;
+                render();
+            } else if (which == 1) {
+                applyTargetRange(1, Math.min(4, maxSec));
+            } else if (which == 2) {
+                applyTargetRange(5, Math.min(8, maxSec));
+            } else if (which == 3) {
+                applyTargetRange(9, Math.min(10, maxSec));
+            } else if (which == 4) {
+                applyTargetRange(5, Math.min(10, maxSec));
+            } else {
+                pickCustomStartSection(maxSec);
+            }
+        });
+    }
+
+    private void pickCustomStartSection(int maxSec) {
+        String[] starts = new String[maxSec];
+        for (int i = 0; i < maxSec; i++) starts[i] = "从第 " + (i + 1) + " 节起";
+        int curStart = targetStartSec > 0 ? Math.min(maxSec, targetStartSec) - 1 : 0;
+        GaugeDialog.pickList(this, "STEP 1/2 · 起始节次", "选择开始节次", starts, curStart, sIdx -> {
+            int start = sIdx + 1;
+            int count = maxSec - start + 1;
+            String[] ends = new String[count];
+            for (int j = 0; j < count; j++) {
+                int end = start + j;
+                ends[j] = "到第 " + end + " 节（连空 " + (end - start + 1) + " 节）";
+            }
+            int curEnd = targetEndSec >= start ? Math.min(maxSec, targetEndSec) - start : Math.min(count - 1, 3);
+            GaugeDialog.pickList(this, "STEP 2/2 · 结束节次", "第 " + start + " 节起，坐到第几节？", ends, curEnd, eIdx -> {
+                applyTargetRange(start, start + eIdx);
+            });
+        });
+    }
+
+    private void applyTargetRange(int start, int end) {
+        targetStartSec = start;
+        targetEndSec = Math.max(start, end);
+        selectedPeriodFilter = "";
+        render();
+    }
+
     private void renderRows() {
         if (tally == null) return;
         String needle = search.getText().toString().trim().toLowerCase(Locale.ROOT);
         if (rooms()) {
+            boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
+            if (filterToggleBtn != null) {
+                filterToggleBtn.setVisibility(rangeActive ? View.GONE : View.VISIBLE);
+            }
             roomsRenderer.styleFreeOnlyButton(filterToggleBtn, freeOnly);
             int nowMin = ClassPlans.nowMinutes(System.currentTimeMillis());
             SdjtuStudyRoomsRenderer.RowsResult res = roomsRenderer.buildRows(
-                    data, needle, selectedPeriodFilter, freeOnly,
+                    data, needle, selectedPeriodFilter, targetStartSec, targetEndSec, freeOnly,
                     actualCurrentWeek(), WeekMath.todayDayOfWeek(), nowMin,
                     ScheduleSettingsStore.load(this));
             tally.setText(res.tallyText);
@@ -628,7 +760,9 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         @Override public View getView(int position, View recycled, ViewGroup parent) {
             Item item = getItem(position);
             if (item.type == Item.TYPE_GROUP) return planRenderer.bindGroupRow(item, recycled);
-            if (item.type == Item.TYPE_ROOM) return roomsRenderer.bindRoomCard(item, selectedPeriodFilter);
+            if (item.type == Item.TYPE_ROOM) {
+                return roomsRenderer.bindRoomCard(item, selectedPeriodFilter, targetStartSec, targetEndSec);
+            }
             return planRenderer.bindCourseCard(item, recycled);
         }
     }
@@ -676,6 +810,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("selectedPeriodFilter", selectedPeriodFilter);
+        out.putInt("targetStartSec", targetStartSec);
+        out.putInt("targetEndSec", targetEndSec);
         out.putInt("planStatusFilter", planStatusFilter);
         out.putBoolean("freeOnly", freeOnly);
         out.putString("term", term);
