@@ -273,7 +273,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     emptyAction.setText("重新同步");
                 } else {
                     emptyTitle.setText("暂无本地考试安排");
-                    emptySub.setText("点「同步」查看本学期考试时间、考场与座位。");
+                    emptySub.setText("点「同步」查看本学期考试时间、考场、座位号与监考老师。");
                     emptyAction.setText("同步考试安排");
                 }
                 emptyAction.setEnabled(!awaitingLogin);
@@ -356,6 +356,21 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         }
     }
 
+    private static final class ExamRowHolder {
+        final TimelineRail rail;
+        final TextView nameTv, cdTv, timeTv, locationTv, invigilatorTv;
+
+        ExamRowHolder(TimelineRail rail, TextView nameTv, TextView cdTv,
+                      TextView timeTv, TextView locationTv, TextView invigilatorTv) {
+            this.rail = rail;
+            this.nameTv = nameTv;
+            this.cdTv = cdTv;
+            this.timeTv = timeTv;
+            this.locationTv = locationTv;
+            this.invigilatorTv = invigilatorTv;
+        }
+    }
+
     private final class Exams extends BaseAdapter {
         List<ExamCountdown.Entry> entries = Collections.emptyList();
         long now;
@@ -368,6 +383,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
 
         @Override public View getView(int i, View recycled, ViewGroup parent) {
             LinearLayout row = (LinearLayout) recycled;
+            ExamRowHolder h;
             if (row == null) {
                 row = new LinearLayout(SdjtuExamActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -397,7 +413,13 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 TextView time = Ui.text(SdjtuExamActivity.this, body, "", 13.5f, G.INK);
                 time.setTypeface(Typeface.MONOSPACE);
                 time.setPadding(0, dp(4), 0, 0);
-                Ui.text(SdjtuExamActivity.this, body, "", 13f, G.SUB);
+
+                TextView location = Ui.text(SdjtuExamActivity.this, body, "", 13f, G.SUB);
+                location.setPadding(0, dp(2), 0, 0);
+
+                TextView invigilator = Ui.text(SdjtuExamActivity.this, body, "", 12.5f, G.SUB);
+                invigilator.setPadding(0, dp(2), 0, 0);
+                invigilator.setLineSpacing(0f, 1.25f);
 
                 View line = new View(SdjtuExamActivity.this);
                 line.setBackgroundColor(G.LINE);
@@ -406,40 +428,46 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 body.addView(line, lp);
 
                 row.addView(body, new LinearLayout.LayoutParams(0, -2, 1f));
+                h = new ExamRowHolder(rail, nameTv, cdTv, time, location, invigilator);
+                row.setTag(h);
+            } else {
+                h = (ExamRowHolder) row.getTag();
             }
             ExamCountdown.Entry entry = getItem(i);
             String cd = ExamCountdown.countdownLabel(entry, now);
             boolean muted = "已结束".equals(cd) || "待公布".equals(cd);
             boolean nearest = (i == nearestIdx);
 
-            TimelineRail rail = (TimelineRail) row.getChildAt(0);
-            rail.first = (i == 0);
-            rail.last = (i == entries.size() - 1);
-            rail.nearest = nearest;
-            rail.muted = muted;
-            rail.invalidate();
+            h.rail.first = (i == 0);
+            h.rail.last = (i == entries.size() - 1);
+            h.rail.nearest = nearest;
+            h.rail.muted = muted;
+            h.rail.invalidate();
 
-            LinearLayout body = (LinearLayout) row.getChildAt(1);
-            LinearLayout top = (LinearLayout) body.getChildAt(0);
-            TextView nameTv = (TextView) top.getChildAt(0);
-            nameTv.setText(entry.name);
-            nameTv.setTextColor(muted ? G.MUTE : G.INK);
+            h.nameTv.setText(entry.name);
+            h.nameTv.setTextColor(muted ? G.MUTE : G.INK);
 
-            TextView cdTv = (TextView) top.getChildAt(1);
-            cdTv.setText(cd);
+            h.cdTv.setText(cd);
             // 仅最近一场未考使用朱砂色（确保整屏朱砂 ≤ 2 处）
-            cdTv.setTextColor(muted ? G.MUTE : (nearest ? G.alarm() : G.INK));
+            h.cdTv.setTextColor(muted ? G.MUTE : (nearest ? G.alarm() : G.INK));
 
-            TextView timeTv = (TextView) body.getChildAt(1);
-            timeTv.setText(entry.timeRaw.isEmpty() ? "考试时间待公布" : entry.timeRaw);
-            timeTv.setTextColor(muted ? G.MUTE : G.INK);
+            h.timeTv.setText(entry.timeRaw.isEmpty() ? "考试时间待公布" : entry.timeRaw);
+            h.timeTv.setTextColor(muted ? G.MUTE : G.INK);
 
             String detail = entry.room.isEmpty() ? "" : "考场 " + entry.room;
-            if (!entry.seat.isEmpty()) detail += (detail.isEmpty() ? "" : "  ·  ") + "座位 " + entry.seat;
-            TextView location = (TextView) body.getChildAt(2);
-            location.setText(detail);
-            location.setTextColor(muted ? G.MUTE : G.SUB);
-            location.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+            if (!entry.seat.isEmpty()) detail += (detail.isEmpty() ? "" : "  ·  ") + "座位号 " + entry.seat;
+            h.locationTv.setText(detail);
+            h.locationTv.setTextColor(muted ? G.MUTE : G.SUB);
+            h.locationTv.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+
+            if (!entry.invigilator.isEmpty()) {
+                h.invigilatorTv.setText("监考老师 " + entry.invigilator);
+                h.invigilatorTv.setTextColor(muted ? G.MUTE : G.SUB);
+                h.invigilatorTv.setVisibility(View.VISIBLE);
+            } else {
+                h.invigilatorTv.setText("");
+                h.invigilatorTv.setVisibility(View.GONE);
+            }
             return row;
         }
     }

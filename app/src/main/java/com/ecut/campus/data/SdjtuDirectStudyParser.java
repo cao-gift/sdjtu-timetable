@@ -534,6 +534,9 @@ public final class SdjtuDirectStudyParser {
     private static final Pattern EXAM_COL_END = Pattern.compile("^(?:考试)?结束时间$");
     private static final Pattern EXAM_COL_ROOM = Pattern.compile("^(?:考试地点|考场地点|考试教室|教室(?:名称)?|考试场地|场地名称|考场(?:名称)?|地点)$");
     private static final Pattern EXAM_COL_SEAT = Pattern.compile("^(?:座位号(?:码)?|座位|座次号?|考位号|考试座位号)$");
+    private static final Pattern EXAM_COL_INVIGILATOR = Pattern.compile("^(?:监考老师|监考教师|监考人员|监考人|监考)$");
+    private static final Pattern EXAM_PLACEHOLDER = Pattern.compile("^(?:[-—–－]+|无|暂无|null|undefined)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXAM_CLOCK_DASH = Pattern.compile("(\\d:\\d\\d)\\s*([-–—~～])\\s*(\\d)");
 
     /** 解析考试安排结果页 HTML（含空表判定与下一页链接提取）。 */
     public static ExamPageResult parseExamResult(String html, String pageUrl) {
@@ -557,6 +560,7 @@ public final class SdjtuDirectStudyParser {
                     else if (EXAM_COL_END.matcher(k).matches()) map.put("end", c);
                     else if (EXAM_COL_ROOM.matcher(k).matches()) map.put("room", c);
                     else if (EXAM_COL_SEAT.matcher(k).matches()) map.put("seat", c);
+                    else if (EXAM_COL_INVIGILATOR.matcher(k).matches()) map.put("invigilator", c);
                 }
                 if (map.containsKey("name") && map.size() >= 2) {
                     cols = map;
@@ -577,21 +581,22 @@ public final class SdjtuDirectStudyParser {
                 if (cells.size() <= 1) continue;
                 String name = readExamCell(cells, cols.get("name"));
                 if (name.isEmpty() || EXAM_COL_NAME.matcher(compact(name)).matches()) continue;
-                String time = readExamCell(cells, cols.get("time"));
+                String time = cleanExamTime(readExamCell(cells, cols.get("time")));
                 if (time.isEmpty()) {
-                    String s = readExamCell(cells, cols.get("start"));
-                    String e = readExamCell(cells, cols.get("end"));
+                    String s = cleanExamTime(readExamCell(cells, cols.get("start")));
+                    String e = cleanExamTime(readExamCell(cells, cols.get("end")));
                     if (!s.isEmpty() && !e.isEmpty()) time = s + "–" + e;
                     else time = !s.isEmpty() ? s : e;
                 }
-                String date = readExamCell(cells, cols.get("date"));
-                if (!date.isEmpty() && !time.contains(date)) time = clean(date + " " + time);
+                String date = cleanExamOptional(readExamCell(cells, cols.get("date")));
+                if (!date.isEmpty() && !time.contains(date)) time = cleanExamTime(date + " " + time);
                 try {
                     JSONObject item = new JSONObject().put("name", name);
-                    putIfNonEmpty(item, "code", readExamCell(cells, cols.get("code")));
+                    putIfNonEmpty(item, "code", cleanExamOptional(readExamCell(cells, cols.get("code"))));
                     putIfNonEmpty(item, "time", time);
-                    putIfNonEmpty(item, "room", readExamCell(cells, cols.get("room")));
-                    putIfNonEmpty(item, "seat", readExamCell(cells, cols.get("seat")));
+                    putIfNonEmpty(item, "room", cleanExamOptional(readExamCell(cells, cols.get("room"))));
+                    putIfNonEmpty(item, "seat", cleanExamOptional(readExamCell(cells, cols.get("seat"))));
+                    putIfNonEmpty(item, "invigilator", cleanExamInvigilator(readExamCell(cells, cols.get("invigilator"))));
                     out.exams.put(item);
                 } catch (JSONException ignored) {}
             }
@@ -623,6 +628,24 @@ public final class SdjtuDirectStudyParser {
         if (col == null || col < 0 || col >= cells.size()) return "";
         RawCell c = cells.get(col);
         return c.colSpan == 1 ? clean(c.text) : "";
+    }
+
+    private static String cleanExamOptional(String raw) {
+        String v = clean(raw);
+        return EXAM_PLACEHOLDER.matcher(v).matches() ? "" : v;
+    }
+
+    private static String cleanExamTime(String raw) {
+        String v = cleanExamOptional(raw);
+        return v.isEmpty() ? "" : EXAM_CLOCK_DASH.matcher(v).replaceAll("$1$2$3");
+    }
+
+    private static String cleanExamInvigilator(String raw) {
+        String v = cleanExamOptional(raw);
+        if (v.isEmpty()) return "";
+        return v.replaceAll("\\s*[,，;；]\\s*", ", ")
+                .replaceAll("^,\\s*|,\\s*$", "")
+                .trim();
     }
 
     // ========================== 4. 查空教室（ROOMS） ==========================

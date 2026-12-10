@@ -77,16 +77,43 @@ public class SdjtuDirectStudyParserTest {
         String scripted = finalHtml.replace("action=\"/jsxsd/xsks/final_result\"", "action=\"javascript:void(0)\"");
         assertNull(SdjtuDirectStudyParser.parseExamForm(scripted, BASE + "xsks/xsksap_list", false, ""));
 
-        String resultHtml = "<table id='dataList'><tr><th>课程编号</th><th>课程名称</th><th>考试时间</th><th>考试地点</th><th>座位号</th></tr>"
-                + "<tr><td>DEMO1</td><td>高等数学</td><td>2031-12-24 09:00-11:00</td><td>示例楼101</td><td>09</td></tr></table>"
+        String resultHtml = "<table id='dataList'><tr><th>序号</th><th>校区</th><th>考试场次</th><th>课程编号</th><th>课程名称</th><th>授课教师</th><th>考试时间</th><th>考场</th><th>座位号</th><th>准考证号</th><th>备注</th><th>操作</th></tr>"
+                + "<tr><td>1</td><td>无影山</td><td>1</td><td>DEMO1</td><td>高等数学</td><td>老师A</td><td>2031-12-24 09:00-11:00</td><td>示例楼101</td><td>09</td><td></td><td></td><td></td></tr>"
+                + "<tr><td>2</td><td>无影山</td><td>2</td><td>&nbsp;</td><td>线性代数</td><td>老师B</td><td></td><td>-</td><td>&nbsp;</td><td></td><td></td><td></td></tr></table>"
                 + "<a href='/jsxsd/xsks/next'>下一页</a>";
         SdjtuDirectStudyParser.ExamPageResult parsed =
                 SdjtuDirectStudyParser.parseExamResult(resultHtml, BASE + "xsks/final_result");
         assertTrue(parsed.valid);
-        assertEquals(1, parsed.exams.length());
-        assertEquals("高等数学", parsed.exams.getJSONObject(0).getString("name"));
-        assertEquals("09", parsed.exams.getJSONObject(0).getString("seat"));
+        assertEquals(2, parsed.exams.length());
+        JSONObject first = parsed.exams.getJSONObject(0);
+        assertEquals("高等数学", first.getString("name"));
+        assertEquals("09", first.getString("seat"));
+        assertFalse("授课教师不应识别为监考老师", first.has("invigilator"));
+        JSONObject second = parsed.exams.getJSONObject(1);
+        assertEquals("线性代数", second.getString("name"));
+        assertFalse(second.has("code"));
+        assertFalse(second.has("time"));
+        assertFalse(second.has("room"));
+        assertFalse(second.has("seat"));
         assertEquals(BASE + "xsks/next", parsed.nextPageUrl);
+
+        String earlyResultHtml = "<table id='dataList'><tr><th>学年学期</th><th>课程编号</th><th>课程名称</th><th>考试周次</th><th>考试星期</th><th>考试节次</th><th>监考老师</th><th>考试教室</th><th>考试时间</th><th>考试类型</th></tr>"
+                + "<tr><td>2031-2032-1</td><td>110632A</td><td>艺术导论</td><td>10</td><td>2</td><td>03-04</td><td>老师甲,老师乙</td><td>1A109</td><td>2031-05-12 10:15-<br>11:45</td><td>提前期末考试</td></tr>"
+                + "<tr><td>2031-2032-1</td><td>330001X</td><td>外语口语（4）</td><td>18</td><td>2</td><td>01-04</td><td>ALEXANDER<br>IVANOV,ELENA<br>PETROVA</td><td>2C203</td><td>2031-07-07 08:30-11:45</td><td>提前期末考试</td></tr>"
+                + "<tr><td>2031-2032-1</td><td>330002X</td><td>选修课</td><td>19</td><td>3</td><td>05-06</td><td>&nbsp;</td><td></td><td></td><td>提前期末考试</td></tr></table>";
+        SdjtuDirectStudyParser.ExamPageResult earlyParsed =
+                SdjtuDirectStudyParser.parseExamResult(earlyResultHtml, BASE + "xsks/early_result");
+        assertTrue(earlyParsed.valid);
+        assertEquals(3, earlyParsed.exams.length());
+        assertEquals("老师甲, 老师乙", earlyParsed.exams.getJSONObject(0).getString("invigilator"));
+        assertEquals("2031-05-12 10:15-11:45", earlyParsed.exams.getJSONObject(0).getString("time"));
+        assertEquals("ALEXANDER IVANOV, ELENA PETROVA", earlyParsed.exams.getJSONObject(1).getString("invigilator"));
+        assertEquals("2C203", earlyParsed.exams.getJSONObject(1).getString("room"));
+        assertFalse(earlyParsed.exams.getJSONObject(1).has("seat"));
+        assertEquals("选修课", earlyParsed.exams.getJSONObject(2).getString("name"));
+        assertFalse(earlyParsed.exams.getJSONObject(2).has("invigilator"));
+        assertFalse(earlyParsed.exams.getJSONObject(2).has("room"));
+        assertFalse(earlyParsed.exams.getJSONObject(2).has("time"));
     }
 
     @Test

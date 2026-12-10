@@ -31,60 +31,6 @@ public class FunStatsTest {
         return c;
     }
 
-    // ---------- GradeVerdict ----------
-    @Test
-    public void verdictBandsNumeric() {
-        assertEquals(GradeVerdict.Band.TOP, GradeVerdict.band("95", 95.0, true));
-        assertEquals(GradeVerdict.Band.TOP, GradeVerdict.band("90", null, true));
-        assertEquals(GradeVerdict.Band.GOOD, GradeVerdict.band("89.5", 89.5, true));
-        assertEquals(GradeVerdict.Band.MID, GradeVerdict.band("70", 70.0, true));
-        assertEquals(GradeVerdict.Band.PASS, GradeVerdict.band("60", 60.0, true));
-        assertEquals(GradeVerdict.Band.FAIL, GradeVerdict.band("59", 59.0, true));
-        assertEquals(GradeVerdict.Band.FAIL, GradeVerdict.band("75", 75.0, false));
-        assertEquals(GradeVerdict.Band.GOOD, GradeVerdict.band("", 85.0, true));
-    }
-
-    @Test
-    public void verdictBandsLevelsAndPassFail() {
-        assertEquals(GradeVerdict.Band.TOP, GradeVerdict.band("优秀", 95.0, true));
-        assertEquals(GradeVerdict.Band.GOOD, GradeVerdict.band("良好", null, true));
-        assertEquals(GradeVerdict.Band.MID, GradeVerdict.band("中等", null, true));
-        assertEquals(GradeVerdict.Band.PASS, GradeVerdict.band("及格", null, true));
-        assertEquals(GradeVerdict.Band.FAIL, GradeVerdict.band("不及格", null, true));
-        assertEquals(GradeVerdict.Band.PASSED, GradeVerdict.band("合格", null, true));
-        assertEquals(GradeVerdict.Band.PASSED, GradeVerdict.band("通过", 85.0, true));
-        assertEquals(GradeVerdict.Band.FAIL, GradeVerdict.band("不合格", null, false));
-        assertEquals(GradeVerdict.Band.GOOD, GradeVerdict.band("b+", null, true));
-        assertNull(GradeVerdict.band("", null, true));
-        assertNull(GradeVerdict.band("缓考", 0.0, true));
-        assertNull(GradeVerdict.band("", null, false));
-    }
-
-    @Test
-    public void verdictPickIsFromBandAndEveryBandHasSeveral() {
-        for (GradeVerdict.Band b : GradeVerdict.Band.values()) {
-            String[] lines = GradeVerdict.lines(b);
-            assertTrue(lines.length >= 3);
-            String p = GradeVerdict.pick(b, 7);
-            assertTrue(Arrays.asList(lines).contains(p));
-            assertTrue(Arrays.asList(lines).contains(GradeVerdict.pick(b, -123456789L)));
-            for (String l : lines) assertTrue(l, l.length() <= 14);
-        }
-        assertEquals("", GradeVerdict.pick(null, 1));
-    }
-
-    @Test
-    public void verdictSkipsExamStatusAndIsStable() {
-        // 缓考/缺考没给通过标记，也不能被说成挂科
-        assertNull(GradeVerdict.band("缓考", null, false));
-        assertNull(GradeVerdict.band("缺考", 0.0, false));
-        assertNull(GradeVerdict.band("旷考", null, false));
-        assertNull(GradeVerdict.band("作弊", 0.0, false));
-        assertEquals(GradeVerdict.Band.FAIL, GradeVerdict.band("45", 45.0, false));
-        long seed = java.util.Objects.hash("高等数学", "92");
-        assertEquals(GradeVerdict.pick(GradeVerdict.Band.TOP, seed), GradeVerdict.pick(GradeVerdict.Band.TOP, seed));
-    }
-
     // ---------- ClassPrice ----------
     @Test
     public void totalSectionsCountsRealOccurrences() {

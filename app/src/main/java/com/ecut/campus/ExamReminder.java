@@ -62,7 +62,11 @@ public final class ExamReminder {
         }
         if (!next.entry.seat.isEmpty()) {
             if (body.length() > 0) body.append(" · ");
-            body.append("座位 ").append(next.entry.seat);
+            body.append("座位号 ").append(next.entry.seat);
+        }
+        if (!next.entry.invigilator.isEmpty()) {
+            if (body.length() > 0) body.append(" · ");
+            body.append("监考 ").append(next.entry.invigilator);
         }
         i.putExtra(EX_TEXT, body.toString());
         long fire = Math.max(now + 2_000L, next.fireAtMillis);

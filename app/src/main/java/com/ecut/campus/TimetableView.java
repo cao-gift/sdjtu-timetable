@@ -775,7 +775,9 @@ public class TimetableView extends View {
             int enMin = ex.endMin > stMin ? ex.endMin : Math.min(23 * 60 + 55, stMin + 120);
             s.timeStart = Timetable.Session.formatHm(stMin);
             s.timeEnd = Timetable.Session.formatHm(enMin);
-            s.location = ex.room + (ex.seat.isEmpty() ? "" : " · 座" + ex.seat);
+            s.location = ex.room.isEmpty()
+                    ? (ex.seat.isEmpty() ? "" : "座" + ex.seat)
+                    : (ex.room + (ex.seat.isEmpty() ? "" : " · 座" + ex.seat));
             float[] pos = position(s);
             float left = timeColWidth + (day - 1) * colWidth + padH;
             float right = left + colWidth - padH * 2;

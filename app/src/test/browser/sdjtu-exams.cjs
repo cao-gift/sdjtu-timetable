@@ -132,6 +132,41 @@ async function scenario(browser, kind, options = {}) {
         assert.equal(empty.posts().length,1);
         await empty.page.close();
 
+        // Early exam with English invigilator, Chinese invigilators, and empty optional fields.
+        const earlyInvigilatorTable = '<table id="dataList">' +
+            '<tr><th>学年学期</th><th>课程编号</th><th>课程名称</th><th>考试周次</th><th>考试星期</th><th>考试节次</th><th>监考老师</th><th>考试教室</th><th>考试时间</th><th>考试类型</th></tr>' +
+            '<tr><td>2031-2032-1</td><td>330001X</td><td>外语口语（4）</td><td>18</td><td>2</td><td>01-04</td><td>ALEXANDER<br>IVANOV,ELENA<br>PETROVA</td><td>2C203</td><td>2031-07-07 08:30-<br>11:45</td><td>提前期末考试</td></tr>' +
+            '<tr><td>2031-2032-1</td><td>110608A</td><td>通识选修</td><td>16</td><td>4</td><td>03-04</td><td>&nbsp;</td><td></td><td>-</td><td>提前期末考试</td></tr>' +
+            '</table>';
+        const earlyInv = await scenario(browser,'early',{term:currentTerm,result:earlyInvigilatorTable});
+        const earlyRows = (await earlyInv.until(['done'])).data.exams;
+        assert.equal(earlyRows.length,2);
+        assert.equal(earlyRows[0].invigilator,'ALEXANDER IVANOV, ELENA PETROVA');
+        assert.equal(earlyRows[0].room,'2C203');
+        assert.equal(earlyRows[0].time,'2031-07-07 08:30-11:45');
+        assert.equal(earlyRows[0].seat,undefined);
+        assert.equal(earlyRows[1].name,'通识选修');
+        assert.equal(earlyRows[1].invigilator,undefined);
+        assert.equal(earlyRows[1].room,undefined);
+        assert.equal(earlyRows[1].time,undefined);
+        await earlyInv.page.close();
+
+        // Normal exam with seat number, empty seat row, and lecturer column that must not become invigilator.
+        const finalSeatTable = '<table id="dataList">' +
+            '<tr><th>序号</th><th>校区</th><th>考试场次</th><th>课程编号</th><th>课程名称</th><th>授课教师</th><th>考试时间</th><th>考场</th><th>座位号</th><th>准考证号</th><th>备注</th><th>操作</th></tr>' +
+            '<tr><td>1</td><td>无影山</td><td>1</td><td>M101</td><td>高等数学</td><td>老师A</td><td>2031-12-24 09:00-11:00</td><td>1A109</td><td>18</td><td></td><td></td><td></td></tr>' +
+            '<tr><td>2</td><td>无影山</td><td>2</td><td></td><td>大学英语</td><td>老师B</td><td></td><td></td><td>&nbsp;</td><td></td><td></td><td></td></tr>' +
+            '</table>';
+        const finalSeat = await scenario(browser,'final',{result:finalSeatTable});
+        const finalRows = (await finalSeat.until(['done'])).data.exams;
+        assert.equal(finalRows.length,2);
+        assert.equal(finalRows[0].seat,'18');
+        assert.equal(finalRows[0].invigilator,undefined);
+        assert.equal(finalRows[1].name,'大学英语');
+        assert.equal(finalRows[1].seat,undefined);
+        assert.equal(finalRows[1].room,undefined);
+        await finalSeat.page.close();
+
         const paginated = await scenario(browser,'final',{result:table('第一页课程')+
             '<div class="pagination">第1页 共2页 <a href="next">下一页</a></div>'});
         assert.deepEqual((await paginated.until(['done'])).data.exams.map(r=>r.name),['第一页课程','第二页课程']);

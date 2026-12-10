@@ -41,6 +41,8 @@ public class GradesActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_grades_back).setOnClickListener(v -> finish());
 
+        View exportBtn = findViewById(R.id.btn_export_grades);
+        if (exportBtn != null) exportBtn.setOnClickListener(v -> showExportMenu());
         View syncBtn = findViewById(R.id.btn_sync_grades);
         if (syncBtn != null) syncBtn.setOnClickListener(v -> syncGrades());
         View emptySyncBtn = findViewById(R.id.btn_empty_sync_grades);
@@ -261,6 +263,10 @@ public class GradesActivity extends AppCompatActivity {
         View skeleton = findViewById(R.id.grades_skeleton);
         boolean syncing = activeSync != null && activeSync.isRunning();
         boolean busy = syncing || awaitingLogin;
+        View exportBtn = findViewById(R.id.btn_export_grades);
+        if (exportBtn != null) {
+            exportBtn.setVisibility(displayCourses.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         TextView syncBtn = findViewById(R.id.btn_sync_grades);
         if (syncBtn != null) {
             syncBtn.setEnabled(!busy);
@@ -466,6 +472,73 @@ public class GradesActivity extends AppCompatActivity {
             return p[0].substring(2) + "-" + p[1].substring(2) + "(" + p[2] + ")";
         }
         return id;
+    }
+
+    private void showExportMenu() {
+        if (currentGrades == null || currentGrades.totalCourseCount() == 0) {
+            Toast.makeText(this, "暂无成绩可导出", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String scope = com.ecut.campus.data.GradesExporter.scopeLabel(currentGrades, selectedSemesterFilter);
+        double shownGpa = currentGrades.summary.gpa;
+        if (!"ALL".equals(selectedSemesterFilter)) {
+            for (Grades.SemesterGrades s : currentGrades.semesters) {
+                if (selectedSemesterFilter.equals(s.id)) {
+                    s.recompute();
+                    shownGpa = s.gpa;
+                    break;
+                }
+            }
+        }
+        final double gpaForShare = shownGpa;
+        String caption = "EXPORT · " + scope + " · GPA " + String.format(Locale.US, "%.2f", gpaForShare);
+        String[] items = {
+                "表格文件（CSV，Excel / WPS 可打开）",
+                "文本成绩单（TXT 文件）",
+                "直接发送文字（微信文件传输助手等）"
+        };
+        GaugeDialog.pickList(this, caption, "导出学业成绩", items, -1, which -> {
+            String nowText = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                    .format(new java.util.Date());
+            String dateStamp = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US)
+                    .format(new java.util.Date());
+            String subject = "学业成绩单 · " + scope + "（GPA " + String.format(Locale.US, "%.2f", gpaForShare) + "）";
+            if (which == 0) {
+                String csv = com.ecut.campus.data.GradesExporter.toCsv(
+                        currentGrades, selectedSemesterFilter, sortMode, nowText);
+                shareGradeFile(csv, "csv", "text/csv", dateStamp, subject);
+            } else if (which == 1) {
+                String txt = com.ecut.campus.data.GradesExporter.toPlainText(
+                        currentGrades, selectedSemesterFilter, sortMode, nowText);
+                shareGradeFile(txt, "txt", "text/plain", dateStamp, subject);
+            } else {
+                String txt = com.ecut.campus.data.GradesExporter.toPlainText(
+                        currentGrades, selectedSemesterFilter, sortMode, nowText);
+                if (txt.isEmpty()) {
+                    Toast.makeText(this, "当前范围内暂无成绩可导出", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                ShareFiles.sendText(this, txt, subject, "分享学业成绩");
+            }
+        });
+    }
+
+    private void shareGradeFile(String content, String ext, String mime, String dateStamp, String subject) {
+        if (content == null || content.isEmpty()) {
+            Toast.makeText(this, "当前范围内暂无成绩可导出", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            String fileName = com.ecut.campus.data.GradesExporter.suggestedFileName(
+                    selectedSemesterFilter, ext, dateStamp);
+            java.io.File out = ShareFiles.exportFile(this, fileName);
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                fos.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            ShareFiles.send(this, out, mime, subject, "分享学业成绩");
+        } catch (Exception e) {
+            Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void syncGrades() {

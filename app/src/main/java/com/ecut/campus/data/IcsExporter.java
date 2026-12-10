@@ -265,7 +265,11 @@ public final class IcsExporter {
             sb.append("SUMMARY:").append(escape("[考试] " + e.name)).append("\r\n");
             if (!e.room.isEmpty()) sb.append("LOCATION:").append(escape(e.room)).append("\r\n");
             StringBuilder desc = new StringBuilder();
-            if (!e.seat.isEmpty()) desc.append("座位：").append(e.seat);
+            if (!e.seat.isEmpty()) desc.append("座位号：").append(e.seat);
+            if (!e.invigilator.isEmpty()) {
+                if (desc.length() > 0) desc.append(" · ");
+                desc.append("监考老师：").append(e.invigilator);
+            }
             if (!e.code.isEmpty()) {
                 if (desc.length() > 0) desc.append(" · ");
                 desc.append("课程号：").append(e.code);

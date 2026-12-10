@@ -26,7 +26,8 @@ public class ExamAndTodoTest {
                                 .put("code", "0000001")
                                 .put("time", "2026-12-20 09:00-11:00")
                                 .put("room", "长清A-101")
-                                .put("seat", "12"))
+                                .put("seat", "12")
+                                .put("invigilator", "ALEXANDER IVANOV, ELENA PETROVA"))
                         .put(new JSONObject()
                                 .put("name", "大学物理")
                                 .put("time", "时间待定")));
@@ -36,6 +37,10 @@ public class ExamAndTodoTest {
         ExamCountdown.Entry math = list.get(0);
         assertTrue(math.hasClock());
         assertEquals("2026-12-20", math.date);
+        assertEquals("12", math.seat);
+        assertEquals("ALEXANDER IVANOV, ELENA PETROVA", math.invigilator);
+        assertEquals("", list.get(1).seat);
+        assertEquals("", list.get(1).invigilator);
         assertEquals(9 * 60, math.startMin);
         assertEquals(11 * 60, math.endMin);
 
@@ -62,10 +67,12 @@ public class ExamAndTodoTest {
         assertEquals(1, ExamCountdown.examsInWeek(list, "2026-08-24", 17).size());
         assertEquals(0, ExamCountdown.examsInWeek(list, "2026-08-24", 16).size());
 
-        // ICS 导出包含 VALARM (-P1D & -PT1H)
+        // ICS 导出包含 VALARM (-P1D & -PT1H)、座位号与监考老师
         String ics = IcsExporter.exportExams(list, "期末考试");
         assertNotNull(ics);
         assertTrue(ics.contains("SUMMARY:[考试] 高等数学A"));
+        assertTrue(ics.contains("座位号：12"));
+        assertTrue(ics.contains("监考老师：ALEXANDER IVANOV\\, ELENA PETROVA"));
         assertTrue(ics.contains("TRIGGER:-P1D"));
         assertTrue(ics.contains("TRIGGER:-PT1H"));
     }

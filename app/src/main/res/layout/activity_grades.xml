@@ -40,6 +40,15 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_export_grades"
+            style="@style/Gauge.Button.Outline.Compact"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:text="导出"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_sync_grades"
             style="@style/Gauge.Button.Outline.Compact"
             android:layout_width="wrap_content"

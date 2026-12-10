@@ -402,17 +402,12 @@ public final class DiagLog {
 
         section(sb, "成绩（只记门数，不含分数）", x -> {
             com.ecut.campus.data.Grades g = com.ecut.campus.data.GradesStore.load(ctx);
-            int demo = 0;
             for (com.ecut.campus.data.Grades.SemesterGrades s : g.semesters) {
-                for (com.ecut.campus.data.Grades.CourseGrade c : s.courses) {
-                    if (com.ecut.campus.data.DemoGrades.isDemo(c)) demo++;
-                }
                 x.append("- ").append(s.id).append(": ").append(s.courses.size()).append("门\n");
             }
             x.append("合计: ").append(g.totalCourseCount()).append("门 · 更新于 ")
                     .append(g.updatedAt == null || g.updatedAt.isEmpty() ? "(从未同步)" : g.updatedAt).append('\n');
-            x.append("演示标记: ").append(yn(Prefs.isGradesDemo(ctx))).append(" · 残留样本: ").append(demo)
-                    .append(" · 未读新成绩: ").append(Prefs.newGradeKeys(ctx).size()).append('\n');
+            x.append("未读新成绩: ").append(Prefs.newGradeKeys(ctx).size()).append('\n');
         });
 
         section(sb, "同学", x -> {

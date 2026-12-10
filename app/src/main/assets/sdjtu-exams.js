@@ -6,7 +6,19 @@
     var categoryLabel = early ? "考试类型" : "学期类别";
     var ctx = request.context || {};
     var state = document.__lvlvExam || (document.__lvlvExam = {});
-    function clean(s) { return (s || "").replace(/\s+/g," ").trim(); }
+    function clean(s) { return (s || "").replace(/[\s\u00a0\u3000]+/g," ").trim(); }
+    function cleanOptional(s) {
+        var v = clean(s);
+        return /^(?:[-—–－]+|无|暂无|null|undefined)$/i.test(v) ? "" : v;
+    }
+    function cleanInvigilator(s) {
+        var v = cleanOptional(s);
+        return v ? v.replace(/\s*[,，;；]\s*/g, ", ").replace(/^,\s*|,\s*$/g, "").trim() : "";
+    }
+    function cleanTime(s) {
+        var v = cleanOptional(s);
+        return v ? v.replace(/(\d:\d\d)\s*([-–—~～])\s*(\d)/g, "$1$2$3") : "";
+    }
     function key(s) { return clean(s).replace(/[\s:：]/g,""); }
     function visible(el) {
         return el && el.getClientRects().length && el.ownerDocument.defaultView.getComputedStyle(el).visibility !== "hidden";
@@ -115,7 +127,8 @@
         time:/^(?:考试时间|考试具体时间|考试时间段|考试时段|考试起止时间|考试安排时间|时间|时间段|起止时间)$/,
         date:/^(?:考试日期|考试日|日期)$/, start:/^(?:考试)?(?:开始|起始)时间$/, end:/^(?:考试)?结束时间$/,
         room:/^(?:考试地点|考场地点|考试教室|教室(?:名称)?|考试场地|场地名称|考场(?:名称)?|地点)$/,
-        seat:/^(?:座位号(?:码)?|座位|座次号?|考位号|考试座位号)$/
+        seat:/^(?:座位号(?:码)?|座位|座次号?|考位号|考试座位号)$/,
+        invigilator:/^(?:监考老师|监考教师|监考人员|监考人|监考)$/
     };
     function examTitle(doc) {
         return [doc.title].concat(Array.from(doc.querySelectorAll("h1,h2,h3,legend,.Nsb_r_title"))
@@ -151,10 +164,11 @@
             var name=read("name");
             if (!name) {if (key(row.textContent)) invalid=true;return;}
             if (headings.name.test(key(name))) return;
-            var time=read("time") || [read("start"),read("end")].filter(Boolean).join("–"), date=read("date");
-            if (date && time.indexOf(date)<0) time=clean(date+" "+time);
+            var time=cleanTime(read("time")) || [cleanTime(read("start")),cleanTime(read("end"))].filter(Boolean).join("–"), date=cleanOptional(read("date"));
+            if (date && time.indexOf(date)<0) time=cleanTime(date+" "+time);
             var exam={name:name};
-            [["code",read("code")],["time",time],["room",read("room")],["seat",read("seat")]].forEach(function(kv){
+            [["code",cleanOptional(read("code"))],["time",time],["room",cleanOptional(read("room"))],
+                ["seat",cleanOptional(read("seat"))],["invigilator",cleanInvigilator(read("invigilator"))]].forEach(function(kv){
                 if (kv[1]) exam[kv[0]]=kv[1];
             });
             exams.push(exam);

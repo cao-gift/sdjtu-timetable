@@ -71,7 +71,6 @@ final class MainSyncHelper {
             return;
         }
         SdjtuAutoLogin.clearPause(a);
-        SdjtuDirectLogin.clearCooldown(a);
         a.autoLoginBusy = true;
         a.refreshSettingsTab();
         Toast.makeText(a, "正在自动登录…", Toast.LENGTH_SHORT).show();

@@ -200,7 +200,8 @@ final class CalendarSyncManager {
                 v.put(CalendarContract.Events.EVENT_LOCATION, ex.room);
                 StringBuilder d = new StringBuilder();
                 if (!ex.timeRaw.isEmpty()) d.append(ex.timeRaw);
-                if (!ex.seat.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("座位 ").append(ex.seat);
+                if (!ex.seat.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("座位号 ").append(ex.seat);
+                if (!ex.invigilator.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("监考老师 ").append(ex.invigilator);
                 v.put(CalendarContract.Events.DESCRIPTION, d.toString());
                 v.put(CalendarContract.Events.DTSTART, ex.startMillis);
                 v.put(CalendarContract.Events.DTEND, Math.max(ex.endMillis, ex.startMillis + 3600_000L));

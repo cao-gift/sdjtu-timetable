@@ -16,8 +16,9 @@ import java.util.regex.Pattern;
 
 /** 两份学校考试表的统一结果。只保留学生查看安排需要的列。 */
 final class SdjtuExamSchedule {
-    private static final String[] FIELDS = {"name", "code", "time", "room", "seat"};
+    private static final String[] FIELDS = {"name", "code", "time", "room", "seat", "invigilator"};
     private static final Pattern SPACE = Pattern.compile("[\\s\\u00a0\\u3000]+");
+    private static final Pattern PLACEHOLDER = Pattern.compile("^(?:[-—–－]+|无|暂无|null|undefined)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d{4})\\s*[-./年]\\s*(\\d{1,2})\\s*[-./月]\\s*(\\d{1,2})(?!\\d)日?");
     private static final Pattern CLOCK = Pattern.compile("(?<!\\d)([01]?\\d|2[0-3])\\s*[:：]\\s*([0-5]\\d)(?!\\d)");
@@ -85,6 +86,18 @@ final class SdjtuExamSchedule {
 
     private static String clean(String text) { return SPACE.matcher(text).replaceAll(" ").trim(); }
 
+    private static String cleanField(int index, String text) {
+        String v = clean(text);
+        if (index == 0) return v;
+        if (PLACEHOLDER.matcher(v).matches()) return "";
+        if (index == 5) {
+            return v.replaceAll("\\s*[,，;；]\\s*", ", ")
+                    .replaceAll("^,\\s*|,\\s*$", "")
+                    .trim();
+        }
+        return v;
+    }
+
     private static List<Exam> read(JSONObject page) {
         List<Exam> result = new ArrayList<>();
         Set<List<String>> knownSittings = new HashSet<>();
@@ -94,7 +107,7 @@ final class SdjtuExamSchedule {
                 JSONObject row = rows.optJSONObject(i);
                 String[] values = new String[FIELDS.length];
                 for (int n = 0; n < FIELDS.length; n++)
-                    values[n] = row.isNull(FIELDS[n]) ? "" : clean(row.optString(FIELDS[n]));
+                    values[n] = row.isNull(FIELDS[n]) ? "" : cleanField(n, row.optString(FIELDS[n]));
                 Exam exam = new Exam(values);
                 if (!exam.identifiable() || knownSittings.add(exam.key)) result.add(exam);
             }

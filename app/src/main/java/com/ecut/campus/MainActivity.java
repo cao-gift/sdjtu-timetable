@@ -387,7 +387,8 @@ public class MainActivity extends AppCompatActivity {
                     msg.append("倒计时：").append(cd);
                     if (!exam.timeRaw.isEmpty()) msg.append("\n时间：").append(exam.timeRaw);
                     if (!exam.room.isEmpty()) msg.append("\n考场：").append(exam.room);
-                    if (!exam.seat.isEmpty()) msg.append("\n座位：").append(exam.seat);
+                    if (!exam.seat.isEmpty()) msg.append("\n座位号：").append(exam.seat);
+                    if (!exam.invigilator.isEmpty()) msg.append("\n监考老师：").append(exam.invigilator);
                     GaugeDialog.info(MainActivity.this, "EXAM · 考试安排", exam.name, msg.toString(),
                             "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
                             "关闭");

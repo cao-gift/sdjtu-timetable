@@ -31,6 +31,7 @@ public final class ExamCountdown {
         public String timeRaw = "";
         public String room = "";
         public String seat = "";
+        public String invigilator = "";
         /** yyyy-MM-dd，无日期时为空。 */
         public String date = "";
         /** 当天起始/结束分钟数；无具体时刻时为 -1。 */
@@ -80,6 +81,7 @@ public final class ExamCountdown {
         e.timeRaw = row.optString("time", "").trim();
         e.room = row.optString("room", "").trim();
         e.seat = row.optString("seat", "").trim();
+        e.invigilator = row.optString("invigilator", "").trim();
         parseTimeInto(e);
         return e;
     }

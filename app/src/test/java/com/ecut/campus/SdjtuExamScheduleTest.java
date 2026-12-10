@@ -78,4 +78,28 @@ public class SdjtuExamScheduleTest {
         assertFalse(SdjtuStudyStore.valid(SdjtuAcademicPages.Feature.EXAMS, page(exam("示例课程","","","").put("time",12))));
         assertThrows(IllegalArgumentException.class, () -> SdjtuExamSchedule.merge(page(),page(exam("  ","","",""))));
     }
+
+    @Test public void preservesSeatAndEnglishInvigilatorAndSkipsEmptyFields() throws JSONException {
+        JSONObject normal = exam("高等数学", "2026-12-20 09:00-11:00", "示例101", "15");
+        JSONObject earlyEn = new JSONObject()
+                .put("name", "外语口语")
+                .put("code", "330001X")
+                .put("time", "2026-12-18 08:30-11:45")
+                .put("room", "2C203")
+                .put("invigilator", "ALEXANDER IVANOV,ELENA PETROVA");
+        JSONObject emptyOptional = new JSONObject()
+                .put("name", "待安排课程")
+                .put("seat", "-")
+                .put("invigilator", "  ");
+        JSONObject merged = SdjtuExamSchedule.merge(page(normal), page(earlyEn, emptyOptional));
+        JSONArray rows = merged.getJSONArray("exams");
+        assertEquals(3, rows.length());
+        assertEquals("ALEXANDER IVANOV, ELENA PETROVA", rows.getJSONObject(0).getString("invigilator"));
+        assertFalse(rows.getJSONObject(0).has("seat"));
+        assertEquals("15", rows.getJSONObject(1).getString("seat"));
+        assertFalse(rows.getJSONObject(1).has("invigilator"));
+        assertEquals("待安排课程", rows.getJSONObject(2).getString("name"));
+        assertFalse(rows.getJSONObject(2).has("seat"));
+        assertFalse(rows.getJSONObject(2).has("invigilator"));
+    }
 }

@@ -32,14 +32,9 @@ public class App extends Application {
         });
     }
 
-    /** 1.2.2：演示成绩入口已移除，清掉旧版本合并进真实成绩里的样本。 */
+    /** 1.2.2：演示成绩入口已移除，清除旧版遗留演示标记。 */
     private void purgeDemoGrades() {
         try {
-            com.ecut.campus.data.Grades g = com.ecut.campus.data.GradesStore.load(this);
-            if (com.ecut.campus.data.DemoGrades.strip(g) > 0) {
-                if (g.semesters.isEmpty()) com.ecut.campus.data.GradesStore.clear(this);
-                else com.ecut.campus.data.GradesStore.save(this, g);
-            }
             if (Prefs.isGradesDemo(this)) Prefs.setGradesDemo(this, false);
         } catch (Throwable ignored) {
         }

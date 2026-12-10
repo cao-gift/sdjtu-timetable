@@ -1,0 +1,102 @@
+package com.ecut.campus.data;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+/** 学业成绩与 GPA 导出器单元测试（CSV / 纯文本 / 筛选 / 排序 / 空态）。 */
+public class GradesExporterTest {
+
+    private static Grades.CourseGrade course(String code, String name, String score, Double val,
+                                             double credit, Double gp, String nature, String examType, boolean passed) {
+        Grades.CourseGrade c = new Grades.CourseGrade();
+        c.code = code;
+        c.name = name;
+        c.score = score;
+        c.scoreValue = val;
+        c.credit = credit;
+        c.gradePoint = gp;
+        c.nature = nature;
+        c.examType = examType;
+        c.isPassed = passed;
+        return c;
+    }
+
+    private static Grades sampleGrades() {
+        Grades g = new Grades();
+
+        Grades.SemesterGrades s2 = new Grades.SemesterGrades();
+        s2.id = "2026-2027-1";
+        s2.name = "2026-2027 学年第一学期";
+        s2.courses.add(course("M101", "高等数学A", "92", 92.0, 4.0, 4.2, "必修", "考试", true));
+        s2.courses.add(course("E102", "大学英语,口语", "优秀", null, 2.0, null, "必修", "考查", true));
+
+        Grades.SemesterGrades s1 = new Grades.SemesterGrades();
+        s1.id = "2025-2026-2";
+        s1.name = "2025-2026 学年第二学期";
+        s1.courses.add(course("P201", "大学物理", "78", 78.0, 3.0, 2.8, "必修", "考试", true));
+        s1.courses.add(course("C202", "程序\"设计\"", "55", 55.0, 2.0, 0.0, "限选", "考试", false));
+
+        g.semesters.add(s2);
+        g.semesters.add(s1);
+        g.recomputeAll();
+        return g;
+    }
+
+    @Test
+    public void exportsAllSemestersCsvWithBomGpaSummaryAndEscaping() {
+        Grades g = sampleGrades();
+        String csv = GradesExporter.toCsv(g, "ALL", GradeSort.DEFAULT, "2026-12-10 20:50");
+        assertTrue(csv.startsWith("\uFEFF"));
+        assertTrue(csv.contains("导出范围,全部学期"));
+        assertTrue(csv.contains("GPA,2.80"));
+        assertTrue(csv.contains("加权平均分,79.1"));
+        assertTrue(csv.contains("各学期汇总"));
+        assertTrue(csv.contains("2026-2027-1,4.20,92.0,6.0,2"));
+        assertTrue(csv.contains("2025-2026-2,1.68,68.8,3.0,2"));
+        // 含逗号与引号的课程名按 RFC 4180 转义
+        assertTrue(csv.contains("\"大学英语,口语\""));
+        assertTrue(csv.contains("\"程序\"\"设计\"\"\""));
+        assertTrue(csv.contains("未通过"));
+    }
+
+    @Test
+    public void exportsSingleSemesterAndHonorsScoreSorting() {
+        Grades g = sampleGrades();
+        String txt = GradesExporter.toPlainText(g, "2025-2026-2", GradeSort.SCORE_ASC, "2026-12-10 20:50");
+        assertTrue(txt.contains("【学业成绩单 · 2025-2026-2】"));
+        assertTrue(txt.contains("GPA：1.68"));
+        assertTrue(txt.contains("加权平均分：68.8"));
+        assertFalse(txt.contains("高等数学A"));
+        // 升序：55 分在 78 分之前
+        int posLow = txt.indexOf("程序\"设计\"");
+        int posHigh = txt.indexOf("大学物理");
+        assertTrue(posLow > 0 && posHigh > posLow);
+    }
+
+    @Test
+    public void exportsAllSemestersPlainTextWithPerSemesterGpaAndAllCourses() {
+        Grades g = sampleGrades();
+        String txt = GradesExporter.toPlainText(g, "ALL", GradeSort.DEFAULT, "2026-12-10 20:50");
+        assertTrue(txt.contains("【学业成绩单 · 全部学期】"));
+        assertTrue(txt.contains("GPA：2.80"));
+        assertTrue(txt.contains("各学期 GPA 汇总"));
+        assertTrue(txt.contains("高等数学A"));
+        assertTrue(txt.contains("绩点 4.20"));
+        assertTrue(txt.contains("绩点 —"));
+        assertTrue(txt.contains("未通过"));
+    }
+
+    @Test
+    public void handlesEmptyGradesAndGeneratesSafeFileNames() {
+        assertEquals("", GradesExporter.toCsv(new Grades(), "ALL", GradeSort.DEFAULT, ""));
+        assertEquals("", GradesExporter.toPlainText(null, "ALL", GradeSort.DEFAULT, ""));
+        assertEquals("", GradesExporter.toCsv(sampleGrades(), "2099-2100-1", GradeSort.DEFAULT, ""));
+        assertEquals("lvlv_grades_all_20261210.csv",
+                GradesExporter.suggestedFileName("ALL", "csv", "20261210"));
+        assertEquals("lvlv_grades_2025-2026-2_20261210.txt",
+                GradesExporter.suggestedFileName("2025-2026-2", "txt", "20261210"));
+    }
+}
