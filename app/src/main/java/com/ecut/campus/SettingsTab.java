@@ -487,8 +487,23 @@ final class SettingsTab {
         if (expired) {
             com.ecut.campus.data.SessionNotice.Kind kind =
                     com.ecut.campus.data.SessionNotice.of(true, saved, paused, false);
-            status.setText(com.ecut.campus.data.SessionNotice.status(kind));
-            badge.setText(com.ecut.campus.data.SessionNotice.badge(kind));
+            String stText = com.ecut.campus.data.SessionNotice.status(kind);
+            String bdText = com.ecut.campus.data.SessionNotice.badge(kind);
+            if (kind == com.ecut.campus.data.SessionNotice.Kind.VERIFY) {
+                String pr = SdjtuAutoLogin.pauseReason(a);
+                if (SdjtuAutoLogin.REASON_WRONG_CREDENTIALS.equals(pr)) {
+                    stText = "账号或密码有误，请点击下方修改";
+                    bdText = "● 密码有误";
+                } else if (SdjtuAutoLogin.REASON_CAPTCHA.equals(pr)) {
+                    stText = "门户需验证码，请先手动登录一次";
+                    bdText = "● 需验证码";
+                } else if (SdjtuAutoLogin.REASON_LOCKED.equals(pr)) {
+                    stText = "账号受限，请稍后或手动登录";
+                    bdText = "● 账号受限";
+                }
+            }
+            status.setText(stText);
+            badge.setText(bdText);
             badge.setTextColor(G.ACCENT);
         } else if (connected) {
             if (probingSession && age > SdjtuSessionProbe.STALE_THRESHOLD_MS) {

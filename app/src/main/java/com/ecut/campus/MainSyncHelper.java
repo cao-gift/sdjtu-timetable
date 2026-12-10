@@ -82,6 +82,7 @@ final class MainSyncHelper {
                     public void onSuccess(int count) {
                         a.activeSync = null;
                         a.autoLoginBusy = false;
+                        SdjtuAutoLogin.resetManualFailures(a);
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
                         Toast.makeText(a, "自动登录完成，已连接教务系统", Toast.LENGTH_SHORT).show();
@@ -94,21 +95,55 @@ final class MainSyncHelper {
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
                         if (a.isFinishing() || a.isDestroyed()) return;
-                        if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
-                            GaugeDialog.info(a, "AUTO LOGIN · 校验失败", "账号或密码错误",
-                                    "统一门户提示账号或密码错误，已暂停自动登录，避免重复尝试导致锁号。",
-                                    "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
-                                        a.refreshSettingsTab();
-                                        if (SdjtuCredentials.isSaved(a)) {
-                                            startAutoLogin(a);
-                                        }
-                                    }),
-                                    "取消",
-                                    "手动登录", () -> WebShellActivity.openManualPortal(a));
-                            return;
+                        com.ecut.campus.data.AutoLoginDecision.Outcome out =
+                                com.ecut.campus.data.AutoLoginDecision.decide(
+                                        message, SdjtuAutoLogin.consecutiveManualFailures(a));
+                        switch (out.action) {
+                            case SHOW_WRONG_CREDENTIALS_DIALOG:
+                                SdjtuAutoLogin.resetManualFailures(a);
+                                GaugeDialog.info(a, "AUTO LOGIN · 校验失败", "账号或密码错误",
+                                        "统一门户提示账号或密码错误，已暂停自动登录，避免多次重试触发验证码或锁号。",
+                                        "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
+                                            a.refreshSettingsTab();
+                                            if (SdjtuCredentials.isSaved(a)) {
+                                                startAutoLogin(a);
+                                            }
+                                        }),
+                                        "取消",
+                                        "手动登录", () -> WebShellActivity.openManualPortalDirect(a));
+                                return;
+                            case SHOW_LOCKED_DIALOG:
+                                SdjtuAutoLogin.resetManualFailures(a);
+                                GaugeDialog.info(a, "AUTO LOGIN · 账号受限", "账号已受限",
+                                        "学校统一门户提示账号已锁定或密码尝试次数过多，已暂停自动登录。请稍后再试或前往统一门户核对。",
+                                        "前往验证", () -> WebShellActivity.openManualPortalDirect(a),
+                                        "取消",
+                                        "修改账号密码", () -> SdjtuCredentialsDialog.show(a, a::refreshSettingsTab));
+                                return;
+                            case TOAST_RETRY_ONCE:
+                                SdjtuAutoLogin.setConsecutiveManualFailures(a, out.nextConsecutiveManualFailures);
+                                Toast.makeText(a, com.ecut.campus.data.AutoLoginDecision.firstFailureToast(out.reason),
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            case SHOW_VERIFY_DIALOG:
+                            default:
+                                SdjtuAutoLogin.resetManualFailures(a);
+                                boolean isCaptcha = out.reason == com.ecut.campus.data.AutoLoginDecision.Reason.CAPTCHA;
+                                String title = isCaptcha ? "统一门户需要验证码" : "需要前往统一门户验证";
+                                String body = isCaptcha
+                                        ? "统一门户当前需要输入图形验证码（通常因多次密码错误触发），自动登录暂不可用。\n\n请先前往统一门户手动输入正确密码与验证码登录一次以解除验证码限制；若本机保存的密码有误，请同步更新。"
+                                        : "连续两次自动登录均未完成，请前往统一门户完成手动验证并进入「教务系统」，或核对本机保存的账号密码。";
+                                GaugeDialog.info(a, "AUTO LOGIN · 手动验证", title, body,
+                                        "前往验证", () -> WebShellActivity.openManualPortalDirect(a),
+                                        "取消",
+                                        "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
+                                            a.refreshSettingsTab();
+                                            if (SdjtuCredentials.isSaved(a)) {
+                                                startAutoLogin(a);
+                                            }
+                                        }));
+                                return;
                         }
-                        Toast.makeText(a, message == null || message.isEmpty()
-                                ? "需要手动完成验证，请点击手动登录" : message, Toast.LENGTH_LONG).show();
                     }
 
                     @Override
@@ -174,7 +209,7 @@ final class MainSyncHelper {
                         if (a.isFinishing() || a.isDestroyed()) return;
                         if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
                             GaugeDialog.info(a, "AUTO LOGIN · 校验失败", "账号或密码错误",
-                                    "统一门户提示账号或密码错误，已暂停自动登录。修改后将自动重试同步" + kind.label + "。",
+                                    "统一门户提示账号或密码错误，已暂停自动登录，避免多次重试触发验证码或锁号。修改后将自动重试同步" + kind.label + "。",
                                     "修改账号密码", () -> SdjtuCredentialsDialog.show(a, () -> {
                                         a.refreshSettingsTab();
                                         if (SdjtuCredentials.isSaved(a)) {
@@ -183,7 +218,21 @@ final class MainSyncHelper {
                                     }),
                                     "取消",
                                     "手动登录", () -> WebShellActivity.launchManualLoginForSync(
-                                            a, requestCode, kind.label, message));
+                                            a, requestCode, kind.label, null));
+                            return;
+                        }
+                        if (SdjtuAutoLogin.isLockedMessage(message) || SdjtuAutoLogin.isCaptchaMessage(message)) {
+                            boolean isCaptcha = SdjtuAutoLogin.isCaptchaMessage(message);
+                            GaugeDialog.info(a,
+                                    isCaptcha ? "AUTO LOGIN · 需验证码" : "AUTO LOGIN · 账号受限",
+                                    isCaptcha ? "统一门户需要验证码" : "账号已受限",
+                                    isCaptcha
+                                            ? "统一门户当前需要输入图形验证码（通常因多次密码错误触发），请先手动登录完成一次验证，完成后将自动继续同步" + kind.label + "。"
+                                            : "学校统一门户提示账号已锁定或尝试次数过多，请稍后或前往统一门户核对。",
+                                    "前往验证", () -> WebShellActivity.launchManualLoginForSync(
+                                            a, requestCode, kind.label, null),
+                                    "取消",
+                                    "修改账号密码", () -> SdjtuCredentialsDialog.show(a, a::refreshSettingsTab));
                             return;
                         }
                         if (allowLoginRedirect) {

@@ -7,7 +7,7 @@
 **An unofficial Android timetable app dedicated to Shandong Jiaotong University (SDJTU)**
 Sign in once via WebVPN for instant offline access to timetables, grades, empty rooms, curriculum plans, and exams.
 
-[![Version](https://img.shields.io/badge/Version-v1.7.3_(85)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
+[![Version](https://img.shields.io/badge/Version-v1.7.4_(86)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
 [![Android](https://img.shields.io/badge/Android-7.0+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/Mirror-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)

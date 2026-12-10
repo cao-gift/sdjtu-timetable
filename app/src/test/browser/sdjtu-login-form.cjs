@@ -84,7 +84,29 @@ function run(page, user = null, pass = null) {
         await page.evaluate(() => {
             document.querySelector('[role=alert]').textContent = '请先完成图形验证码校验';
         });
+        assert.equal(await run(page), 'CAPTCHA');
+        await page.evaluate(() => {
+            document.querySelector('[role=alert]').textContent = '请完成刷脸认证';
+        });
         assert.equal(await run(page), 'MANUAL');
+
+        // Plain div/span without error class (e.g. Ruijie Angular tip) and simultaneous captcha must still report WRONG_CREDENTIALS.
+        await page.goto(login);
+        await page.evaluate(() => {
+            normalLoginForm.insertAdjacentHTML('beforeend', '<input type="text" placeholder="校验码不区分大小写">');
+            normalLoginForm.insertAdjacentHTML('beforeend', '<div class="login-tip">用户名或密码不正确</div>');
+        });
+        assert.equal(await run(page), 'WRONG_CREDENTIALS');
+        await page.evaluate(() => {
+            document.querySelector('.login-tip').textContent = '密码输入错误，还可尝试2次';
+        });
+        assert.equal(await run(page), 'WRONG_CREDENTIALS');
+        await page.evaluate(() => {
+            document.querySelector('.login-tip').remove();
+        });
+        assert.equal(await run(page, username, password), 'CAPTCHA');
+        assert.equal(await page.locator('#nameInput').inputValue(), '');
+        assert.equal(await page.locator('input[type=password]').inputValue(), '');
 
         for (const change of [
             () => normalLoginForm.setAttribute('action', 'https://other.example.invalid/login'),
@@ -95,13 +117,15 @@ function run(page, user = null, pass = null) {
             () => submitBtn.setAttribute('formaction', '/different'),
             () => document.querySelector('[role=tab]').textContent = '刷脸认证',
             () => normalLoginForm.insertAdjacentHTML('beforeend', '<input name="captcha_code">'),
+            () => normalLoginForm.insertAdjacentHTML('beforeend', '<input type="text" placeholder="校验码不区分大小写">'),
             () => document.body.insertAdjacentHTML('beforeend', '<div role="dialog">请完成人脸验证</div>'),
             () => document.body.insertAdjacentHTML('beforeend', '<input autocomplete="one-time-code">'),
             () => normalLoginForm.querySelector('[name=type]').value = 'Other'
         ]) {
             await page.goto(login);
             await page.evaluate(change);
-            assert.equal(await run(page, username, password), 'MANUAL');
+            const state = await run(page, username, password);
+            assert.ok(state === 'MANUAL' || state === 'CAPTCHA', 'unexpected state: ' + state);
             assert.equal(await page.locator('#nameInput').inputValue(), '');
             assert.equal(await page.locator('input[type=password]').inputValue(), '');
         }

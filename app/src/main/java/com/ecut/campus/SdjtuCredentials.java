@@ -126,14 +126,16 @@ final class SdjtuCredentials {
         long next = generation(app) + 1;
         updating = true;
         state(app).edit().putLong("generation", next).putBoolean("enabled", false).apply();
-        if (sameAccount) {
+        if (sameAccount && Prefs.hasPortalSession(app) && !Prefs.sessionExpired(app)) {
             finishSave(app, next, name, password, done);
             return;
         }
         Prefs.setPortalSession(app, false);
         Prefs.setSessionExpired(app, false);
-        Prefs.setSdjtuAcademicBase(app, "");
-        SdjtuStudyRoute.clear(app);
+        if (!sameAccount) {
+            Prefs.setSdjtuAcademicBase(app, "");
+            SdjtuStudyRoute.clear(app);
+        }
         try {
             CookieManager cookies = CookieManager.getInstance();
             cookies.removeAllCookies(removed -> {
@@ -164,6 +166,8 @@ final class SdjtuCredentials {
                 encryptAndWrite(ctx, name, password);
                 Prefs.setSessionExpired(ctx, false);
                 Prefs.setPortalSessionVerifiedAt(ctx, 0L);
+                SdjtuAutoLogin.clearPause(ctx);
+                SdjtuAutoLogin.resetManualFailures(ctx);
                 state(ctx).edit().putBoolean("enabled", true).apply();
                 saved = true;
             } catch (IOException | GeneralSecurityException | RuntimeException unavailable) {
@@ -218,6 +222,8 @@ final class SdjtuCredentials {
 
     static synchronized boolean clear(Context ctx) {
         state(ctx).edit().putLong("generation", generation(ctx) + 1).putBoolean("enabled", false).apply();
+        SdjtuAutoLogin.clearPause(ctx);
+        SdjtuAutoLogin.resetManualFailures(ctx);
         AtomicFile target = file(ctx);
         target.delete();
         try {

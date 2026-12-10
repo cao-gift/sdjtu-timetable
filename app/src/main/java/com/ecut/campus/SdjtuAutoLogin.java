@@ -20,12 +20,32 @@ final class SdjtuAutoLogin {
             "统一门户提示账号或密码错误，已暂停自动登录，请重新核对并保存账号密码";
     static final String LOCKED_MESSAGE =
             "学校统一门户提示账号受限或密码尝试次数过多，已暂停自动登录，请稍后或打开统一门户核对";
+    static final String CAPTCHA_MESSAGE =
+            "学校统一门户出现图形验证码，暂时无法自动登录，请打开统一门户手动登录完成一次验证";
+
+    static final String REASON_WRONG_CREDENTIALS = "wrong_credentials";
+    static final String REASON_LOCKED = "locked";
+    static final String REASON_CAPTCHA = "captcha";
+    static final String REASON_MANUAL = "manual";
 
     static boolean isWrongCredentialsMessage(String message) {
-        return message != null && message.contains("账号或密码错误");
+        return com.ecut.campus.data.AutoLoginDecision.classify(message)
+                == com.ecut.campus.data.AutoLoginDecision.Reason.WRONG_CREDENTIALS;
+    }
+
+    static boolean isLockedMessage(String message) {
+        return com.ecut.campus.data.AutoLoginDecision.classify(message)
+                == com.ecut.campus.data.AutoLoginDecision.Reason.LOCKED;
+    }
+
+    static boolean isCaptchaMessage(String message) {
+        return com.ecut.campus.data.AutoLoginDecision.classify(message)
+                == com.ecut.campus.data.AutoLoginDecision.Reason.CAPTCHA;
     }
 
     private static final String PAUSED_GENERATION = "pausedGeneration";
+    private static final String PAUSED_REASON = "pausedReason";
+    private static final String MANUAL_FAIL_COUNT = "manualFailCount";
     // All WebView callbacks run on the main thread.
     private static SdjtuAutoLogin signingIn;
 
@@ -65,7 +85,30 @@ final class SdjtuAutoLogin {
     static void clearPause(Context context) {
         context.getApplicationContext()
                 .getSharedPreferences("sdjtu_login_state", Context.MODE_PRIVATE)
-                .edit().remove(PAUSED_GENERATION).apply();
+                .edit().remove(PAUSED_GENERATION).remove(PAUSED_REASON).apply();
+    }
+
+    static String pauseReason(Context context) {
+        if (!isPaused(context)) return "";
+        return context.getApplicationContext()
+                .getSharedPreferences("sdjtu_login_state", Context.MODE_PRIVATE)
+                .getString(PAUSED_REASON, REASON_MANUAL);
+    }
+
+    static int consecutiveManualFailures(Context context) {
+        return context.getApplicationContext()
+                .getSharedPreferences("sdjtu_login_state", Context.MODE_PRIVATE)
+                .getInt(MANUAL_FAIL_COUNT, 0);
+    }
+
+    static void setConsecutiveManualFailures(Context context, int count) {
+        context.getApplicationContext()
+                .getSharedPreferences("sdjtu_login_state", Context.MODE_PRIVATE)
+                .edit().putInt(MANUAL_FAIL_COUNT, Math.max(0, count)).apply();
+    }
+
+    static void resetManualFailures(Context context) {
+        setConsecutiveManualFailures(context, 0);
     }
 
     void resetPage() {
@@ -137,7 +180,7 @@ final class SdjtuAutoLogin {
     private void onForm(WebView web, String state, long pageSince, BooleanSupplier stillSamePage, Callback cb) {
         long now = SystemClock.elapsedRealtime();
         if (SdjtuLoginForm.LOCKED.equals(state)) {
-            pause();
+            pause(REASON_LOCKED);
             cb.manual(LOCKED_MESSAGE);
             return;
         }
@@ -149,22 +192,27 @@ final class SdjtuAutoLogin {
                     return;
                 }
             }
-            pause();
+            pause(REASON_WRONG_CREDENTIALS);
             cb.manual(WRONG_CREDENTIALS_MESSAGE);
             return;
         }
-        if (SdjtuLoginForm.MANUAL.equals(state)) {
-            if (!attempted) {
-                // Angular 渲染登录页时，表单节点可能早于选项卡/隐藏字段/布局完成出现；
-                // 短暂等待确认不是渲染瞬态，再决定暂停自动登录，避免误判失败。
-                if (manualSince == 0) manualSince = now;
-                if (now - manualSince < 900 && now - pageSince < 4_000) {
-                    cb.waitMore(80);
-                    return;
-                }
+        if (SdjtuLoginForm.CAPTCHA.equals(state) || SdjtuLoginForm.MANUAL.equals(state)) {
+            // 无论提交前（Angular 水合）还是提交后（锐捷 CAS 错误提示可能晚于验证码或容器 100-400ms 渲染），
+            // 都保留短暂确认窗口，避免把紧随其后的「密码错误 / 锁号」误判为普通手动验证。
+            if (manualSince == 0) manualSince = now;
+            long confirmWindow = attempted ? 500 : 900;
+            long maxPageWait = attempted ? 4_000 : 4_000;
+            if (now - manualSince < confirmWindow && now - pageSince < maxPageWait) {
+                cb.waitMore(80);
+                return;
             }
-            pause();
-            cb.manual("学校要求手动验证或核对账号密码，请打开统一门户继续");
+            if (SdjtuLoginForm.CAPTCHA.equals(state)) {
+                pause(REASON_CAPTCHA);
+                cb.manual(CAPTCHA_MESSAGE);
+            } else {
+                pause(REASON_MANUAL);
+                cb.manual("学校要求手动验证或核对账号密码，请打开统一门户继续");
+            }
             return;
         }
         manualSince = 0;
@@ -238,20 +286,29 @@ final class SdjtuAutoLogin {
     }
 
     void pause() {
+        pause(REASON_MANUAL);
+    }
+
+    void pause(String reason) {
         explicitPause = true;
         preloadedAccount = null;
         if (SdjtuCredentials.isSaved(context)) {
-            attempts.edit().putLong(PAUSED_GENERATION, generation).apply();
+            attempts.edit()
+                    .putLong(PAUSED_GENERATION, generation)
+                    .putString(PAUSED_REASON, reason == null || reason.isEmpty() ? REASON_MANUAL : reason)
+                    .apply();
         }
     }
 
     void onSuccess() {
         explicitPause = false;
         preloadedAccount = null;
+        SharedPreferences.Editor ed = attempts.edit().putInt(MANUAL_FAIL_COUNT, 0);
         if ((attempted || pausedWhenStarted) && (signingIn == null || signingIn == this)
                 && attempts.getLong(PAUSED_GENERATION, -1) == generation) {
-            attempts.edit().remove(PAUSED_GENERATION).apply();
+            ed.remove(PAUSED_GENERATION).remove(PAUSED_REASON);
         }
+        ed.apply();
     }
 
     void stop() {

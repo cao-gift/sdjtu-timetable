@@ -278,6 +278,11 @@ final class SdjtuStudySync {
                 return;
             }
             boolean login = code == 401;
+            if (login && SdjtuLoginForm.isLoginPage(request.getUrl().toString())) {
+                // CAS 密码错误返回 401 登录页时，交由脚本检测具体错误或验证码提示。
+                schedule(80);
+                return;
+            }
             navigationFailed(request, login ? "请先登录山东交通学院统一门户" :
                     "学校教务返回错误（HTTP " + code + "），请稍后重试", login);
         }

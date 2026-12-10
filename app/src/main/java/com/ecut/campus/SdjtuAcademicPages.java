@@ -60,6 +60,7 @@ final class SdjtuAcademicPages {
     private final Listener listener;
     private final boolean loginForSync;
     private final boolean manual;
+    private final boolean initialManualAuthOnly;
     private final String install;
     private final SdjtuAutoLogin autoLogin;
     private final Runnable next = this::inspect;
@@ -73,12 +74,15 @@ final class SdjtuAcademicPages {
     private boolean resetMenus;
     private boolean pageChanged;
 
-    SdjtuAcademicPages(WebView view, Feature feature, boolean loginForSync, boolean manual, Listener listener) {
+    SdjtuAcademicPages(WebView view, Feature feature, boolean loginForSync, boolean manual,
+                       boolean manualAuthOnly, Listener listener) {
         this.view = view;
         this.feature = feature;
         this.listener = listener;
         this.loginForSync = loginForSync;
         this.manual = manual;
+        this.initialManualAuthOnly = manualAuthOnly;
+        this.manualAuthOnly = manualAuthOnly;
         this.autoLogin = new SdjtuAutoLogin(view.getContext());
         String scripts;
         try {
@@ -136,7 +140,7 @@ final class SdjtuAcademicPages {
             located = false;
             enteredAcademic = false;
             ssoFallbackUsed = false;
-            manualAuthOnly = false;
+            manualAuthOnly = initialManualAuthOnly;
         }
         resetMenus = retry;
         attempts = 0;
@@ -194,6 +198,8 @@ final class SdjtuAcademicPages {
             if (!base.isEmpty()) {
                 enteredAcademic = true;
                 autoLogin.onSuccess();
+                SdjtuAutoLogin.clearPause(view.getContext());
+                SdjtuAutoLogin.resetManualFailures(view.getContext());
                 if (!base.equals(Prefs.sdjtuAcademicBase(view.getContext()))) {
                     Prefs.setSdjtuAcademicBase(view.getContext(), base);
                 }

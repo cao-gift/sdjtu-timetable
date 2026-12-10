@@ -53,6 +53,8 @@ public class WebShellActivity extends AppCompatActivity {
     static final String EXTRA_STUDY_SAVED = "study_saved";
     static final String EXTRA_RETURN_AFTER_SDJTU_LOGIN = "return_after_sdjtu_login";
     static final String EXTRA_LOGIN_PROMPT = "login_prompt";
+    /** 手动登录/前往验证时设为 true：不在可见门户页自动提交已保存密码，避免误提错误密码触发验证码或锁号。 */
+    static final String EXTRA_MANUAL_AUTH = "manual_auth";
 
     static final int REQ_SDJTU_TIMETABLE = 4071;
     static final int REQ_SDJTU_GRADES = 4072;
@@ -87,24 +89,46 @@ public class WebShellActivity extends AppCompatActivity {
                 .setMessage(MANUAL_PORTAL_PROMPT + "\n\n登录后数据仅保存在本机，继续即表示您已阅读并同意《隐私政策》。")
                 .setNeutralButton("隐私政策", (dialog, which) -> PrivacyConsent.showFullPolicy(caller))
                 .setNegativeButton("取消", null)
-                .setPositiveButton("前往登录", (dialog, which) -> {
-                    Intent portal = new Intent(caller, WebShellActivity.class);
-                    portal.putExtra(EXTRA_TARGET_KEY, "login");
-                    portal.putExtra(EXTRA_HINT, MANUAL_PORTAL_HINT);
-                    caller.startActivity(portal);
-                }).show();
+                .setPositiveButton("前往登录", (dialog, which) -> openManualPortalDirect(caller))
+                .show();
     }
 
-    /** 同步前需要登录：若因自动登录密码错误触发，先提示修改账号密码；否则打开统一门户并进入教务后自动返回继续同步。 */
+    /** 直接打开统一门户进行手动登录/验证（禁用该页面自动填密，避免错误密码重复提交触发验证码）。 */
+    static void openManualPortalDirect(Activity caller) {
+        if (caller.isFinishing() || caller.isDestroyed()) return;
+        Intent portal = new Intent(caller, WebShellActivity.class);
+        portal.putExtra(EXTRA_TARGET_KEY, "login");
+        portal.putExtra(EXTRA_MANUAL_AUTH, true);
+        portal.putExtra(EXTRA_HINT, MANUAL_PORTAL_HINT);
+        caller.startActivity(portal);
+    }
+
+    /** 同步前需要登录：若因自动登录密码错误/锁号/验证码触发，先给出精准纸墨提示卡；否则打开统一门户并进入教务后自动返回继续同步。 */
     static void startManualLoginForSync(Activity caller, int requestCode, String syncLabel,
                                         @Nullable String reason) {
         if (caller.isFinishing() || caller.isDestroyed()) return;
         if (SdjtuAutoLogin.isWrongCredentialsMessage(reason)) {
             GaugeDialog.info(caller, "AUTO LOGIN · 校验失败", "账号或密码错误",
-                    "统一门户提示账号或密码错误，已暂停自动登录，避免重复尝试导致锁号。请重新核对并保存后重试。",
+                    "统一门户提示账号或密码错误，已暂停自动登录，避免多次重试触发验证码或锁号。请重新核对并保存后重试。",
                     "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null),
                     "取消",
                     "手动登录", () -> launchManualLoginForSync(caller, requestCode, syncLabel, null));
+            return;
+        }
+        if (SdjtuAutoLogin.isLockedMessage(reason)) {
+            GaugeDialog.info(caller, "AUTO LOGIN · 账号受限", "账号已受限",
+                    "学校统一门户提示账号已锁定或尝试次数过多，已暂停自动登录。请稍后或前往统一门户核对。",
+                    "前往验证", () -> launchManualLoginForSync(caller, requestCode, syncLabel, null),
+                    "取消",
+                    "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null));
+            return;
+        }
+        if (SdjtuAutoLogin.isCaptchaMessage(reason)) {
+            GaugeDialog.info(caller, "AUTO LOGIN · 需验证码", "统一门户需要验证码",
+                    "统一门户当前需要输入图形验证码（通常因多次密码错误触发），请先手动登录完成一次验证，完成后将自动继续同步。",
+                    "前往验证", () -> launchManualLoginForSync(caller, requestCode, syncLabel, null),
+                    "取消",
+                    "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null));
             return;
         }
         launchManualLoginForSync(caller, requestCode, syncLabel, reason);
@@ -118,6 +142,7 @@ public class WebShellActivity extends AppCompatActivity {
                 + "登录统一门户后，请点击进入「教务系统」，页面加载完成后会自动返回并继续同步" + target + "。";
         Intent portal = new Intent(caller, WebShellActivity.class);
         portal.putExtra(EXTRA_TARGET_KEY, "login");
+        portal.putExtra(EXTRA_MANUAL_AUTH, true);
         portal.putExtra(EXTRA_RETURN_AFTER_SDJTU_LOGIN, true);
         portal.putExtra(EXTRA_LOGIN_PROMPT, prompt);
         portal.putExtra(EXTRA_HINT, "登录统一门户后，请点击进入「教务系统」，加载完成将自动返回同步。");
@@ -129,19 +154,29 @@ public class WebShellActivity extends AppCompatActivity {
         int req = kind == CampusSyncClient.Kind.TIMETABLE ? REQ_SDJTU_TIMETABLE : REQ_SDJTU_GRADES;
         if (SdjtuAutoLogin.isWrongCredentialsMessage(message)) {
             GaugeDialog.info(caller, "AUTO LOGIN · 校验失败", "账号或密码错误",
-                    "统一门户提示账号或密码错误，已暂停自动登录，请重新核对并保存后重试。",
+                    "统一门户提示账号或密码错误，已暂停自动登录，避免多次重试触发验证码或锁号。请重新核对并保存后重试。",
                     "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null),
                     "稍后",
                     "手动登录", () -> launchManualLoginForSync(caller, req, kind.label, null));
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(caller)
-                .setTitle("请登录统一门户")
-                .setMessage(message + "\n\n登录统一门户后请点击进入「教务系统」，页面加载完成后会自动返回并继续同步" + kind.label + "。")
-                .setNegativeButton("稍后", null)
-                .setPositiveButton("前往登录", (dialog, which) ->
-                        launchManualLoginForSync(caller, req, kind.label, null))
-                .show();
+        if (SdjtuAutoLogin.isLockedMessage(message) || SdjtuAutoLogin.isCaptchaMessage(message)) {
+            boolean isCaptcha = SdjtuAutoLogin.isCaptchaMessage(message);
+            GaugeDialog.info(caller,
+                    isCaptcha ? "AUTO LOGIN · 需验证码" : "AUTO LOGIN · 账号受限",
+                    isCaptcha ? "统一门户需要验证码" : "账号已受限",
+                    isCaptcha
+                            ? "统一门户当前需要输入图形验证码（通常因多次密码错误触发），请先前往统一门户完成一次手动登录，完成后将自动继续同步" + kind.label + "。"
+                            : "学校统一门户提示账号已锁定或尝试次数过多，请稍后或前往统一门户核对。",
+                    "前往验证", () -> launchManualLoginForSync(caller, req, kind.label, null),
+                    "稍后",
+                    "修改账号密码", () -> SdjtuCredentialsDialog.show(caller, null));
+            return;
+        }
+        GaugeDialog.info(caller, "PORTAL · 登录统一门户", "请登录统一门户",
+                message + "\n\n登录统一门户后请点击进入「教务系统」，页面加载完成后会自动返回并继续同步" + kind.label + "。",
+                "前往验证", () -> launchManualLoginForSync(caller, req, kind.label, null),
+                "稍后");
     }
 
     private WebView webView;
@@ -188,7 +223,8 @@ public class WebShellActivity extends AppCompatActivity {
         academicFeature = SdjtuAcademicPages.Feature.fromTarget(getIntent().getStringExtra(EXTRA_TARGET_KEY));
         loginForStudySync = getIntent().getBooleanExtra(EXTRA_RETURN_AFTER_SDJTU_LOGIN, false);
         locatingStudy = isAcademicLookup() && getIntent().getBooleanExtra(EXTRA_LOCATE_STUDY, false);
-        sdjtuPages = new SdjtuAcademicPages(webView, academicFeature, loginForStudySync, locatingStudy, new SdjtuAcademicPages.Listener() {
+        boolean manualAuth = getIntent().getBooleanExtra(EXTRA_MANUAL_AUTH, false);
+        sdjtuPages = new SdjtuAcademicPages(webView, academicFeature, loginForStudySync, locatingStudy, manualAuth, new SdjtuAcademicPages.Listener() {
             @Override public void onAcademic() {
                 CookieManager.getInstance().flush();
                 if (loginForStudySync) {

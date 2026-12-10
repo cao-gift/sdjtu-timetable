@@ -318,6 +318,9 @@ final class SdjtuSyncSession {
         if (!current() || url == null || !url.equals(web.getUrl())) return;
         if (!portalOpened && !autoLogin.attempted() && !SdjtuPortal.academicBase(url).isEmpty()) {
             openPortal();
+        } else if (status == 401 && SdjtuLoginForm.isLoginPage(url)) {
+            // 锐捷 / Apereo CAS 密码错误时常以 HTTP 401 返回带错误文案的登录页，继续由脚本读取具体原因。
+            schedule(80);
         } else if (status == 401) {
             requireLogin("门户需要重新登录，请打开统一门户继续");
         } else if (status == 403) {
