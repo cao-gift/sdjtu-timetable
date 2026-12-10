@@ -1,7 +1,101 @@
 {
-  "generatedAt": "2026-12-10T13:19:35.507Z",
-  "count": 12,
+  "generatedAt": "2026-12-10T14:43:04.876Z",
+  "count": 13,
   "releases": [
+    {
+      "version": "1.7.5",
+      "date": "2026-12-10",
+      "items": [
+        {
+          "type": "heading",
+          "text": "优化与数据安全"
+        },
+        {
+          "type": "item",
+          "text": "**课表归档损坏保护与诊断记录**：新增纯 Java `data/ArchiveQuarantine`，重构 `SemesterArchive` 全部异常静默分支；读取损坏学期或归档文件时自动按内容哈希去重另存至 `diag/archive_quarantine/` 并写入 `DiagLog`，写回时保留原条目不静默丢失，归档写入采用 `.tmp` + `.bak` 自动回滚与回读校验。"
+        },
+        {
+          "type": "item",
+          "text": "**升级构建工具与核心依赖**：Gradle 升级至 `8.11.1`，Android Gradle 插件升级至 `8.8.2`（移除 `android.suppressUnsupportedCompileSdk=35` 压制开关），同步升级 AppCompat `1.7.1`、Material `1.12.0`、ConstraintLayout `2.2.1`、WorkManager `2.10.0`、ProfileInstaller `1.4.1`、ZXing `3.5.3` 并引入 `androidx.dynamicanimation:dynamicanimation:1.0.0`。"
+        },
+        {
+          "type": "item",
+          "text": "**作业附图随备份迁移 + 恢复失败自动回滚**：全量备份升级为携带 `backup.json` 与 `todo_photos/*` 的 ZIP 包并完整兼容旧版 JSON；恢复前执行全量结构校验，课表归档替换保留 `.bak` 并在确认可读后才继续写入其余数据，任一环节失败自动回滚保住原课表。"
+        },
+        {
+          "type": "item",
+          "text": "**提醒设置展示下一次实际安排**：新增 `data/ReminderPreview`，在课前提醒开关下直接显示「明天 07:45 提醒 · 08:00 高等数学」及精确闹钟降级提示，并清晰区分提醒关闭、通知权限关闭与本周无课；`ClassReminder` 统一接入 `Wake.at`。"
+        },
+        {
+          "type": "item",
+          "text": "**离线数据统一标清更新时间**：新增 `data/SyncTimeFormat`，课表、成绩、培养方案与考试安排统一沿用「上次同步 今天 HH:mm / MM-dd HH:mm」具体时间表达，同步失败时继续展示本地数据并保留原更新时间。"
+        },
+        {
+          "type": "item",
+          "text": "**修复课表内考试卡片时间断行**：`TimetableBlockRenderer` 新增自定义起止时间自适应排版，优先微缩字号保持 `10:15–11:45` 单行完整显示，列宽不足时在连接符后整段换行，杜绝时间数字从中间截断。"
+        },
+        {
+          "type": "heading",
+          "text": "视觉美化、动效与无障碍"
+        },
+        {
+          "type": "item",
+          "text": "**移除主页壁纸取色（DynamicColors）**：移除 `MainActivity` 的 `DynamicColors.applyToActivityIfAvailable`，杜绝 Android 12+ 控件被壁纸染成蓝色，保证全应用纸墨 / 磨砂玻璃主题一致。"
+        },
+        {
+          "type": "item",
+          "text": "**统一纸墨 / 毛玻璃轻提示（`GaugeNotice`）**：全应用 127 处系统 `Toast` 及待办删除 `Snackbar` 统一替换为支持「撤销」与弹性入场的 `GaugeNotice`。"
+        },
+        {
+          "type": "item",
+          "text": "**接入 Spring 物理弹性动效**：底栏 `CapsuleDock`、拖周 `WeekScrubber` / `TimetableView` 翻周与 `GradesActivity` 成绩翻开全面接入可打断的 `SpringAnimation`（系统关闭动画时直接到位）。"
+        },
+        {
+          "type": "item",
+          "text": "**清理硬编码颜色与补齐读屏支持**：替换 `ShareActivity`、`SdjtuStudyRoomsRenderer`、`CapsuleDock`、`TimetableBlockRenderer` 与通知通道中的硬编码色值；为 `TimetableView`、`RulerDialView`、`WeekScrubber`、`CapsuleDock` 与 `GpaGaugeChartView` 接入 TalkBack 读屏虚拟节点与手势操作。"
+        },
+        {
+          "type": "item",
+          "text": "**空教室、成绩与恢复确认页排版重构**："
+        },
+        {
+          "type": "item",
+          "text": "空教室卡片首行并排展示「1号楼 305　可用至 16:20」，第二行保留柔和浅绿空闲填充与浅灰占用、`—` 未知及当前节次细竖线定位。"
+        },
+        {
+          "type": "item",
+          "text": "学业成绩页对齐培养方案卡片风格：清理教务课名多余空格避免括号孤立换行，次行展示紧凑等宽「课程号 · 学期 · 学分」，下方排布「绩点 / 课程性质 / 考核方式」标签胶囊（新成绩翻开前自动遮蔽不剧透），右侧定宽等宽分数与细刻度条纵向对齐。"
+        },
+        {
+          "type": "item",
+          "text": "恢复确认弹窗升级为 `GaugeDialog`「项目｜本机｜备份」三列差异对比表，旧版 JSON 缺少附图时明确标注。"
+        },
+        {
+          "type": "heading",
+          "text": "新增功能"
+        },
+        {
+          "type": "item",
+          "text": "**成绩与培养方案一键导出标准 Excel（`.xlsx`）**：新增纯 Java `data/XlsxWriter` 与 `data/PlanExporter` 并升级 `data/GradesExporter`，直接导出自适应列宽、微信可直接预览的标准 `.xlsx` 表格，默认采用清晰中文文件名（`学业成绩_全部学期_YYYYMMDD.xlsx`、`培养方案_全部课程_YYYYMMDD.xlsx`）。"
+        },
+        {
+          "type": "item",
+          "text": "**考试倒计时桌面小组件（`ExamCountdownWidget`）**：支持 2×2 与 4×2 尺寸、自动深浅色与点击直达考试页，接入小组件添加页与自动刷新。"
+        },
+        {
+          "type": "item",
+          "text": "**按目标时段找自习室**：空教室页支持选择起止节次（含上午/下午/晚间快捷预设与自定义起止节次），仅列出全段连续空闲教室，支持未来日期查询并标明日期、教学楼与查询时间。"
+        },
+        {
+          "type": "item",
+          "text": "**本周负担概览（`data/WeekLoadSummary`）**：全局作业时间轴顶部新增 7 列概览，分别显示每天上课节数、考试场数与截止作业数，点击某天展开当日明细。"
+        },
+        {
+          "type": "item",
+          "text": "**培养方案修读状态可追溯**：扩展 `data/PlanProgress` 保留匹配来源、学期、课程号、课程名、老记录缺课号提示与同名候选列表，在培养方案页点击「已通过 / 修读中 / 未通过」课程即可查看完整溯源卡片。"
+        }
+      ]
+    },
     {
       "version": "1.7.4",
       "date": "2026-12-10",
