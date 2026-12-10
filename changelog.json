@@ -1,7 +1,29 @@
 {
-  "generatedAt": "2026-12-10T12:57:00.391Z",
-  "count": 11,
+  "generatedAt": "2026-12-10T13:19:35.507Z",
+  "count": 12,
   "releases": [
+    {
+      "version": "1.7.4",
+      "date": "2026-12-10",
+      "items": [
+        {
+          "type": "heading",
+          "text": "修复与自动登录体验优化"
+        },
+        {
+          "type": "item",
+          "text": "**修复密码错误未准确识别导致误报「手动验证」及反复重试触发验证码的问题**：增强 `sdjtu-login-form.js` 对锐捷/Angular 统一门户错误提示的扫描范围（覆盖自定义类名、`.cdk-overlay-container`、可见短文本及 `密码输入错误` / `账号不存在` 等常见文案）；修复 `SdjtuSyncSession` / `SdjtuStudySync` 在 CAS 返回 HTTP 401 登录页时提前中断、未读取页面错误文案的问题；为 `SdjtuAutoLogin` 提交后的 `CAPTCHA` / `MANUAL` 判定加入 500ms 确认窗口，优先捕获紧随渲染的密码错误或锁号提示，命中密码错误或账号锁定后立即暂停并弹窗引导修改密码，避免反复提交触发图形验证码。"
+        },
+        {
+          "type": "item",
+          "text": "**新增图形验证码精准识别与自动登录防误触保护**：`sdjtu-login-form.js`、`SdjtuLoginForm` 与 `SdjtuAutoLogin` 新增 `CAPTCHA` 状态识别（覆盖「校验码不区分大小写」等图形验证码框与图片），绝不在验证码页面自动填密；新增 `WebShellActivity.EXTRA_MANUAL_AUTH`，从「手动登录 / 前往验证」打开统一门户时禁止自动提交本机已保存密码，完成后自动解除暂停并恢复自动登录；在未登录状态下更新密码时自动清理残留 CAS 失败会话 Cookie；设置页账号卡片细分显示「密码有误 / 需验证码 / 账号受限 / 需验证」状态。"
+        },
+        {
+          "type": "item",
+          "text": "**优化自动登录失败弹窗交互（两步防打扰策略）**：新增纯 Java `data/AutoLoginDecision`（附单测），明确密码错误或账号锁定时首次即弹纸墨提示卡；其余需要手动验证（含图形验证码）的情况，第 1 次失败轻提示「请再点一次自动登录」，连续第 2 次失败弹出「前往验证」纸墨弹框并可一键直达统一门户或修改密码。"
+        }
+      ]
+    },
     {
       "version": "1.7.3",
       "date": "2026-12-10",
