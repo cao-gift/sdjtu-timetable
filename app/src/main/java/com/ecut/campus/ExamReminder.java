@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -71,8 +70,7 @@ public final class ExamReminder {
         i.putExtra(EX_TEXT, body.toString());
         long fire = Math.max(now + 2_000L, next.fireAtMillis);
         PendingIntent pi = pending(c, i);
-        if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fire, pi);
-        else am.set(AlarmManager.RTC_WAKEUP, fire, pi);
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fire, pi);
     }
 
     private static PendingIntent pending(Context c, Intent extras) {
@@ -87,7 +85,7 @@ public final class ExamReminder {
         if (title == null || title.isEmpty()) return;
         String text = data.getStringExtra(EX_TEXT);
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+        if (nm != null) {
             NotificationChannel ch = new NotificationChannel(CH, "考试提醒", NotificationManager.IMPORTANCE_HIGH);
             ch.setDescription("考前一天与考前一小时提醒考试时间与考场");
             nm.createNotificationChannel(ch);

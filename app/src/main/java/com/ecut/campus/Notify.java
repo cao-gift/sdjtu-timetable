@@ -47,7 +47,7 @@ public final class Notify {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+        if (nm != null) {
             nm.createNotificationChannel(new NotificationChannel(CH_GRADES, "新成绩",
                     NotificationManager.IMPORTANCE_DEFAULT));
         }
@@ -84,7 +84,7 @@ public final class Notify {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+        if (nm != null) {
             nm.createNotificationChannel(new NotificationChannel(CH_SCHEDULE_CHANGE, "课表变动提醒",
                     NotificationManager.IMPORTANCE_DEFAULT));
         }

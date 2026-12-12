@@ -1,9 +1,12 @@
 package com.ecut.campus;
 
 import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Environment;
+import android.provider.MediaStore;
 
 import com.ecut.campus.data.IcsExporter;
 import com.ecut.campus.data.Timetable;
@@ -13,6 +16,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -31,16 +35,39 @@ final class TimetableFiles {
             return;
         }
         try {
-            String json = TimetableStore.exportJson(t);
+            byte[] bytes = TimetableStore.exportJson(t).getBytes(StandardCharsets.UTF_8);
             String date = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
             String fileName = "timetable_" + date + ".json";
 
-            File dir = new File(Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS), "驴驴课表");
-            if (!dir.exists() && !dir.mkdirs()) dir = a.getExternalFilesDir(null);
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+            v.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+            v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/驴驴课表");
+            v.put(MediaStore.Downloads.IS_PENDING, 1);
+            ContentResolver cr = a.getContentResolver();
+            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri != null) {
+                try {
+                    try (OutputStream os = cr.openOutputStream(uri)) {
+                        if (os == null) throw new IllegalStateException("无法写入下载目录");
+                        os.write(bytes);
+                        os.flush();
+                    }
+                    v.clear();
+                    v.put(MediaStore.Downloads.IS_PENDING, 0);
+                    cr.update(uri, v, null, null);
+                    GaugeNotice.showLong(a, "已导出至：Download/驴驴课表/" + fileName);
+                    return;
+                } catch (Exception e) {
+                    cr.delete(uri, null, null);
+                    throw e;
+                }
+            }
+            File dir = a.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = a.getFilesDir();
             File outFile = new File(dir, fileName);
             try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
+                fos.write(bytes);
                 fos.flush();
             }
             GaugeNotice.showLong(a, "已导出至：" + outFile.getAbsolutePath());

@@ -2,7 +2,6 @@ package com.ecut.campus;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -31,10 +30,8 @@ public final class EdgeToEdge {
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.setNavigationBarContrastEnforced(false);
-            window.setStatusBarContrastEnforced(false);
-        }
+        window.setNavigationBarContrastEnforced(false);
+        window.setStatusBarContrastEnforced(false);
         WindowInsetsControllerCompat ctrl = WindowCompat.getInsetsController(window, window.getDecorView());
         if (ctrl != null) {
             boolean lightBars = !G.NIGHT;

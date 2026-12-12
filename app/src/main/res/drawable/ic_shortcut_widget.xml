@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 7.1（没有自适应图标）：圆形纸色底 + 同一个前景 -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="oval">
-            <solid android:color="@color/ic_launcher_background" />
-        </shape>
-    </item>
-    <item android:drawable="@drawable/ic_shortcut_widget_fg" />
-</layer-list>
+<!-- 快捷方式图标：和 App 图标同底色的自适应图标，桌面会裁成同样的形状 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_shortcut_widget_fg" />
+</adaptive-icon>

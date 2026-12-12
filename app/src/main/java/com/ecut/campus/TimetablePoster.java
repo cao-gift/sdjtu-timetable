@@ -10,7 +10,6 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.text.Layout;
@@ -321,13 +320,9 @@ final class TimetablePoster {
         return bmp;
     }
 
-    /** 保存到手机相册 Pictures/驴驴课表（Android 10+ 无需存储权限，低版本走分享兜底）。 */
+    /** 保存到手机相册 Pictures/驴驴课表（MediaStore 写入，无需存储权限）。 */
     static void saveToGallery(Activity a, Bitmap bmp, String filename) {
         if (bmp == null) return;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            share(a, bmp, filename);
-            return;
-        }
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
         v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");

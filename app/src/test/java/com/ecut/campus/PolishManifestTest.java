@@ -44,7 +44,7 @@ public class PolishManifestTest {
         assertFalse(m.contains("android.permission.CAMERA"));
         assertTrue(read("src/main/res/xml/file_paths.xml").contains("todo_photos/"));
         assertTrue(read("src/main/res/xml/file_paths.xml").contains("qr_scan/"));
-        assertTrue(read("src/main/res/mipmap-anydpi-v26/ic_launcher.xml").contains("<monochrome"));
+        assertTrue(read("src/main/res/mipmap-anydpi/ic_launcher.xml").contains("<monochrome"));
         assertTrue(read("src/main/res/values/themes.xml").contains("windowSplashScreenBackground"));
     }
 }

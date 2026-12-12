@@ -262,15 +262,13 @@ public final class DiagLog {
                     .append(" · 系统深色 ").append(yn((cfg.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                             == android.content.res.Configuration.UI_MODE_NIGHT_YES)).append('\n');
             String wv = "(未知)";
-            if (Build.VERSION.SDK_INT >= 26) {
-                android.content.pm.PackageInfo w = android.webkit.WebView.getCurrentWebViewPackage();
-                if (w != null) wv = w.packageName + " " + w.versionName;
-            }
+            android.content.pm.PackageInfo w = android.webkit.WebView.getCurrentWebViewPackage();
+            if (w != null) wv = w.packageName + " " + w.versionName;
             x.append("WebView: ").append(wv).append('\n');
             String net = "无网络";
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm != null && Build.VERSION.SDK_INT >= 23) {
+            if (cm != null) {
                 android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
                 if (nc != null) {
                     StringBuilder n = new StringBuilder();
@@ -293,7 +291,7 @@ public final class DiagLog {
             }
             x.append('\n');
             android.os.PowerManager pm = (android.os.PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
-            if (pm != null && Build.VERSION.SDK_INT >= 23) {
+            if (pm != null) {
                 x.append("忽略电池优化: ").append(yn(pm.isIgnoringBatteryOptimizations(ctx.getPackageName()))).append('\n');
             }
             x.append("桌面小组件: ").append(ClassWidget.placedCount(ctx)).append(" 个 · 上次后台自己刷新: ")
@@ -302,11 +300,9 @@ public final class DiagLog {
                 android.app.AlarmManager am = (android.app.AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
                 x.append("精确闹钟: ").append(yn(am != null && am.canScheduleExactAlarms())).append('\n');
             }
-            if (Build.VERSION.SDK_INT >= 28) {
-                android.app.usage.UsageStatsManager us = (android.app.usage.UsageStatsManager)
-                        ctx.getSystemService(Context.USAGE_STATS_SERVICE);
-                if (us != null) x.append("待机分组: ").append(us.getAppStandbyBucket()).append('\n');
-            }
+            android.app.usage.UsageStatsManager us = (android.app.usage.UsageStatsManager)
+                    ctx.getSystemService(Context.USAGE_STATS_SERVICE);
+            if (us != null) x.append("待机分组: ").append(us.getAppStandbyBucket()).append('\n');
         });
 
         section(sb, "登录与同步", x -> {

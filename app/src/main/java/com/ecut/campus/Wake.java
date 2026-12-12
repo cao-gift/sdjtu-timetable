@@ -32,15 +32,12 @@ final class Wake {
         try {
             if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
-            } else if (Build.VERSION.SDK_INT >= 23) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
             } else {
-                am.setExact(AlarmManager.RTC_WAKEUP, when, pi);
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
             }
         } catch (SecurityException e) {
             // 个别系统收回了精确闹钟权限：退回到不精确但休眠中也能响的
-            if (Build.VERSION.SDK_INT >= 23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
-            else am.set(AlarmManager.RTC_WAKEUP, when, pi);
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
         }
     }
 }

@@ -162,8 +162,7 @@ public final class CampusSyncClient {
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
         s.setSavePassword(false);
         s.setSaveFormData(false);
-        if (android.os.Build.VERSION.SDK_INT >= 26)
-            webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         android.util.DisplayMetrics metrics = webView.getResources().getDisplayMetrics();
         // The host clips this invisible child. Give portal forms and cards a usable viewport.
         ViewGroup.LayoutParams layout = webView.getLayoutParams();

@@ -4,7 +4,6 @@ import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
-import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -82,7 +81,7 @@ public final class CountdownWidget extends AppWidgetProvider {
                 v.setTextViewText(R.id.wc_detail, snap.detail);
 
                 boolean useChrono = false;
-                if (snap.countdownMin >= 0 && Build.VERSION.SDK_INT >= 24) {
+                if (snap.countdownMin >= 0) {
                     long targetMs = ClassPlans.at(ClassPlans.midnight(now), snap.countdownMin);
                     long remMs = targetMs - now;
                     if (remMs > 0 && remMs <= 3 * 3600_000L) {

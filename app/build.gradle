@@ -13,19 +13,19 @@ if (keystorePropsFile.exists()) {
 }
 
 android {
-    namespace 'com.ecut.campus'
-    compileSdk 35
+    namespace = 'com.ecut.campus'
+    compileSdk = 35
 
     buildFeatures {
-        buildConfig true
+        buildConfig = true
     }
 
     defaultConfig {
-        applicationId "app.lvlv.timetable"
-        minSdk 24
-        targetSdk 35
-        versionCode 87
-        versionName "1.7.5"
+        applicationId = "app.lvlv.timetable"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 87
+        versionName = "1.7.5"
         buildConfigField "String", "RELEASE_REPOSITORY", groovy.json.JsonOutput.toJson(providers.gradleProperty("lvlvReleaseRepository").getOrElse("cao-gift/sdjtu-timetable"))
         buildConfigField "String", "UPDATE_BASE_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("lvlvUpdateBaseUrl").getOrElse("https://lvlv.freeblock.cn"))
     }
@@ -33,10 +33,10 @@ android {
     signingConfigs {
         release {
             if (keystorePropsFile.exists()) {
-                storeFile rootProject.file(keystoreProps['storeFile'])
-                storePassword keystoreProps['storePassword']
-                keyAlias keystoreProps['keyAlias']
-                keyPassword keystoreProps['keyPassword']
+                storeFile = rootProject.file(keystoreProps['storeFile'])
+                storePassword = keystoreProps['storePassword']
+                keyAlias = keystoreProps['keyAlias']
+                keyPassword = keystoreProps['keyPassword']
             }
         }
     }
@@ -45,27 +45,21 @@ android {
         release {
             // 开启 R8 精简第三方库并优化字节码，冷启动更快、安装包更小；
             // 本应用代码全部 keep，不混淆（见 proguard-rules.pro）
-            minifyEnabled true
-            shrinkResources true
+            minifyEnabled = true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (keystorePropsFile.exists()) {
-                signingConfig signingConfigs.release
+                signingConfig = signingConfigs.release
             }
         }
         debug {
-            applicationIdSuffix ".debug"
+            applicationIdSuffix = ".debug"
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
-    }
-}
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
 

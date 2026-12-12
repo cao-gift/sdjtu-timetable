@@ -8,7 +8,7 @@
 Sign in once via WebVPN for instant offline access to timetables, grades, empty rooms, curriculum plans, and exams.
 
 [![Version](https://img.shields.io/badge/Version-v1.7.5_(87)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
-[![Android](https://img.shields.io/badge/Android-7.0+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
+[![Android](https://img.shields.io/badge/Android-10+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/Mirror-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)
 
@@ -97,7 +97,7 @@ Derived from [augustlies/tangli](https://github.com/augustlies/tangli) under **G
 
 ### Download
 
-1. Grab the latest APK from **[lvlv.freeblock.cn](https://lvlv.freeblock.cn)** (fast mainland China CDN) or **[GitHub Releases](https://github.com/cao-gift/sdjtu-timetable/releases)** on **Android 7.0+**. In-app updates verify SHA-256 automatically with multi-mirror fallback.
+1. Grab the latest APK from **[lvlv.freeblock.cn](https://lvlv.freeblock.cn)** (fast mainland China CDN) or **[GitHub Releases](https://github.com/cao-gift/sdjtu-timetable/releases)** on **Android 10+**. In-app updates verify SHA-256 automatically with multi-mirror fallback.
 2. Open **Settings → Sign in to Unified Portal** to sync via SDJTU WebVPN.
 
 ### Build Locally (JDK 17)

@@ -3,7 +3,6 @@ package com.ecut.campus;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -24,14 +23,14 @@ public final class ClassWidgetService extends RemoteViewsService {
         return new Factory(getApplicationContext(), intent.getData());
     }
 
-    /** 一条课程条。Android 12+ 直接塞进小组件（不经过本服务），老系统由下面的 Factory 调用。 */
-    static RemoteViews item(Context c, WidgetDay.Chip ch, int theme, int chipAlpha, long builtAt, int nowMin) {
+    /** 一条课程条。Android 12+ 直接塞进小组件（不经过本服务），Android 10–11 由下面的 Factory 调用。 */
+    static RemoteViews item(Context c, WidgetDay.Chip ch, int theme, int chipAlpha, long builtAt) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_class_item);
         int idx = Math.abs(ch.colorIndex) % ClassWidget.CHIP.length;
         v.setTextViewText(R.id.wi_name, ch.name);
         v.setTextViewText(R.id.wi_line, ch.line);
         v.setViewVisibility(R.id.wi_line, ch.line.isEmpty() ? View.GONE : View.VISIBLE);
-        countdown(v, ch, builtAt, nowMin);
+        countdown(v, ch, builtAt);
         v.setTextViewText(R.id.wi_tag, ch.tag);
         v.setViewVisibility(R.id.wi_tag, ch.tag.isEmpty() ? View.GONE : View.VISIBLE);
         boolean night = ClassWidget.isNight(c, theme);
@@ -71,21 +70,15 @@ public final class ClassWidgetService extends RemoteViewsService {
     }
 
     /**
-     * 倒计时：Chronometer 倒着走（API 24+），基准 = 开机时钟 + 离下课/上课还有多久。到点后由小组件的边界闹钟翻页。
+     * 倒计时：Chronometer 倒着走，基准 = 开机时钟 + 离下课/上课还有多久。到点后由小组件的边界闹钟翻页。
      * 进行中「还剩 mm:ss」（超过 1 小时是 h:mm:ss）朱砂色；下一门 60 分钟内「mm:ss 后上课」。没有倒计时两个都藏起来。
      */
-    private static void countdown(RemoteViews v, WidgetDay.Chip ch, long builtAt, int nowMin) {
+    private static void countdown(RemoteViews v, WidgetDay.Chip ch, long builtAt) {
         v.setViewVisibility(R.id.wi_cd_live, View.GONE);
         v.setViewVisibility(R.id.wi_cd_soon, View.GONE);
         v.setChronometer(R.id.wi_cd_live, SystemClock.elapsedRealtime(), null, false);
         v.setChronometer(R.id.wi_cd_soon, SystemClock.elapsedRealtime(), null, false);
         if (ch.cdKind == WidgetDay.Chip.CD_NONE || ch.cdMin < 0) return;
-        if (Build.VERSION.SDK_INT < 24) { // 不会走秒：写成静态「还剩 34 分钟」接在时间后面
-            String t = WidgetDay.countdownText(ch.cdKind, ch.cdMin, nowMin);
-            v.setTextViewText(R.id.wi_line, ch.line.isEmpty() ? t : ch.line + "  " + t);
-            v.setViewVisibility(R.id.wi_line, View.VISIBLE);
-            return;
-        }
         boolean live = ch.cdKind == WidgetDay.Chip.CD_LEFT;
         int id = live ? R.id.wi_cd_live : R.id.wi_cd_soon;
         long target = ClassPlans.at(ClassPlans.midnight(builtAt), ch.cdMin);
@@ -99,7 +92,6 @@ public final class ClassWidgetService extends RemoteViewsService {
         private final Context c;
         private final int cap, level, theme, chipAlpha;
         private long builtAt;
-        private int nowMin;
         private List<WidgetDay.Chip> chips = new ArrayList<>();
 
         Factory(Context c, Uri data) {
@@ -125,7 +117,6 @@ public final class ClassWidgetService extends RemoteViewsService {
         public void onDataSetChanged() {
             try {
                 builtAt = System.currentTimeMillis();
-                nowMin = ClassPlans.nowMinutes(builtAt);
                 chips = new ArrayList<>(ClassWidget.card(c, builtAt, cap, level).chips);
             } catch (Exception e) {
                 chips = new ArrayList<>();
@@ -139,7 +130,7 @@ public final class ClassWidgetService extends RemoteViewsService {
         @Override
         public RemoteViews getViewAt(int position) {
             if (position < 0 || position >= chips.size()) return new RemoteViews(c.getPackageName(), R.layout.widget_class_item);
-            return item(c, chips.get(position), theme, chipAlpha, builtAt, nowMin);
+            return item(c, chips.get(position), theme, chipAlpha, builtAt);
         }
 
         @Override public RemoteViews getLoadingView() { return null; }

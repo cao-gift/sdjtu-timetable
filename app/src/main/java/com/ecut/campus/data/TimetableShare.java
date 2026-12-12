@@ -7,6 +7,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
@@ -132,10 +133,10 @@ public final class TimetableShare {
         }
     }
 
-    /** 不依赖 java.util.Base64（API 26+）的 base64url。 */
+    /** 基于 java.util.Base64 的无填充 base64url。 */
     static final class B64 {
-        private static final char[] ALPHA =
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray();
+        private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
+        private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
         static boolean isChar(char ch) {
             return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
@@ -143,35 +144,11 @@ public final class TimetableShare {
         }
 
         static String encode(byte[] in) {
-            StringBuilder sb = new StringBuilder((in.length + 2) / 3 * 4);
-            for (int i = 0; i < in.length; i += 3) {
-                int b = (in[i] & 0xFF) << 16;
-                if (i + 1 < in.length) b |= (in[i + 1] & 0xFF) << 8;
-                if (i + 2 < in.length) b |= (in[i + 2] & 0xFF);
-                sb.append(ALPHA[(b >> 18) & 63]).append(ALPHA[(b >> 12) & 63]);
-                if (i + 1 < in.length) sb.append(ALPHA[(b >> 6) & 63]);
-                if (i + 2 < in.length) sb.append(ALPHA[b & 63]);
-            }
-            return sb.toString();
+            return ENCODER.encodeToString(in);
         }
 
         static byte[] decode(String s) {
-            int[] rev = new int[128];
-            java.util.Arrays.fill(rev, -1);
-            for (int i = 0; i < ALPHA.length; i++) rev[ALPHA[i]] = i;
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            int buf = 0, bits = 0;
-            for (int i = 0; i < s.length(); i++) {
-                char ch = s.charAt(i);
-                if (ch >= 128 || rev[ch] < 0) throw new IllegalArgumentException("bad char");
-                buf = (buf << 6) | rev[ch];
-                bits += 6;
-                if (bits >= 8) {
-                    bits -= 8;
-                    out.write((buf >> bits) & 0xFF);
-                }
-            }
-            return out.toByteArray();
+            return DECODER.decode(s);
         }
     }
 

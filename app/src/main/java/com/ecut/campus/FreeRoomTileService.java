@@ -1,9 +1,12 @@
 package com.ecut.campus;
 
+import android.app.PendingIntent;
 import android.content.Intent;
-import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
+
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper;
+import androidx.core.service.quicksettings.TileServiceCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,9 +25,7 @@ public final class FreeRoomTileService extends TileService {
         try {
             tile.setLabel("今日空教室");
             int freeCount = countCachedFreeRooms();
-            if (Build.VERSION.SDK_INT >= 29) {
-                tile.setSubtitle(freeCount > 0 ? "缓存 " + freeCount + " 间空闲" : "点击查询空教室");
-            }
+            tile.setSubtitle(freeCount > 0 ? "缓存 " + freeCount + " 间空闲" : "点击查询空教室");
             tile.setState(freeCount > 0 ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
             tile.updateTile();
         } catch (Throwable ignored) {
@@ -46,12 +47,12 @@ public final class FreeRoomTileService extends TileService {
     }
 
     @Override
-    @SuppressWarnings("deprecation")
     public void onClick() {
         super.onClick();
         Intent i = new Intent(this, SdjtuStudyActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(WebShellActivity.EXTRA_TARGET_KEY, SdjtuAcademicPages.Feature.ROOMS.target);
-        startActivityAndCollapse(i);
+        TileServiceCompat.startActivityAndCollapse(this,
+                new PendingIntentActivityWrapper(this, 81, i, PendingIntent.FLAG_UPDATE_CURRENT, false));
     }
 }

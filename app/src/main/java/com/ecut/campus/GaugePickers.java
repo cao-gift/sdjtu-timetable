@@ -226,11 +226,9 @@ public final class GaugePickers {
         p.setDisplayedValues(labels);
         p.setValue(Math.max(min, Math.min(max, value)));
         p.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            p.setTextColor(G.INK);
-            p.setTextSize(dp(a, 22));
-            p.setSelectionDividerHeight(Math.max(1, dp(a, 1)));
-        }
+        p.setTextColor(G.INK);
+        p.setTextSize(dp(a, 22));
+        p.setSelectionDividerHeight(Math.max(1, dp(a, 1)));
         return p;
     }
 

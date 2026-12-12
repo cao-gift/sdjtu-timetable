@@ -132,7 +132,7 @@ public final class ClassReminder {
         long now = System.currentTimeMillis();
         if (start <= 0 || now > end) return;
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+        if (nm != null) {
             NotificationChannel ch = new NotificationChannel(CH, "上课提醒", NotificationManager.IMPORTANCE_DEFAULT);
             ch.setDescription("上课前提醒课程和教室");
             ch.setSound(null, null);

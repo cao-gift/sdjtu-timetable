@@ -7,7 +7,7 @@
 **山东交通学院专属安卓课表应用** · 一次登录 WebVPN，离线秒开课表、成绩、空教室、培养方案与考试
 
 [![Version](https://img.shields.io/badge/Version-v1.7.5_(87)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
-[![Android](https://img.shields.io/badge/Android-7.0+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
+[![Android](https://img.shields.io/badge/Android-10+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/官网直连-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)
 
@@ -96,7 +96,7 @@
 
 ### 下载安装
 
-1. 前往 **[国内官网（高速直连）](https://lvlv.freeblock.cn)** 或 **[GitHub Releases](https://github.com/cao-gift/sdjtu-timetable/releases)** 下载最新 APK，在 **Android 7.0+** 设备安装（应用内检查更新优先直连官网并校验 SHA-256，自动支持多路镜像回退）。
+1. 前往 **[国内官网（高速直连）](https://lvlv.freeblock.cn)** 或 **[GitHub Releases](https://github.com/cao-gift/sdjtu-timetable/releases)** 下载最新 APK，在 **Android 10+** 设备安装（应用内检查更新优先直连官网并校验 SHA-256，自动支持多路镜像回退）。
 2. 打开「设置 → 登录统一门户」登录交院 WebVPN 即可同步数据。
 
 ### 本地编译（JDK 17）

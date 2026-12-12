@@ -21,9 +21,8 @@ final class BgAllow {
     private BgAllow() {
     }
 
-    /** 已经「不受电池优化限制」。Android 6 以下没有这回事，算放行。 */
+    /** 已经「不受电池优化限制」。 */
     static boolean ignoring(Context c) {
-        if (Build.VERSION.SDK_INT < 23) return true;
         try {
             PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
             return pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
@@ -56,7 +55,6 @@ final class BgAllow {
     }
 
     static void requestIgnore(Activity a) {
-        if (Build.VERSION.SDK_INT < 23) return;
         Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                 .setData(Uri.parse("package:" + a.getPackageName()));
         if (start(a, i)) return;

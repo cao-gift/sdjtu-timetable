@@ -371,11 +371,10 @@ public final class ClassWidget extends AppWidgetProvider {
             // Android 12+：课程条直接装进小组件，不再让桌面去连列表服务。
             // 有的桌面（如 vivo OriginOS）升级或进程被杀后连不上服务，只剩标题、下面一片空白。
             long builtAt = System.currentTimeMillis();
-            int nowMin = ClassPlans.nowMinutes(builtAt);
             RemoteViews.RemoteCollectionItems.Builder b = new RemoteViews.RemoteCollectionItems.Builder()
                     .setHasStableIds(false).setViewTypeCount(1);
             for (int i = 0; i < card.chips.size(); i++) {
-                b.addItem(i, ClassWidgetService.item(c, card.chips.get(i), itemTheme, ca, builtAt, nowMin));
+                b.addItem(i, ClassWidgetService.item(c, card.chips.get(i), itemTheme, ca, builtAt));
             }
             v.setRemoteAdapter(R.id.w_list, b.build());
         } else {

@@ -219,19 +219,17 @@ public final class PinWidgetActivity extends AppCompatActivity {
     /** 「仍然试试一键添加」：只发一次请求，不等、不跳权限页；桌面真放好了回调照样会到。 */
     private void tryAnyway() {
         if (done || isFinishing()) return;
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                AppWidgetManager m = AppWidgetManager.getInstance(this);
-                if (m != null && m.isRequestPinAppWidgetSupported()) {
-                    countBefore = placed();
-                    m.requestPinAppWidget(new ComponentName(this, selectedProvider()),
-                            null, pinCallback());
-                    GaugeNotice.showLong(this, "已经请过桌面了；没弹窗的话就按上面几步手动加");
-                    return;
-                }
-            } catch (Exception ignored) {
-                // 落到下面的提示
+        try {
+            AppWidgetManager m = AppWidgetManager.getInstance(this);
+            if (m != null && m.isRequestPinAppWidgetSupported()) {
+                countBefore = placed();
+                m.requestPinAppWidget(new ComponentName(this, selectedProvider()),
+                        null, pinCallback());
+                GaugeNotice.showLong(this, "已经请过桌面了；没弹窗的话就按上面几步手动加");
+                return;
             }
+        } catch (Exception ignored) {
+            // 落到下面的提示
         }
         GaugeNotice.showLong(this, "这个桌面不支持一键添加，按上面几步手动加");
     }
@@ -276,19 +274,6 @@ public final class PinWidgetActivity extends AppCompatActivity {
         secondary.setText("再试一次");
         secondary.setVisibility(View.VISIBLE);
         secondary.setOnClickListener(v -> ask());
-    }
-
-    private void showUnsupported() {
-        asking = false;
-        status.setText("这个桌面不支持一键添加，手动加一下：");
-        steps.setText("1. 长按桌面空白处\n2. 点「小组件」（vivo 叫「原子组件」）\n3. 搜「驴驴课表」\n4. 选「今日课程」拖到桌面");
-        steps.setVisibility(View.VISIBLE);
-        primary.setText("知道了");
-        primary.setEnabled(true);
-        primary.setOnClickListener(v -> finish());
-        secondary.setText("去开启权限");
-        secondary.setVisibility(View.VISIBLE);
-        secondary.setOnClickListener(v -> openPermission());
     }
 
     private void showDone() {
@@ -340,25 +325,22 @@ public final class PinWidgetActivity extends AppCompatActivity {
         ui.removeCallbacks(timeout);
         ui.removeCallbacks(afterReturn);
         boolean sent = false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            try {
-                AppWidgetManager m = AppWidgetManager.getInstance(this);
-                if (m != null && m.isRequestPinAppWidgetSupported()) {
-                    countBefore = placed();
-                    PendingIntent ok = pinCallback();
-                    Class<?> provider = selectedProvider();
-                    asking = true;
-                    pausedWhileAsking = false;
-                    sent = m.requestPinAppWidget(new ComponentName(this, provider), null, ok);
-                }
-            } catch (Exception e) {
-                sent = false;
+        try {
+            AppWidgetManager m = AppWidgetManager.getInstance(this);
+            if (m != null && m.isRequestPinAppWidgetSupported()) {
+                countBefore = placed();
+                PendingIntent ok = pinCallback();
+                Class<?> provider = selectedProvider();
+                asking = true;
+                pausedWhileAsking = false;
+                sent = m.requestPinAppWidget(new ComponentName(this, provider), null, ok);
             }
+        } catch (Exception e) {
+            sent = false;
         }
         if (!sent) {
             asking = false;
-            if (Build.VERSION.SDK_INT >= 26) showHelp(true);
-            else showUnsupported();
+            showHelp(true);
             return;
         }
         showWaiting();

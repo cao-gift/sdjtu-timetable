@@ -79,7 +79,7 @@ public final class NextClassNotice {
 
     private static void post(Context c, NextClassText.Notice n, long now) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+        if (nm != null) {
             NotificationChannel ch = new NotificationChannel(CH, "下一节课", NotificationManager.IMPORTANCE_LOW);
             ch.setDescription("通知栏常驻显示下一节课（静音，不弹出）");
             ch.setSound(null, null);

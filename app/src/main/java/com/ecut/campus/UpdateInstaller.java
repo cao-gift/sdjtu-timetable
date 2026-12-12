@@ -7,7 +7,6 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -102,15 +101,13 @@ public final class UpdateInstaller {
     }
 
     private static void ensureUpdateChannel(Context c) {
-        if (Build.VERSION.SDK_INT >= 26) {
-            android.app.NotificationManager nm =
-                    (android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                android.app.NotificationChannel ch = new android.app.NotificationChannel(
-                        CH_UPDATE, "应用更新", android.app.NotificationManager.IMPORTANCE_LOW);
-                ch.setSound(null, null);
-                nm.createNotificationChannel(ch);
-            }
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                    CH_UPDATE, "应用更新", android.app.NotificationManager.IMPORTANCE_LOW);
+            ch.setSound(null, null);
+            nm.createNotificationChannel(ch);
         }
     }
 
@@ -187,7 +184,7 @@ public final class UpdateInstaller {
         for (File f : fs) {
             if (!f.getName().endsWith(".apk")) { f.delete(); continue; }
             PackageInfo pi = archiveInfo(c, f);
-            if (pi == null || versionCode(pi) <= BuildConfig.VERSION_CODE) f.delete();
+            if (pi == null || pi.getLongVersionCode() <= BuildConfig.VERSION_CODE) f.delete();
         }
     }
 
@@ -325,10 +322,9 @@ public final class UpdateInstaller {
             PackageInfo pi = archiveInfo(c, apk);
             if (pi == null) return "不是有效的安装包";
             if (!c.getPackageName().equals(pi.packageName)) return "不是驴驴课表的安装包";
-            if (versionCode(pi) <= BuildConfig.VERSION_CODE) return "版本没有比现在新";
-            PackageInfo me = Build.VERSION.SDK_INT >= 28
-                    ? c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES)
-                    : c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNATURES);
+            if (pi.getLongVersionCode() <= BuildConfig.VERSION_CODE) return "版本没有比现在新";
+            PackageInfo me = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
             Set<String> mine = certs(me), theirs = certs(pi);
             if (mine.isEmpty() || !mine.equals(theirs)) return "签名和已安装的不一致";
             return null;
@@ -337,25 +333,16 @@ public final class UpdateInstaller {
         }
     }
 
-    @SuppressWarnings("deprecation")
     private static PackageInfo archiveInfo(Context c, File apk) {
-        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        return c.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+        return c.getPackageManager().getPackageArchiveInfo(
+                apk.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES);
     }
 
-    @SuppressWarnings("deprecation")
-    private static long versionCode(PackageInfo pi) {
-        return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
-    }
-
-    @SuppressWarnings("deprecation")
     private static Set<String> certs(PackageInfo pi) throws Exception {
-        Signature[] sigs;
-        if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+        Signature[] sigs = null;
+        if (pi.signingInfo != null) {
             sigs = pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners()
                     : pi.signingInfo.getSigningCertificateHistory();
-        } else {
-            sigs = pi.signatures;
         }
         Set<String> out = new HashSet<>();
         if (sigs == null) return out;
@@ -381,7 +368,7 @@ public final class UpdateInstaller {
     }
 
     private static void install(Activity a, File apk, Updater.Release r) {
-        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
+        if (!a.getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(a)
                     .setTitle("需要允许驴驴课表安装更新")
                     .setMessage("安装包已下载并校验好。系统要求先在设置里打开「允许安装未知应用」，"

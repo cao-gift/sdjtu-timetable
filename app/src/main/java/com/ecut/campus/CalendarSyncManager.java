@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.CalendarContract;
 
 import androidx.appcompat.app.AlertDialog;
@@ -39,7 +38,6 @@ final class CalendarSyncManager {
     private CalendarSyncManager() {}
 
     static boolean hasPermission(Context c) {
-        if (Build.VERSION.SDK_INT < 23) return true;
         return ContextCompat.checkSelfPermission(c, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
                 && ContextCompat.checkSelfPermission(c, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED;
     }
@@ -76,12 +74,10 @@ final class CalendarSyncManager {
 
     private static void requestOrSync(Activity a, Runnable onUpdated) {
         if (!hasPermission(a)) {
-            if (Build.VERSION.SDK_INT >= 23) {
-                a.requestPermissions(new String[]{
-                        Manifest.permission.READ_CALENDAR,
-                        Manifest.permission.WRITE_CALENDAR
-                }, REQ_CALENDAR_PERM);
-            }
+            a.requestPermissions(new String[]{
+                    Manifest.permission.READ_CALENDAR,
+                    Manifest.permission.WRITE_CALENDAR
+            }, REQ_CALENDAR_PERM);
             return;
         }
         if (pendingAutoEnable) {

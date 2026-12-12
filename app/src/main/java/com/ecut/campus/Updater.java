@@ -121,18 +121,13 @@ public final class Updater {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     c.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return false;
-            if (android.os.Build.VERSION.SDK_INT >= 23) {
-                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
-                return nc != null
-                        && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                        && (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
-                        || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
-                        || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
-                        || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN));
-            }
-            @SuppressWarnings("deprecation")
-            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
-            return ni != null && ni.isConnected();
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return nc != null
+                    && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                    || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+                    || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN));
         } catch (Throwable ignored) {
             return false;
         }
@@ -145,13 +140,8 @@ public final class Updater {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
                     c.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return false;
-            if (android.os.Build.VERSION.SDK_INT >= 23) {
-                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
-                return nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
-            }
-            @SuppressWarnings("deprecation")
-            android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
-            return ni != null && ni.isConnected() && ni.getType() == android.net.ConnectivityManager.TYPE_WIFI;
+            android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI);
         } catch (Throwable ignored) {
             return false;
         }
