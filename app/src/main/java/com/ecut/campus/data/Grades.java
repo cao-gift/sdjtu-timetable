@@ -269,16 +269,36 @@ public final class Grades {
         return fromJson(new JSONObject(json));
     }
 
+    /** 判断成绩是否尚未正式出分（空白、占位符、缓考、待公布等）。 */
+    public static boolean isScorePending(String scoreText, Double scoreVal) {
+        if (scoreVal != null) return false;
+        if (scoreText == null) return true;
+        String s = scoreText.trim();
+        if (s.isEmpty() || "-".equals(s) || "--".equals(s) || "—".equals(s) || "无".equals(s)) {
+            return true;
+        }
+        return s.contains("缓考") || s.contains("待公布") || s.contains("未公布") || s.contains("暂缓") || s.contains("未录入");
+    }
+
     public static boolean evaluatePassed(String scoreText, Double scoreVal) {
         if (scoreVal != null) {
             return scoreVal >= 60.0;
         }
-        if (scoreText == null) return true;
+        if (isScorePending(scoreText, null)) return false;
         String s = scoreText.trim();
-        if (s.contains("不及格") || s.contains("不合格") || s.contains("缺考") || s.contains("作弊") || s.contains("未通过")) {
+        String upper = s.toUpperCase(Locale.ROOT);
+        if (s.contains("不及格") || s.contains("不合格") || s.contains("未通过") || s.contains("未达标")
+                || s.contains("缺考") || s.contains("作弊") || s.contains("违纪") || s.contains("取消")
+                || "F".equals(upper) || "E".equals(upper) || "NP".equals(upper) || "FAIL".equals(upper)) {
             return false;
         }
-        return true;
+        if (s.contains("优") || s.contains("良") || s.contains("中") || s.contains("及格")
+                || s.contains("合格") || s.contains("通过") || s.contains("免修")
+                || "P".equals(upper) || "PASS".equals(upper)
+                || upper.matches("[ABCD][+-]?")) {
+            return true;
+        }
+        return false;
     }
 
     public static Double tryParseDouble(String s) {

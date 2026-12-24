@@ -310,6 +310,7 @@ final class CourseBlockActions {
         Timetable.Adjust adj = new Timetable.Adjust();
         adj.type = type;
         adj.name = c.name;
+        adj.courseKey = c.key == null ? "" : c.key;
         adj.week = week;
         adj.day = s.dayOfWeek;
         adj.start = s.startSection;

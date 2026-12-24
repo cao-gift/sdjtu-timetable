@@ -281,20 +281,39 @@ public final class CourseTodo {
         return "剩 " + days + " 天（" + Dates.md(item.dueDate) + "）";
     }
 
-    /** 找出下一次应触发的作业截止提醒（截止前一天 20:00 与截止当天 08:30）。 */
+    /** 找出下一次应触发的作业截止提醒（首条；截止前一天 20:00 与截止当天 08:30）。 */
     public DeadlineTrigger nextDeadlineReminder(long nowMs) {
-        DeadlineTrigger best = null;
+        List<DeadlineTrigger> batch = nextDeadlineReminders(nowMs);
+        return batch.isEmpty() ? null : batch.get(0);
+    }
+
+    /** 找出下一次最早触发时刻的全部作业截止提醒（支持同日多项作业一并提醒，不漏报）。 */
+    public List<DeadlineTrigger> nextDeadlineReminders(long nowMs) {
+        long bestTime = Long.MAX_VALUE;
+        List<DeadlineTrigger> best = new ArrayList<>();
         for (Item it : items) {
-            if (it.done) continue;
+            if (it == null || it.done) continue;
             long dueDay = parseDueDayStart(it.dueDate);
             if (dueDay < 0) continue;
             long eveBefore = dueDay - 4L * 60 * 60 * 1000; // 前一天 20:00
             long morningOf = dueDay + 8L * 60 * 60 * 1000 + 30L * 60 * 1000; // 当天 08:30
-            if (eveBefore > nowMs && (best == null || eveBefore < best.fireAtMillis)) {
-                best = new DeadlineTrigger(it, eveBefore, "明天截止");
+            if (eveBefore > nowMs) {
+                if (eveBefore < bestTime) {
+                    bestTime = eveBefore;
+                    best.clear();
+                    best.add(new DeadlineTrigger(it, eveBefore, "明天截止"));
+                } else if (eveBefore == bestTime) {
+                    best.add(new DeadlineTrigger(it, eveBefore, "明天截止"));
+                }
             }
-            if (morningOf > nowMs && (best == null || morningOf < best.fireAtMillis)) {
-                best = new DeadlineTrigger(it, morningOf, "今天截止");
+            if (morningOf > nowMs) {
+                if (morningOf < bestTime) {
+                    bestTime = morningOf;
+                    best.clear();
+                    best.add(new DeadlineTrigger(it, morningOf, "今天截止"));
+                } else if (morningOf == bestTime) {
+                    best.add(new DeadlineTrigger(it, morningOf, "今天截止"));
+                }
             }
         }
         return best;

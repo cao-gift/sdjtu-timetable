@@ -19,22 +19,30 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 课块下雨提示的 Open-Meteo 拉取、3 小时缓存和小组件静态雨效位图。
+ * 课块下雨提示的预报拉取（优先官网 EdgeOne 边缘缓存，失败回退 Open-Meteo 直连）、3 小时缓存和小组件静态雨效位图。
  *
  * 使用山东交通学院固定校区坐标（无影山 / 长清 / 威海），无需任何定位权限。
- * 离线或缓存过期时静默不显示，不弹错误。
+ * 离线或缓存过期时静默不显示，不弹错误；拉取异常写入 DiagLog 并短冷却避让。
  */
 public final class RainWeather {
 
-    private static final String CACHE_FILE = "rain_forecast.json";
+    private static final String CACHE_FILE_PREFIX = "rain_forecast_";
+    private static final String LEGACY_CACHE_FILE = "rain_forecast.json";
+    private static final int MAX_BODY_BYTES = 256 * 1024;
 
     private static volatile RainForecast memoryCache;
+    private static volatile String memoryCampusId = "";
     private static volatile long memoryLoadedAt = -1L;
+    private static volatile long lastFailedAt = 0L;
+    private static final java.util.concurrent.atomic.AtomicLong campusEpoch =
+            new java.util.concurrent.atomic.AtomicLong(0);
     private static final AtomicBoolean refreshing = new AtomicBoolean(false);
+    private static final AtomicBoolean pendingRetry = new AtomicBoolean(false);
 
     private RainWeather() {}
 
@@ -48,30 +56,40 @@ public final class RainWeather {
         return RainForecast.Campus.byId(ctx == null ? null : Prefs.rainCampus(ctx));
     }
 
-    /** 切换校区后清掉旧缓存，便于立即拉取新校区天气。 */
+    /** 切换校区后清掉旧缓存并递增代次，拦截在途旧校区请求写回。 */
     public static void clearCache(Context ctx) {
+        campusEpoch.incrementAndGet();
         memoryCache = null;
+        memoryCampusId = "";
         memoryLoadedAt = -1L;
+        lastFailedAt = 0L;
         if (ctx != null) {
             Prefs.setRainFetchedAt(ctx, 0L);
-            try { cacheFile(ctx).delete(); } catch (Throwable ignored) {}
+            Prefs.setRainSource(ctx, "");
+            Prefs.setRainLastError(ctx, "");
+            try { new File(ctx.getApplicationContext().getFilesDir(), LEGACY_CACHE_FILE).delete(); } catch (Throwable ignored) {}
+            for (RainForecast.Campus c : RainForecast.Campus.values()) {
+                try { cacheFile(ctx, c.id).delete(); } catch (Throwable ignored) {}
+            }
         }
     }
 
-    private static File cacheFile(Context ctx) {
-        return new File(ctx.getApplicationContext().getFilesDir(), CACHE_FILE);
+    private static File cacheFile(Context ctx, String campusId) {
+        String id = RainForecast.Campus.byId(campusId).id;
+        return new File(ctx.getApplicationContext().getFilesDir(), CACHE_FILE_PREFIX + id + ".json");
     }
 
-    /** 读取当前可用的天气预报；未开开关或缓存已过期时返回 null。 */
+    /** 读取当前校区的可用天气预报；未开开关或缓存已过期时返回 null。 */
     @Nullable
     public static RainForecast current(Context ctx) {
         if (!active(ctx)) return null;
         long fetchedAt = Prefs.rainFetchedAt(ctx);
         if (fetchedAt <= 0L) return null;
+        String campusId = currentCampus(ctx).id;
         RainForecast rf = memoryCache;
-        if (rf == null || memoryLoadedAt != fetchedAt) {
+        if (rf == null || memoryLoadedAt != fetchedAt || !campusId.equals(memoryCampusId)) {
             try {
-                File f = cacheFile(ctx);
+                File f = cacheFile(ctx, campusId);
                 if (!f.isFile()) return null;
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 try (FileInputStream in = new FileInputStream(f)) {
@@ -82,6 +100,7 @@ public final class RainWeather {
                 String raw = new String(out.toByteArray(), StandardCharsets.UTF_8);
                 rf = RainForecast.parse(raw, fetchedAt);
                 memoryCache = rf;
+                memoryCampusId = campusId;
                 memoryLoadedAt = fetchedAt;
             } catch (Throwable ignored) {
                 return null;
@@ -130,24 +149,43 @@ public final class RainWeather {
 
     /** 需要时在后台刷新天气（默认约 3 小时一次），成功后刷新桌面小组件并回调 UI。 */
     public static void refreshIfNeeded(Context ctx, boolean force, @Nullable Runnable onUiUpdated) {
+        refreshIfNeeded(ctx, force, onUiUpdated, null);
+    }
+
+    /** 需要时在后台刷新天气，支持在失败后回调刷新状态展示。 */
+    public static void refreshIfNeeded(Context ctx, boolean force,
+                                       @Nullable Runnable onUiUpdated,
+                                       @Nullable Runnable onFailed) {
         if (ctx == null || !active(ctx) || !Prefs.isPrivacyAccepted(ctx)) return;
         Context app = ctx.getApplicationContext();
         RainForecast cur = current(app);
         long now = System.currentTimeMillis();
         if (!force && cur != null && !cur.needsRefresh(now)) return;
-        if (!refreshing.compareAndSet(false, true)) return;
+        if (!force && RainForecast.inFailCooldown(lastFailedAt, now)) return;
+        if (!Updater.hasNetwork(app)) return;
+        if (!refreshing.compareAndSet(false, true)) {
+            if (force) pendingRetry.set(true);
+            return;
+        }
 
         RainForecast.Campus campus = currentCampus(app);
+        long reqEpoch = campusEpoch.get();
         Bg.run(() -> {
             try {
-                boolean ok = fetchAndSave(app, campus.lat, campus.lon);
+                boolean ok = fetchAndSave(app, campus, reqEpoch);
                 if (ok) {
                     ClassWidget.updateAll(app);
                     if (onUiUpdated != null) Bg.main(onUiUpdated);
+                } else if (reqEpoch == campusEpoch.get() && onFailed != null) {
+                    Bg.main(onFailed);
                 }
             } catch (Throwable ignored) {
+                if (reqEpoch == campusEpoch.get() && onFailed != null) Bg.main(onFailed);
             } finally {
                 refreshing.set(false);
+                if (pendingRetry.getAndSet(false)) {
+                    refreshIfNeeded(app, true, onUiUpdated, onFailed);
+                }
             }
         });
     }
@@ -157,46 +195,112 @@ public final class RainWeather {
         if (ctx == null || !active(ctx) || !Prefs.isPrivacyAccepted(ctx)) return;
         Context app = ctx.getApplicationContext();
         RainForecast cur = current(app);
-        if (cur != null && !cur.needsRefresh(System.currentTimeMillis())) return;
+        long now = System.currentTimeMillis();
+        if (cur != null && !cur.needsRefresh(now)) return;
+        if (RainForecast.inFailCooldown(lastFailedAt, now)) return;
+        if (!Updater.hasNetwork(app)) return;
         if (!refreshing.compareAndSet(false, true)) return;
         try {
             RainForecast.Campus campus = currentCampus(app);
-            fetchAndSave(app, campus.lat, campus.lon);
+            fetchAndSave(app, campus, campusEpoch.get());
         } catch (Throwable ignored) {
         } finally {
             refreshing.set(false);
         }
     }
 
-    private static boolean fetchAndSave(Context app, double lat, double lon) {
-        try {
-            Http.Options opts = new Http.Options();
-            opts.connectTimeoutMs = 8_000;
-            opts.readTimeoutMs = 8_000;
-            opts.headers.put("Accept", "application/json");
-            Http.Response resp = Http.get(RainForecast.url(lat, lon), opts);
-            if (resp.code != 200 || resp.body.isEmpty()) return false;
-
-            long now = System.currentTimeMillis();
-            RainForecast parsed = RainForecast.parse(resp.body, now);
-            if (parsed == null) return false;
-
-            File dst = cacheFile(app);
-            File tmp = new File(dst.getPath() + ".tmp");
-            try (FileOutputStream fo = new FileOutputStream(tmp)) {
-                fo.write(resp.body.getBytes(StandardCharsets.UTF_8));
+    private static boolean fetchAndSave(Context app, RainForecast.Campus campus, long reqEpoch) {
+        List<RainForecast.Endpoint> endpoints = RainForecast.endpoints(Updater.SITE_URL, campus);
+        StringBuilder failures = new StringBuilder();
+        for (RainForecast.Endpoint ep : endpoints) {
+            if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
+                return false;
             }
-            if (!tmp.renameTo(dst)) {
-                dst.delete();
-                if (!tmp.renameTo(dst)) return false;
+            try {
+                Http.Options opts = new Http.Options();
+                opts.connectTimeoutMs = RainForecast.CONNECT_TIMEOUT_MS;
+                opts.readTimeoutMs = RainForecast.READ_TIMEOUT_MS;
+                opts.maxRedirects = 3;
+                opts.maxBytes = MAX_BODY_BYTES;
+                opts.headers.put("Accept", "application/json");
+                opts.redirectValidator = next -> next.startsWith("https://");
+                Http.Response resp = Http.get(ep.url, opts);
+                if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
+                    return false;
+                }
+                if (resp.redirectBlocked) {
+                    appendFailure(failures, ep.label, "redirect_blocked");
+                    continue;
+                }
+                if (resp.code != 200 || resp.body.isEmpty()) {
+                    appendFailure(failures, ep.label, "http_" + resp.code);
+                    continue;
+                }
+
+                long now = System.currentTimeMillis();
+                RainForecast parsed = RainForecast.parse(resp.body, now);
+                if (parsed == null) {
+                    appendFailure(failures, ep.label, "parse_failed");
+                    continue;
+                }
+
+                if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
+                    return false;
+                }
+                File dst = cacheFile(app, campus.id);
+                File tmp = new File(dst.getPath() + ".tmp");
+                try (FileOutputStream fo = new FileOutputStream(tmp)) {
+                    fo.write(resp.body.getBytes(StandardCharsets.UTF_8));
+                }
+                if (!tmp.renameTo(dst)) {
+                    dst.delete();
+                    if (!tmp.renameTo(dst)) {
+                        appendFailure(failures, ep.label, "save_failed");
+                        continue;
+                    }
+                }
+                if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
+                    return false;
+                }
+                lastFailedAt = 0L;
+                Prefs.setRainFetchedAt(app, now);
+                Prefs.setRainSource(app, ep.label);
+                Prefs.setRainLastError(app, "");
+                memoryCache = parsed;
+                memoryCampusId = campus.id;
+                memoryLoadedAt = now;
+                DiagLog.log(app, "weather", "ok campus=" + campus.id
+                        + " src=" + ep.label
+                        + " range=" + parsed.dateRange()
+                        + (failures.length() > 0 ? " fallback_after=" + failures : ""));
+                return true;
+            } catch (Throwable e) {
+                appendFailure(failures, ep.label, shortError(e));
             }
-            Prefs.setRainFetchedAt(app, now);
-            memoryCache = parsed;
-            memoryLoadedAt = now;
-            return true;
-        } catch (Throwable ignored) {
+        }
+        if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
             return false;
         }
+        lastFailedAt = System.currentTimeMillis();
+        String summary = failures.length() > 0 ? failures.toString() : "unknown";
+        Prefs.setRainLastError(app, summary);
+        DiagLog.log(app, "weather", "fail campus=" + campus.id + " " + summary);
+        return false;
+    }
+
+    private static void appendFailure(StringBuilder sb, String label, String reason) {
+        if (sb.length() > 0) sb.append("; ");
+        sb.append(label).append(':').append(reason);
+    }
+
+    private static String shortError(Throwable e) {
+        if (e == null) return "error";
+        String name = e.getClass().getSimpleName();
+        String msg = e.getMessage();
+        if (msg == null || msg.trim().isEmpty()) return name;
+        String clean = msg.replace('\n', ' ').replace('\r', ' ').trim();
+        if (clean.length() > 48) clean = clean.substring(0, 48);
+        return name + "(" + clean + ")";
     }
 
     /**

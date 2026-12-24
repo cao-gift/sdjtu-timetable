@@ -23,11 +23,22 @@ public final class GradesStore {
     private static final String TAG = "GradesStore";
     private static final String FILE_NAME = "grades.json";
     private static final String TMP_NAME = "grades.json.tmp";
+    private static final String BAK_NAME = "grades.json.bak";
 
     private GradesStore() {}
 
+    private static boolean verifyFile(File f) {
+        try {
+            Grades.fromJson(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static Grades load(Context ctx) {
         File f = new File(ctx.getFilesDir(), FILE_NAME);
+        ArchiveQuarantine.recoverInterruptedReplace(f, GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
         if (!f.exists()) return new Grades();
         try {
             String json = readAll(new FileInputStream(f));
@@ -42,27 +53,14 @@ public final class GradesStore {
     }
 
     public static boolean save(Context ctx, Grades g) {
-        File dir = ctx.getFilesDir();
-        File tmp = new File(dir, TMP_NAME);
-        File dst = new File(dir, FILE_NAME);
+        if (ctx == null || g == null) return false;
+        File dst = new File(ctx.getFilesDir(), FILE_NAME);
         try {
-            String json = g.toJson().toString();
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-                fos.getFD().sync();
-            }
-            if (dst.exists() && !dst.delete()) {
-                Log.w(TAG, "旧成绩文件删除失败，继续覆盖");
-            }
-            if (!tmp.renameTo(dst)) {
-                Log.e(TAG, "rename 失败");
-                return false;
-            }
-            return true;
+            byte[] bytes = g.toJson().toString().getBytes(StandardCharsets.UTF_8);
+            return ArchiveQuarantine.replaceFileSafely(dst, bytes,
+                    GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
         } catch (Exception e) {
             Log.e(TAG, "保存成绩失败", e);
-            if (tmp.exists()) tmp.delete();
             return false;
         }
     }
@@ -75,6 +73,7 @@ public final class GradesStore {
         File dir = ctx.getFilesDir();
         new File(dir, FILE_NAME).delete();
         new File(dir, TMP_NAME).delete();
+        new File(dir, BAK_NAME).delete();
     }
 
     /**

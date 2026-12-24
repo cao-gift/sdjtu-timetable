@@ -47,8 +47,8 @@ public final class QiangzhiGrades {
         return m.find() ? m.group(0) : "";
     }
 
-    /** 从分页提示文案解析总页数，范围收敛在 [1, MAX_PAGES]。 */
-    public static int totalPages(String html) {
+    /** 从分页提示文案解析原始声明总页数（不截断，用于检测超过上限）。 */
+    public static int rawTotalPages(String html) {
         if (html == null || html.isEmpty()) return 1;
         String plain = QiangzhiSource.text(html);
         Matcher m = TOTAL_PAGES_CN.matcher(plain);
@@ -60,11 +60,16 @@ public final class QiangzhiGrades {
         if (matched) {
             try {
                 int n = Integer.parseInt(m.group(1));
-                if (n > 1) return Math.min(n, MAX_PAGES);
+                if (n > 1) return n;
             } catch (NumberFormatException ignored) {
             }
         }
         return 1;
+    }
+
+    /** 从分页提示文案解析总页数，范围收敛在 [1, MAX_PAGES]。 */
+    public static int totalPages(String html) {
+        return Math.min(rawTotalPages(html), MAX_PAGES);
     }
 
     /** 判断成绩页是否明确提示无查询权限或未完成评教。 */
@@ -98,30 +103,34 @@ public final class QiangzhiGrades {
                 "try{" +
                 "var MAX_PAGES=" + MAX_PAGES + ";" +
                 "function pick(doc){var t=doc&&doc.getElementById('dataList');return t?t.outerHTML:'';}" +
-                "function totalPages(doc){" +
+                "function rawTotalPages(doc){" +
                 "if(!doc||!doc.body)return 1;" +
                 "var txt=doc.body.textContent||'';" +
                 "var m=txt.match(/共\\s*(\\d+)\\s*页/)||txt.match(/\\/\\s*(\\d+)\\s*页/);" +
-                "if(m){var n=parseInt(m[1],10);if(n>1)return Math.min(n,MAX_PAGES);}" +
+                "if(m){var n=parseInt(m[1],10);if(n>1)return n;}" +
                 "return 1;}" +
                 "function postPage(url,page){" +
                 "var x=new XMLHttpRequest();x.open('POST',url,false);" +
                 "x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');" +
                 "var q='kksj=&kcxz=&kcmc=&xsfs=all';" +
                 "if(page>1)q+='&pageNum='+page+'&pageIndex='+page;" +
-                "x.send(q);return x.responseText||'';}" +
+                "x.send(q);if(x.status&&x.status!==200)throw new Error('http_'+x.status);return x.responseText||'';}" +
                 "var r=pick(document);if(r&&location.search.indexOf('kksj=')<0&&document.body" +
-                "&&/cjcx_list/.test(location.pathname)&&totalPages(document)<=1)return r;" +
+                "&&/cjcx_list/.test(location.pathname)&&rawTotalPages(document)<=1)return r;" +
                 "var p=location.pathname;var i=p.indexOf('/jsxsd/');" +
                 "var base=i>=0?p.substring(0,i+7):'/jsxsd/';" +
                 "var url=base+'kscj/cjcx_list';" +
                 "var txt=postPage(url,1);" +
                 "try{var d=new DOMParser().parseFromString(txt,'text/html');var r2=pick(d);" +
                 "if(r2){" +
-                "var pages=totalPages(d);var tables=[r2];var seen={};seen[r2]=true;" +
-                "for(var pg=2;pg<=pages&&pg<=MAX_PAGES;pg++){" +
+                "var pages=rawTotalPages(d);" +
+                "if(pages>MAX_PAGES)return '__PARTIAL__:1/'+pages+':exceed_max_pages';" +
+                "var tables=[r2];var seen={};seen[r2]=true;" +
+                "for(var pg=2;pg<=pages;pg++){" +
                 "try{var t2=postPage(url,pg);var d2=new DOMParser().parseFromString(t2,'text/html');" +
-                "var rp=pick(d2);if(!rp||seen[rp])break;seen[rp]=true;tables.push(rp);}catch(e){break;}}" +
+                "var rp=pick(d2);if(!rp)return '__PARTIAL__:'+tables.length+'/'+pages+':empty_page_'+pg;" +
+                "if(seen[rp])return '__PARTIAL__:'+tables.length+'/'+pages+':dup_page_'+pg;" +
+                "seen[rp]=true;tables.push(rp);}catch(e){return '__PARTIAL__:'+tables.length+'/'+pages+':err_page_'+pg;}}" +
                 "return tables.join('\\n');}" +
                 "var b=(d.body&&d.body.textContent)||'';if(/无(操作)?权限|未开放|评教/.test(b)&&b.length<2000)return '__NOPERM__';}catch(e){}" +
                 "if(r)return r;" +

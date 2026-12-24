@@ -77,7 +77,7 @@ public final class WeekGridWidget extends AppWidgetProvider {
             try {
                 RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_week_grid);
                 int[] dp = WidgetBg.sizeDp(m, id, 310, 310);
-                Bitmap gridBmp = drawBitmap(c, tc, dp, theme, night, tt, sched, week, displayDays, hidden);
+                Bitmap gridBmp = drawBitmap(c, tc, dp, theme, night, tt, sched, start, week, displayDays, hidden);
                 if (gridBmp != null) {
                     rv.setImageViewBitmap(R.id.ww_image, gridBmp);
                     rv.setViewVisibility(R.id.ww_image, View.VISIBLE);
@@ -95,8 +95,8 @@ public final class WeekGridWidget extends AppWidgetProvider {
     }
 
     private static Bitmap drawBitmap(Context c, Context tc, int[] dpSize, int theme, boolean night,
-                                     Timetable tt, ScheduleSettings sched, int week, int displayDays,
-                                     List<String> hidden) {
+                                     Timetable tt, ScheduleSettings sched, String semesterStart,
+                                     int week, int displayDays, List<String> hidden) {
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float d = dm.density;
         int wpx = Math.max(180, Math.round(dpSize[0] * d));
@@ -155,8 +155,14 @@ public final class WeekGridWidget extends AppWidgetProvider {
         String weekLbl = String.format(Locale.US, "第 %02d 周", Math.max(1, week));
         canvas.drawText(weekLbl, padX, padTop + 12f * px, tp);
 
+        int sections = Math.max(8, Math.min(12, sched.sectionCount()));
+        int[] overflow = new int[1];
+        List<TimetablePoster.Block> blocks = TimetablePoster.collectBlocks(
+                tt, semesterStart, week, displayDays, sections, hidden, overflow);
+
         String todayStr = "周" + DAYS[Math.max(0, Math.min(6, WeekMath.todayDayOfWeek() - 1))]
-                + " · " + WeekMath.todayDateLabel().substring(5);
+                + " · " + WeekMath.todayDateLabel().substring(5)
+                + (overflow[0] > 0 ? " · 另有" + overflow[0] + "节晚课" : "");
         tp.setTypeface(Typeface.MONOSPACE);
         tp.setTextSize(10f * px);
         tp.setColor(sub);
@@ -168,7 +174,6 @@ public final class WeekGridWidget extends AppWidgetProvider {
         float bodyTop = headTop + dayHeadH;
         float bodyBot = H - padBot;
 
-        int sections = Math.max(8, Math.min(12, sched.sectionCount()));
         float railW = 16f * px;
         float gridLeft = padX + railW;
         float gridRight = W - padX;
@@ -204,8 +209,7 @@ public final class WeekGridWidget extends AppWidgetProvider {
             }
         }
 
-        // 绘制课程块
-        List<TimetablePoster.Block> blocks = TimetablePoster.collectBlocks(tt, week, displayDays, sections, hidden);
+        // 绘制课程块（已叠加本周调课与补课）
         TimetableView.applyPalette(night);
         TextPaint blockTp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         blockTp.setTypeface(Typeface.DEFAULT_BOLD);
@@ -236,7 +240,8 @@ public final class WeekGridWidget extends AppWidgetProvider {
             }
 
             int twPx = Math.max(8, Math.round(r.width() - 5f * px));
-            String name = b.course.name == null ? "" : b.course.name;
+            String rawName = b.course.name == null ? "" : b.course.name;
+            String name = b.tag.isEmpty() ? rawName : ("[" + b.tag + "]" + rawName);
             blockTp.setColor(fgCol);
             locTp.setColor(fgCol);
             locTp.setAlpha(200);

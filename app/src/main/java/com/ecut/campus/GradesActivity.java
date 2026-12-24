@@ -82,6 +82,24 @@ public class GradesActivity extends AppCompatActivity {
         final LinearLayout tagRow;
         final TextView[] badgePool = new TextView[3];
         final GradientDrawable[] badgeBgs = new GradientDrawable[3];
+        int bindToken;
+        androidx.dynamicanimation.animation.SpringAnimation rotSpring, sxSpring, sySpring, barSpring;
+
+        void cancelAnimations() {
+            bindToken++;
+            if (rotSpring != null) { rotSpring.cancel(); rotSpring = null; }
+            if (sxSpring != null) { sxSpring.cancel(); sxSpring = null; }
+            if (sySpring != null) { sySpring.cancel(); sySpring = null; }
+            if (barSpring != null) { barSpring.cancel(); barSpring = null; }
+            View scoreBox = tvScore == null ? null : (View) tvScore.getParent();
+            if (scoreBox != null) {
+                scoreBox.animate().cancel();
+                scoreBox.setRotationY(0f);
+                scoreBox.setScaleX(1f);
+                scoreBox.setScaleY(1f);
+                scoreBox.setAlpha(1f);
+            }
+        }
 
         GradeRowHolder(View row, int dp7, int dp2, int dp4, int dp6) {
             divider = row.findViewById(R.id.grade_row_divider);
@@ -149,7 +167,7 @@ public class GradesActivity extends AppCompatActivity {
     }
 
     /** 翻牌：纸片微抬 + 3D 透视翻转，转到一半换真实分数，再用弹性（Spring）物理回正并展开刻度条。 */
-    private void flipReveal(View box, Runnable showScore, View bar, int barW) {
+    private void flipReveal(GradeRowHolder holder, View box, Runnable showScore, View bar, int barW) {
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
             showScore.run();
             ViewGroup.LayoutParams l = bar.getLayoutParams();
@@ -157,16 +175,18 @@ public class GradesActivity extends AppCompatActivity {
             bar.setLayoutParams(l);
             return;
         }
+        final int token = holder.bindToken;
         box.setCameraDistance(9600 * getResources().getDisplayMetrics().density);
         box.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
         box.animate()
                 .rotationY(90f)
-                .scaleX(1.05f)
-                .scaleY(1.05f)
+                .scaleX(1.03f)
+                .scaleY(1.03f)
                 .alpha(0.86f)
                 .setDuration(135)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.3f))
                 .withEndAction(() -> {
+                    if (holder.bindToken != token) return;
                     showScore.run();
                     box.setRotationY(-88f);
                     box.setAlpha(1f);
@@ -174,60 +194,68 @@ public class GradesActivity extends AppCompatActivity {
                     androidx.dynamicanimation.animation.SpringAnimation rotSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.ROTATION_Y, 0f);
-                    rotSpring.getSpring().setStiffness(340f).setDampingRatio(0.68f);
+                    rotSpring.getSpring().setStiffness(340f).setDampingRatio(0.76f);
+                    holder.rotSpring = rotSpring;
                     rotSpring.start();
 
                     androidx.dynamicanimation.animation.SpringAnimation sxSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
-                    sxSpring.getSpring().setStiffness(380f).setDampingRatio(0.72f);
+                    sxSpring.getSpring().setStiffness(380f).setDampingRatio(0.76f);
+                    holder.sxSpring = sxSpring;
                     sxSpring.start();
 
                     androidx.dynamicanimation.animation.SpringAnimation sySpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
-                    sySpring.getSpring().setStiffness(380f).setDampingRatio(0.72f);
+                    sySpring.getSpring().setStiffness(380f).setDampingRatio(0.76f);
+                    holder.sySpring = sySpring;
                     sySpring.start();
 
                     androidx.dynamicanimation.animation.SpringAnimation barSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     new androidx.dynamicanimation.animation.FloatValueHolder(0f));
                     barSpring.setSpring(new androidx.dynamicanimation.animation.SpringForce(barW)
-                            .setStiffness(260f).setDampingRatio(0.78f));
+                            .setStiffness(260f).setDampingRatio(0.80f));
                     barSpring.setMinimumVisibleChange(1f);
                     barSpring.addUpdateListener((a, value, vel) -> {
+                        if (holder.bindToken != token) {
+                            a.cancel();
+                            return;
+                        }
                         ViewGroup.LayoutParams l = bar.getLayoutParams();
                         l.width = Math.max(0, Math.round(value));
                         bar.setLayoutParams(l);
                     });
+                    holder.barSpring = barSpring;
                     barSpring.start();
                 }).start();
     }
 
-    /** 本次打开时的新成绩，离开页面后才清掉，方便用户看清是哪几门。 */
+    /** 本次打开时的新成绩完整键（学期|课程标识），避免跨学期同课号互相误清。 */
     private final java.util.Set<String> newIds = new java.util.HashSet<>();
 
     @Override
     protected void onResume() {
         super.onResume();
         newIds.clear();
-        for (String k : Prefs.newGradeKeys(this)) {
-            int bar = k.indexOf('|');
-            newIds.add(bar >= 0 ? k.substring(bar + 1) : k);
-        }
+        newIds.addAll(Prefs.newGradeKeys(this));
         refresh();
     }
 
+    private boolean isNewGradeKey(String fullKey, String legacyCid) {
+        return newIds.contains(fullKey) || newIds.contains(legacyCid);
+    }
+
     /**
-     * 只把翻开过的那门从「新成绩」里去掉；没翻的下次进来还盖着、还带标记。
-     * 全部看完才收掉通知。
+     * 只把翻开过的那门（按 学期|课号 精确匹配）从「新成绩」里去掉；全部看完才收掉通知。
      */
-    private void markSeen(String cid) {
+    private void markSeen(String fullKey, String legacyCid) {
         java.util.List<String> keep = new java.util.ArrayList<>();
         for (String k : Prefs.newGradeKeys(this)) {
-            int bar = k.indexOf('|');
-            String id = bar >= 0 ? k.substring(bar + 1) : k;
-            if (!id.equals(cid)) keep.add(k);
+            if (k.equals(fullKey)) continue;
+            if (k.indexOf('|') < 0 && k.equals(legacyCid)) continue;
+            keep.add(k);
         }
         Prefs.setNewGradeKeys(this, keep);
         if (keep.isEmpty()) {
@@ -389,6 +417,7 @@ public class GradesActivity extends AppCompatActivity {
         for (int i = 0; i < listBox.getChildCount(); i++) {
             View child = listBox.getChildAt(i);
             if (child.getTag() instanceof GradeRowHolder) {
+                ((GradeRowHolder) child.getTag()).cancelAnimations();
                 child.setOnClickListener(null);
                 child.setClickable(false);
                 gradeRowPool.add(child);
@@ -405,23 +434,19 @@ public class GradesActivity extends AppCompatActivity {
             idx++;
             View row = acquireGradeRow(inf, listBox);
             GradeRowHolder h = (GradeRowHolder) row.getTag();
+            h.cancelAnimations();
             if (h.divider != null) h.divider.setVisibility(idx == totalShown ? View.GONE : View.VISIBLE);
             View bar = h.bar;
             TextView tvName = h.tvName;
             TextView tvMeta = h.tvMeta;
             TextView tvScore = h.tvScore;
-            View scoreBox = (View) tvScore.getParent();
-            if (scoreBox != null) {
-                scoreBox.animate().cancel();
-                scoreBox.setRotationY(0f);
-                scoreBox.setScaleX(1f);
-                scoreBox.setScaleY(1f);
-                scoreBox.setAlpha(1f);
-            }
 
             String cid = cg.code == null || cg.code.isEmpty() ? cg.name : cg.code;
+            String semIdForKey = semOfCourse.get(cg);
+            String fullKey = (semIdForKey == null ? "" : semIdForKey) + "|" + cid;
+            boolean isNew = isNewGradeKey(fullKey, cid);
             String cleanName = displayCourseName(cg.name);
-            if (newIds.contains(cid)) {
+            if (isNew) {
                 android.text.SpannableString sp = new android.text.SpannableString("● " + cleanName);
                 sp.setSpan(new android.text.style.ForegroundColorSpan(G.ACCENT), 0, 1, 0);
                 tvName.setText(sp);
@@ -443,7 +468,7 @@ public class GradesActivity extends AppCompatActivity {
             double v = cg.scoreValue != null ? cg.scoreValue : (cg.isPassed ? 85.0 : 50.0);
             boolean failed = !cg.isPassed || v < 60.0;
             int ink = failed ? G.alarm() : G.INK;
-            boolean covered = newIds.contains(cid) && !revealed.contains(cid);
+            boolean covered = isNew && !revealed.contains(fullKey);
 
             String gpText = cg.gradePoint != null ? String.format(Locale.US, "%.2f", cg.gradePoint) : "";
             String nature = cg.nature == null ? "" : cg.nature.trim();
@@ -531,10 +556,10 @@ public class GradesActivity extends AppCompatActivity {
                 lp.width = 0;
                 bar.setLayoutParams(lp);
                 row.setOnClickListener(rv -> {
-                    if (revealed.contains(cid)) return;
-                    revealed.add(cid);
-                    markSeen(cid);
-                    flipReveal((View) tvScore.getParent(), showScore, bar, barW);
+                    if (revealed.contains(fullKey)) return;
+                    revealed.add(fullKey);
+                    markSeen(fullKey, cid);
+                    flipReveal(h, (View) tvScore.getParent(), showScore, bar, barW);
                 });
             } else {
                 showScore.run();

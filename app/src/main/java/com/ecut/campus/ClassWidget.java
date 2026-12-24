@@ -99,7 +99,6 @@ public final class ClassWidget extends AppWidgetProvider {
     @Override
     public void onDisabled(Context c) {
         cancelTickIfIdle(c);
-        WidgetRefreshWorker.cancel(c);
     }
 
     static int[] ids(Context c, AppWidgetManager m, Class<?> provider) {
@@ -141,22 +140,24 @@ public final class ClassWidget extends AppWidgetProvider {
         if (a.length > 0 || w.length > 0 || b.length > 0 || d.length > 0 || e.length > 0) scheduleTick(c);
     }
 
-    /** 下一次上课/下课/上课前 60 分钟（或明早 0:01）叫醒一次。窗口 1 分钟，免得倒计时走到负数还没翻页。 */
+    /** 下一次上课/下课/上课前 60 分钟/近期考试边界（或明早 0:01）叫醒一次。正常未来边界不额外推迟 30 秒。 */
     static void scheduleTick(Context c) {
         try {
             long now = System.currentTimeMillis();
-            // 休眠（Doze）中也按点翻页，免得课上完了还停在上一节（一天就几次，不费电）
-            Wake.at(c, Math.max(now + 30_000L, nextRefresh(c, now) + 2_000L), tick(c));
+            long next = nextRefresh(c, now);
+            long fire = next > now ? (next + 2_000L) : (now + 30_000L);
+            Wake.at(c, fire, tick(c));
         } catch (Throwable ignored) {
             // 排不上闹钟不影响这次显示；WidgetRefreshWorker 每 15 分钟还会兜底刷新
         }
     }
 
-    /** 小组件都被移走了才取消闹钟。 */
+    /** 五类桌面小组件全部移走后，才统一取消边界闹钟与周期刷新任务。 */
     static void cancelTickIfIdle(Context c) {
         if (placedCount(c) > 0) return;
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am != null) am.cancel(tick(c));
+        WidgetRefreshWorker.cancel(c);
     }
 
     private static PendingIntent tick(Context c) {
@@ -238,7 +239,7 @@ public final class ClassWidget extends AppWidgetProvider {
                 holidayBreak, todoHint);
     }
 
-    /** 下一次该刷新的时刻：最近的上课/下课/上课前 60 分钟，没有就明早 0:01。 */
+    /** 下一次该刷新的时刻：最近的上课/下课/上课前 60 分钟/考试开考结束，没有就明早 0:01。 */
     static long nextRefresh(Context c, long now) {
         long today = ClassPlans.midnight(now);
         long next = ClassPlans.addDays(today, 1) + 60_000L;
@@ -246,6 +247,11 @@ public final class ClassWidget extends AppWidgetProvider {
             ClassPlans.Ctx x = ClassPlans.load(c);
             int b = WidgetDay.nextRefreshMin(ClassPlans.day(x, ClassPlans.ymd(now)), ClassPlans.nowMinutes(now));
             if (b >= 0) next = Math.min(next, ClassPlans.at(today, b));
+            for (com.ecut.campus.data.ExamCountdown.Entry ex : ExamReminder.loadEntries(c)) {
+                if (ex == null || !ex.hasExactStart()) continue;
+                if (ex.startMillis > now) next = Math.min(next, ex.startMillis);
+                if (ex.endMillis > now) next = Math.min(next, ex.endMillis);
+            }
         } catch (Exception ignored) {
         }
         return next;

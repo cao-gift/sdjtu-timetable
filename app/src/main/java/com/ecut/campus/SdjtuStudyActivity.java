@@ -164,7 +164,8 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     private LinearLayout makeHeader() {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        header.setFocusableInTouchMode(true);
+        // 避免点击搜索框时父容器抢占触摸焦点，确保空教室与培养方案输入框可直接连续输入
+        header.setFocusableInTouchMode(false);
         header.setPadding(0, dp(4), 0, dp(4));
 
         banner = new SessionBanner(this, () -> openLogin(null));

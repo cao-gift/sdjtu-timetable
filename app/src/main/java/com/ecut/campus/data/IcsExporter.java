@@ -223,17 +223,17 @@ public final class IcsExporter {
                 .replace("\n", "\\n");
     }
 
-    /** 将考试安排导出为标准 ICS 日历文本（带考前一天与考前一小时 VALARM 提醒）。 */
+    /** 将考试安排导出为标准 ICS 日历文本（仅含明确开考时刻的考试，带考前一天与考前一小时 VALARM 提醒）。 */
     public static String exportExams(List<ExamCountdown.Entry> exams, String calendarName) {
         if (exams == null || exams.isEmpty()) return null;
         List<ExamCountdown.Entry> valid = new ArrayList<>();
         for (ExamCountdown.Entry e : exams) {
-            if (e != null && e.hasDate() && Dates.valid(e.date)) valid.add(e);
+            if (e != null && e.hasExactStart() && Dates.valid(e.date)) valid.add(e);
         }
         if (valid.isEmpty()) return null;
         Collections.sort(valid, Comparator
                 .comparing((ExamCountdown.Entry e) -> e.date)
-                .thenComparingInt(e -> e.startMin >= 0 ? e.startMin : 9 * 60)
+                .thenComparingInt(e -> e.startMin)
                 .thenComparing(e -> e.name == null ? "" : e.name));
 
         StringBuilder sb = new StringBuilder();
@@ -249,7 +249,7 @@ public final class IcsExporter {
         String stamp = nowUtcStamp();
         Map<String, Integer> uidCounts = new HashMap<>();
         for (ExamCountdown.Entry e : valid) {
-            int st = e.startMin >= 0 ? e.startMin : 9 * 60;
+            int st = e.startMin;
             int en = e.endMin > st ? e.endMin : Math.min(23 * 60 + 55, st + 120);
             String d = e.date.replace("-", "");
             String baseUid = "lvlv-exam-" + d + "-" + hm(st) + "-" + stableHash(e.name + "|" + e.room);
@@ -265,7 +265,11 @@ public final class IcsExporter {
             sb.append("SUMMARY:").append(escape("[考试] " + e.name)).append("\r\n");
             if (!e.room.isEmpty()) sb.append("LOCATION:").append(escape(e.room)).append("\r\n");
             StringBuilder desc = new StringBuilder();
-            if (!e.seat.isEmpty()) desc.append("座位号：").append(e.seat);
+            if (e.endEstimated) desc.append("结束时间未公布（按 2 小时估算）");
+            if (!e.seat.isEmpty()) {
+                if (desc.length() > 0) desc.append(" · ");
+                desc.append("座位号：").append(e.seat);
+            }
             if (!e.invigilator.isEmpty()) {
                 if (desc.length() > 0) desc.append(" · ");
                 desc.append("监考老师：").append(e.invigilator);

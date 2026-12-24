@@ -296,6 +296,7 @@ public final class Timetable {
         public String id = "";
         public String type = CANCEL;
         public String name = "";        // 课程名（cancel/move）
+        public String courseKey = "";   // 稳定课程标识（可选，防同名异号误伤与改名丢关联）
         public int week, day, start, end;
         public int toWeek, toDay, toStart, toEnd;
         public String toTimeStart = "", toTimeEnd = "", toLocation = "";
@@ -310,7 +311,8 @@ public final class Timetable {
 
         /** 是否同一件事（去重用，忽略 id/note）。 */
         public boolean sameAs(Adjust o) {
-            return type.equals(o.type) && name.equals(o.name) && week == o.week && day == o.day
+            return type.equals(o.type) && name.equals(o.name) && courseKey.equals(o.courseKey)
+                    && week == o.week && day == o.day
                     && start == o.start && end == o.end && toWeek == o.toWeek && toDay == o.toDay
                     && toStart == o.toStart && toEnd == o.toEnd && toTimeStart.equals(o.toTimeStart)
                     && toTimeEnd.equals(o.toTimeEnd) && date.equals(o.date) && fromDate.equals(o.fromDate);
@@ -321,6 +323,7 @@ public final class Timetable {
             o.put("id", id);
             o.put("type", type);
             if (!name.isEmpty()) o.put("name", name);
+            if (!courseKey.isEmpty()) o.put("courseKey", courseKey);
             if (week != 0) o.put("week", week);
             if (day != 0) o.put("day", day);
             if (start != 0) o.put("start", start);
@@ -343,6 +346,7 @@ public final class Timetable {
             a.id = o.optString("id", "");
             a.type = o.optString("type", CANCEL);
             a.name = o.optString("name", "");
+            a.courseKey = o.optString("courseKey", "");
             a.week = o.optInt("week"); a.day = o.optInt("day");
             a.start = o.optInt("start"); a.end = o.optInt("end");
             a.toWeek = o.optInt("toWeek"); a.toDay = o.optInt("toDay");

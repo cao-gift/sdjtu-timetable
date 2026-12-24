@@ -390,9 +390,21 @@ public final class SdjtuStudyFormat {
                 int streakSecs = 0;
                 int streakSlots = 0;
                 int lastFree = anchorIdx;
+                int maxSec = sched.sectionCount();
                 for (int j = anchorIdx; j < slots.size(); j++) {
                     if (!"free".equals(slots.get(j).state)) break;
-                    streakSecs += periodSectionSpan(slots.get(j).period);
+                    int span = periodSectionSpan(slots.get(j).period);
+                    if (fromNow && j == anchorIdx && nowMinutes >= 0) {
+                        int[] r = parsePeriodRange(slots.get(j).period);
+                        if (r != null) {
+                            int remaining = 0;
+                            for (int sec = r[0]; sec <= r[1]; sec++) {
+                                if (nowMinutes < sched.endMinutes(Math.min(maxSec, sec))) remaining++;
+                            }
+                            span = Math.max(1, remaining);
+                        }
+                    }
+                    streakSecs += span;
                     streakSlots++;
                     lastFree = j;
                 }
@@ -408,10 +420,16 @@ public final class SdjtuStudyFormat {
                     hint = "推荐 · " + prefix + "连空 " + streakSecs + " 节"
                             + (untilTime.isEmpty() ? "" : "（可自习至 " + untilTime + "）");
                 } else {
-                    String nextStart = (lastFree + 1 < slots.size()) ? slotStartTime(slots.get(lastFree + 1), sched) : "";
+                    PeriodSlot nextSlot = (lastFree + 1 < slots.size()) ? slots.get(lastFree + 1) : null;
+                    String nextStart = nextSlot != null ? slotStartTime(nextSlot, sched) : "";
                     String baseLbl = fromNow ? "当前空闲" : anchor.shortLabel + "空闲";
-                    hint = baseLbl + (untilTime.isEmpty() ? "" : "至 " + untilTime)
-                            + (nextStart.isEmpty() ? "（下节有课）" : "（" + nextStart + " 有课）");
+                    String tail;
+                    if (nextSlot != null && !"busy".equals(nextSlot.state)) {
+                        tail = "（后续时段待核实）";
+                    } else {
+                        tail = nextStart.isEmpty() ? "（下节有课）" : "（" + nextStart + " 有课）";
+                    }
+                    hint = baseLbl + (untilTime.isEmpty() ? "" : "至 " + untilTime) + tail;
                 }
                 String badge = "";
                 if (fromNow) {
@@ -459,7 +477,16 @@ public final class SdjtuStudyFormat {
             }
         }
 
-        // 非今日或已过当日末节：按全天最长连续空闲给出辅助提示
+        // 查询今日且已过当日末节：不再把过期时段标成「可用至 20:35」，但保留全天最长连空参考
+        if (isQueryingToday && (selectedPeriod == null || selectedPeriod.isEmpty()) && nowMinutes >= 0) {
+            String lateHint = maxAnySecs > 0
+                    ? ("今日可查询时段已结束（全天最长连空 " + maxAnySecs + " 节）")
+                    : "今日可查询时段已结束";
+            return new StudyRecommendation(0, 0, maxAnySecs, false, "", -1,
+                    false, false, "今日已结束", lateHint);
+        }
+
+        // 非今日：按全天最长连续空闲给出辅助提示
         boolean allFree = freePeriodCount(room) == slots.size();
         String lastEnd = slotEndTime(slots.get(slots.size() - 1), sched);
         String hint = "";
@@ -509,22 +536,28 @@ public final class SdjtuStudyFormat {
 
     /**
      * 判断教室在目标起止节次 [startSection, endSection]（闭区间，1-based）内是否全段连续空闲。
-     * 任何与目标区间重叠的节次槽不是 free（busy 或 unknown）即返回 false。
+     * 目标区间内每一小节都必须被明确标记为 free，缺失任意小节或存在占用/未知记录即返回 false。
      */
     public static boolean isFreeForSectionRange(JSONObject room, int startSection, int endSection) {
         if (room == null || startSection <= 0 || endSection < startSection) return false;
         List<PeriodSlot> slots = roomPeriods(room);
         if (slots.isEmpty()) return false;
-        boolean matchedAny = false;
+        boolean[] coveredFree = new boolean[endSection - startSection + 1];
         for (PeriodSlot slot : slots) {
             int[] range = parsePeriodRange(slot.period);
             if (range == null) continue;
-            if (range[1] >= startSection && range[0] <= endSection) {
-                matchedAny = true;
-                if (!"free".equals(slot.state)) return false;
+            if (range[1] < startSection || range[0] > endSection) continue;
+            if (!"free".equals(slot.state)) return false;
+            int a = Math.max(startSection, range[0]);
+            int b = Math.min(endSection, range[1]);
+            for (int sec = a; sec <= b; sec++) {
+                coveredFree[sec - startSection] = true;
             }
         }
-        return matchedAny;
+        for (boolean ok : coveredFree) {
+            if (!ok) return false;
+        }
+        return true;
     }
 
     /**
@@ -569,6 +602,9 @@ public final class SdjtuStudyFormat {
 
     /** 提取卡片首行紧跟房间号展示的简洁「能坐到几点」短语（如「可用至 16:20」）。 */
     public static String availableUntilPhrase(StudyRecommendation rec, String state) {
+        if (rec != null && "今日已结束".equals(rec.badgeOverride)) {
+            return "今日已结束";
+        }
         if (rec != null && !rec.untilTime.isEmpty() && (rec.streakSections > 0 || rec.untilDayEnd)) {
             return "可用至 " + rec.untilTime;
         }

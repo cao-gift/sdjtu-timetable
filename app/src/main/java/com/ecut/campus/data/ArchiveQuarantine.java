@@ -134,6 +134,43 @@ public final class ArchiveQuarantine {
         return true;
     }
 
+    /**
+     * 启动/读取前自愈：若上次原子替换在将原文件改名为 .bak 后进程中断退出（主文件缺失或已损坏，但 .bak 合法），
+     * 自动从 .bak 恢复主文件；返回 true 表示执行了恢复。
+     */
+    public static boolean recoverInterruptedReplace(File target, Predicate<File> verifier, FileOps ops) {
+        if (target == null) return false;
+        FileOps fileOps = ops == null ? DEFAULT_OPS : ops;
+        File dir = target.getParentFile();
+        if (dir == null) return false;
+        File bak = new File(dir, target.getName() + ".bak");
+        if (!bak.isFile()) return false;
+
+        boolean targetOk = target.isFile() && (verifier == null || safeTest(verifier, target));
+        if (targetOk) return false;
+
+        boolean bakOk = (verifier == null || safeTest(verifier, bak));
+        if (!bakOk) return false;
+
+        if (target.exists() && !fileOps.delete(target)) {
+            return false;
+        }
+        return fileOps.rename(bak, target);
+    }
+
+    /** 清空隔离目录中保存的所有损坏原始副本（用于用户主动执行「清空本地数据」）。 */
+    public static void clearQuarantineDir(File quarantineDir) {
+        if (quarantineDir == null || !quarantineDir.isDirectory()) return;
+        File[] files = quarantineDir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f != null && f.isFile()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
+    }
+
     public static byte[] readAllBytes(File f) throws IOException {
         try (FileInputStream in = new FileInputStream(f);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {

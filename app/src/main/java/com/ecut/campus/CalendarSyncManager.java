@@ -164,10 +164,10 @@ final class CalendarSyncManager {
                 res.error = "无法创建或访问系统本地日历，可改用导出 .ics";
                 return res;
             }
-            // 只清空「驴驴课表」专属本地日历里的旧事件
-            cr.delete(CalendarContract.Events.CONTENT_URI,
-                    CalendarContract.Events.CALENDAR_ID + "=?",
-                    new String[]{String.valueOf(calId)});
+            // 先记录旧事件 ID；先写入全部新事件，全部成功后再删除旧事件，避免中途失败留下半份日历
+            java.util.List<Long> oldEventIds = listEventIds(cr, calId);
+            java.util.List<Long> newEventIds = new java.util.ArrayList<>();
+            boolean writeFailed = false;
 
             int remindMin = Prefs.classRemind(ctx) ? Prefs.classRemindLead(ctx) : 10;
             for (IcsExporter.CalendarEvent ev : events) {
@@ -180,35 +180,55 @@ final class CalendarSyncManager {
                 v.put(CalendarContract.Events.DTEND, ev.endMillis);
                 v.put(CalendarContract.Events.EVENT_TIMEZONE, TZ);
                 Uri inserted = cr.insert(CalendarContract.Events.CONTENT_URI, v);
-                if (inserted != null) {
-                    res.classCount++;
-                    long eventId = ContentUris.parseId(inserted);
-                    addReminder(cr, eventId, remindMin);
+                if (inserted == null) {
+                    writeFailed = true;
+                    break;
                 }
+                long eventId = ContentUris.parseId(inserted);
+                newEventIds.add(eventId);
+                res.classCount++;
+                addReminder(cr, eventId, remindMin);
             }
 
-            for (ExamCountdown.Entry ex : exams) {
-                if (!ex.hasDate()) continue;
-                ContentValues v = new ContentValues();
-                v.put(CalendarContract.Events.CALENDAR_ID, calId);
-                v.put(CalendarContract.Events.TITLE, "[考试] " + ex.name);
-                v.put(CalendarContract.Events.EVENT_LOCATION, ex.room);
-                StringBuilder d = new StringBuilder();
-                if (!ex.timeRaw.isEmpty()) d.append(ex.timeRaw);
-                if (!ex.seat.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("座位号 ").append(ex.seat);
-                if (!ex.invigilator.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("监考老师 ").append(ex.invigilator);
-                v.put(CalendarContract.Events.DESCRIPTION, d.toString());
-                v.put(CalendarContract.Events.DTSTART, ex.startMillis);
-                v.put(CalendarContract.Events.DTEND, Math.max(ex.endMillis, ex.startMillis + 3600_000L));
-                v.put(CalendarContract.Events.EVENT_TIMEZONE, TZ);
-                Uri inserted = cr.insert(CalendarContract.Events.CONTENT_URI, v);
-                if (inserted != null) {
-                    res.examCount++;
+            if (!writeFailed) {
+                for (ExamCountdown.Entry ex : exams) {
+                    if (!ex.hasExactStart()) continue;
+                    ContentValues v = new ContentValues();
+                    v.put(CalendarContract.Events.CALENDAR_ID, calId);
+                    v.put(CalendarContract.Events.TITLE, "[考试] " + ex.name);
+                    v.put(CalendarContract.Events.EVENT_LOCATION, ex.room);
+                    StringBuilder d = new StringBuilder();
+                    if (!ex.timeRaw.isEmpty()) d.append(ex.timeRaw);
+                    if (!ex.seat.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("座位号 ").append(ex.seat);
+                    if (!ex.invigilator.isEmpty()) d.append(d.length() > 0 ? " · " : "").append("监考老师 ").append(ex.invigilator);
+                    v.put(CalendarContract.Events.DESCRIPTION, d.toString());
+                    v.put(CalendarContract.Events.DTSTART, ex.startMillis);
+                    long endMs = ex.endMillis > ex.startMillis ? ex.endMillis : (ex.startMillis + 2 * 3600_000L);
+                    v.put(CalendarContract.Events.DTEND, endMs);
+                    v.put(CalendarContract.Events.EVENT_TIMEZONE, TZ);
+                    Uri inserted = cr.insert(CalendarContract.Events.CONTENT_URI, v);
+                    if (inserted == null) {
+                        writeFailed = true;
+                        break;
+                    }
                     long eventId = ContentUris.parseId(inserted);
+                    newEventIds.add(eventId);
+                    res.examCount++;
                     addReminder(cr, eventId, 60);
                     addReminder(cr, eventId, 24 * 60);
                 }
             }
+
+            if (writeFailed) {
+                deleteEventIds(cr, newEventIds);
+                res.classCount = 0;
+                res.examCount = 0;
+                res.error = "写入系统日历未完成，已保留原有日程，请重试";
+                DiagLog.log(ctx, "calendar", "系统日历写入中断，已回滚新事件并保留旧日程");
+                return res;
+            }
+
+            deleteEventIds(cr, oldEventIds);
             Prefs.setCalendarSyncedAt(ctx, System.currentTimeMillis());
             DiagLog.log(ctx, "calendar", "系统日历已更新: 课=" + res.classCount + " 考=" + res.examCount);
         } catch (Throwable e) {
@@ -216,6 +236,28 @@ final class CalendarSyncManager {
             res.error = "写入系统日历失败：" + e.getMessage();
         }
         return res;
+    }
+
+    private static java.util.List<Long> listEventIds(ContentResolver cr, long calId) {
+        java.util.List<Long> ids = new java.util.ArrayList<>();
+        String[] proj = {CalendarContract.Events._ID};
+        String sel = CalendarContract.Events.CALENDAR_ID + "=?";
+        try (Cursor c = cr.query(CalendarContract.Events.CONTENT_URI, proj, sel,
+                new String[]{String.valueOf(calId)}, null)) {
+            if (c != null) {
+                while (c.moveToNext()) ids.add(c.getLong(0));
+            }
+        } catch (Throwable ignored) {}
+        return ids;
+    }
+
+    private static void deleteEventIds(ContentResolver cr, java.util.List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return;
+        for (Long id : ids) {
+            try {
+                cr.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private static void addReminder(ContentResolver cr, long eventId, int minutes) {

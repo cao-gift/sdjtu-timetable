@@ -73,27 +73,19 @@ public final class TimetableStore {
     }
 
     private static boolean writeMirror(Context ctx, Timetable t) {
-        File dir = ctx.getFilesDir();
-        File tmp = new File(dir, TMP_NAME);
-        File dst = new File(dir, FILE_NAME);
+        File dst = new File(ctx.getFilesDir(), FILE_NAME);
         try {
-            String json = t.toJson().toString();
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-                fos.getFD().sync();
-            }
-            if (dst.exists() && !dst.delete()) {
-                Log.w(TAG, "旧文件删除失败，继续尝试覆盖");
-            }
-            if (!tmp.renameTo(dst)) {
-                Log.e(TAG, "rename 失败");
-                return false;
-            }
-            return true;
+            byte[] bytes = t.toJson().toString().getBytes(StandardCharsets.UTF_8);
+            return ArchiveQuarantine.replaceFileSafely(dst, bytes, f -> {
+                try {
+                    Timetable.fromJson(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
+                    return true;
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }, ArchiveQuarantine.DEFAULT_OPS);
         } catch (Exception e) {
-            Log.e(TAG, "保存课表失败", e);
-            if (tmp.exists()) tmp.delete();
+            Log.e(TAG, "保存课表镜像失败", e);
             return false;
         }
     }
@@ -134,9 +126,19 @@ public final class TimetableStore {
             out.semester.totalWeeks = local.semester.totalWeeks;
             out.semester.sortOrder = local.semester.sortOrder;
         }
-        // 停课/调课/放假补课是用户自己的安排，教务不下发，同学期同步时原样保留
+        // 停课/调课/放假补课：保留本地记录，同时合并单课表导入文件里携带的调整（去重）
         if (local != null && (sameSemester(local, out) || remote.semester.id.isEmpty())) {
             out.adjusts.addAll(local.adjusts);
+        }
+        if (remote.adjusts != null && !remote.adjusts.isEmpty()) {
+            for (Timetable.Adjust ra : remote.adjusts) {
+                if (ra == null) continue;
+                boolean dup = false;
+                for (Timetable.Adjust existing : out.adjusts) {
+                    if (existing != null && existing.sameAs(ra)) { dup = true; break; }
+                }
+                if (!dup) out.adjusts.add(ra);
+            }
         }
 
         Map<String, Timetable.Course> localByKey = new LinkedHashMap<>();
@@ -195,9 +197,16 @@ public final class TimetableStore {
         return t.toJson().toString(2);
     }
 
-    /** 从 JSON 字符串导入。版本过高时抛 JSONException */
+    /** 从 JSON 字符串导入。校验必须包含 courses 数组，防止误选无关 JSON 清空课表；版本过高时抛 JSONException */
     public static Timetable importJson(String json) throws JSONException {
-        return Timetable.fromJson(json);
+        if (json == null || json.trim().isEmpty()) {
+            throw new JSONException("课表文件内容为空");
+        }
+        org.json.JSONObject root = new org.json.JSONObject(json);
+        if (!root.has("courses") || root.optJSONArray("courses") == null) {
+            throw new JSONException("不是有效的课表备份文件（缺少 courses 课程列表）");
+        }
+        return Timetable.fromJson(root);
     }
 
     // ---------- 内部 ----------

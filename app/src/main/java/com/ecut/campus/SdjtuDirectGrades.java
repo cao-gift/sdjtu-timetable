@@ -98,14 +98,18 @@ final class SdjtuDirectGrades {
             return new Outcome(Status.FALLBACK, null, "no_table");
         }
 
-        int totalPages = QiangzhiGrades.totalPages(first.body);
+        int rawPages = QiangzhiGrades.rawTotalPages(first.body);
+        if (rawPages > QiangzhiGrades.MAX_PAGES) {
+            return new Outcome(Status.FALLBACK, null, "exceed_max_pages:" + rawPages);
+        }
+        int totalPages = rawPages;
         String combinedHtml;
         if (totalPages <= 1) {
             combinedHtml = table1;
         } else {
             combinedHtml = fetchRemainingPages(first.finalUrl, referer, table1, totalPages, cancelled);
             if (combinedHtml == null) {
-                return new Outcome(Status.FALLBACK, null, "pagination_fallback");
+                return new Outcome(Status.FALLBACK, null, "pagination_incomplete");
             }
         }
 
@@ -138,10 +142,8 @@ final class SdjtuDirectGrades {
                 PageResponse resp = f.get();
                 if (resp == null || resp.expired || resp.body == null) return null;
                 String tbl = QiangzhiGrades.extractDataListTable(resp.body);
-                if (tbl.isEmpty()) return null;
-                if (seen.add(tbl)) {
-                    merged.append('\n').append(tbl);
-                }
+                if (tbl.isEmpty() || !seen.add(tbl)) return null;
+                merged.append('\n').append(tbl);
             }
             return merged.toString();
         } catch (Throwable ignored) {

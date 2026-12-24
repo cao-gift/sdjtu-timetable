@@ -338,7 +338,16 @@ public final class DiagLog {
             x.append("一屏显示10节 = ").append(yn(Prefs.fitAllSections(ctx))).append('\n');
             x.append("新成绩提醒 = ").append(yn(Prefs.gradeNotify(ctx))).append('\n');
             x.append("调课提醒 = ").append(yn(Prefs.scheduleChangeNotify(ctx))).append('\n');
-            x.append("下雨预报校区 = ").append(RainWeather.currentCampus(ctx).name).append('\n');
+            x.append("下雨预报 = ").append(yn(Prefs.rainHint(ctx)))
+                    .append(" · ").append(RainWeather.currentCampus(ctx).name)
+                    .append(" · 上次更新 ").append(ts(Prefs.rainFetchedAt(ctx)));
+            String rainSrc = Prefs.rainSource(ctx);
+            if (!rainSrc.isEmpty()) x.append(" · 来源 ").append(rainSrc);
+            com.ecut.campus.data.RainForecast rf = RainWeather.current(ctx);
+            if (rf != null && !rf.dateRange().isEmpty()) x.append(" · 覆盖 ").append(rf.dateRange());
+            String rainErr = Prefs.rainLastError(ctx);
+            if (!rainErr.isEmpty()) x.append(" · 最近失败 ").append(rainErr);
+            x.append('\n');
             x.append("自动检查更新 = ").append(yn(Prefs.updateAutoCheck(ctx))).append('\n');
             x.append("更新: 上次检查 ").append(ts(Prefs.updateCheckedAt(ctx)))
                     .append(" · 跳过版本 ").append(Prefs.updateSkippedTag(ctx).isEmpty() ? "(无)" : Prefs.updateSkippedTag(ctx)).append('\n');

@@ -3,7 +3,9 @@ package com.ecut.campus.data;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -70,6 +72,24 @@ public final class RainForecast {
     public static final long REFRESH_MS = 3 * 3600_000L;
     /** 离线时可用缓存；超过 18 小时算过期，不再显示。 */
     public static final long EXPIRE_MS = 18 * 3600_000L;
+    /** 全部源拉取失败后的冷却时长（5 分钟），避免切页反复卡超时；手动强制刷新可绕过。 */
+    public static final long FAIL_COOLDOWN_MS = 5 * 60_000L;
+    /** 单源短超时，主源不可达时能快速切到备用源。 */
+    public static final int CONNECT_TIMEOUT_MS = 5_000;
+    public static final int READ_TIMEOUT_MS = 6_000;
+
+    public static final String SOURCE_OFFICIAL = "official";
+    public static final String SOURCE_OPEN_METEO = "open-meteo";
+
+    public static final class Endpoint {
+        public final String label;
+        public final String url;
+
+        public Endpoint(String label, String url) {
+            this.label = label;
+            this.url = url;
+        }
+    }
 
     /** 雨雾冷色光晕（不用朱砂色）：日间 #5B7FA6，夜间 #8FB3DA。 */
     public static final int RAIN_BLUE_DAY = 0xFF5B7FA6;
@@ -150,6 +170,47 @@ public final class RainForecast {
 
     public boolean isExpired(long now) {
         return fetchedAt <= 0L || now - fetchedAt > EXPIRE_MS || days.isEmpty();
+    }
+
+    /** 当前是否处于失败冷却期内（系统时间回拨时视为不冷却，避免卡死）。 */
+    public static boolean inFailCooldown(long lastFailedAt, long now) {
+        return lastFailedAt > 0L && now >= lastFailedAt && (now - lastFailedAt) < FAIL_COOLDOWN_MS;
+    }
+
+    /** 当前缓存覆盖的日期区间（如 2026-11-03..2026-11-09），无数据时返回空串。 */
+    public String dateRange() {
+        if (days.isEmpty()) return "";
+        String min = null;
+        String max = null;
+        for (String ymd : days.keySet()) {
+            if (ymd == null || ymd.isEmpty()) continue;
+            if (min == null || ymd.compareTo(min) < 0) min = ymd;
+            if (max == null || ymd.compareTo(max) > 0) max = ymd;
+        }
+        if (min == null) return "";
+        return min.equals(max) ? min : (min + ".." + max);
+    }
+
+    /** 自有官网 EdgeOne Pages 天气边缘函数地址；官网基址无效时返回空串。 */
+    public static String officialUrl(String siteBaseUrl, Campus campus) {
+        if (campus == null) return "";
+        String base = UpdateManifest.normalizeBaseUrl(siteBaseUrl);
+        if (base.isEmpty()) return "";
+        return base + "/weather/" + campus.id;
+    }
+
+    /**
+     * 按优先级返回预报拉取端点：先自有官网 EdgeOne 边缘缓存，失败后回退 Open-Meteo 直连。
+     */
+    public static List<Endpoint> endpoints(String siteBaseUrl, Campus campus) {
+        Campus target = campus == null ? Campus.WUYINGSHAN : campus;
+        List<Endpoint> out = new ArrayList<>(2);
+        String official = officialUrl(siteBaseUrl, target);
+        if (!official.isEmpty()) {
+            out.add(new Endpoint(SOURCE_OFFICIAL, official));
+        }
+        out.add(new Endpoint(SOURCE_OPEN_METEO, url(target.lat, target.lon)));
+        return out;
     }
 
     /** Open-Meteo 请求地址（免费、免 Key；经纬度保留 2 位小数，约 1 公里精度）。 */

@@ -35,6 +35,21 @@ public final class Notify {
         }
     }
 
+    /** 清空本地数据或切换账号时，统一撤销所有业务通知（保留无关的系统更新提示）。 */
+    public static void cancelAllBusiness(Context ctx) {
+        if (ctx == null) return;
+        try {
+            NotificationManagerCompat nm = NotificationManagerCompat.from(ctx);
+            nm.cancel(ID_NEW_GRADES);
+            nm.cancel(ID_SCHEDULE_CHANGE);
+            nm.cancel(2101); // ClassReminder
+            nm.cancel(NextClassNotice.NOTIF_ID);
+            nm.cancel(ExamReminder.NOTIF_ID);
+            nm.cancel(TodoReminder.NOTIF_ID);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void requestPermissionIfNeeded(Activity a) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(a,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

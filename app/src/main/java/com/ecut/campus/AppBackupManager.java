@@ -262,29 +262,52 @@ final class AppBackupManager {
                 SemesterArchive.ensureActiveMirror(c);
             }
 
-            // 3. 归档安全落盘后再恢复其余数据
+            // 3. 归档安全落盘后再恢复其余数据，逐项校验写入结果，绝不静默吞失败
             JSONObject sched = backup.optJSONObject("schedule");
             if (sched != null) {
-                ScheduleSettingsStore.save(c, ScheduleSettings.fromJson(sched.toString()));
+                ScheduleSettings parsedSched = ScheduleSettings.fromJson(sched.toString());
+                if (!ScheduleSettingsStore.save(c, parsedSched)) {
+                    DiagLog.log(c, "backup", "恢复上课时间配置写入失败");
+                    return false;
+                }
             }
+            JSONObject todos = backup.optJSONObject("todos");
+            if (todos != null) {
+                if (!restoreTodoPhotos(c, bundle.todoPhotos)) {
+                    DiagLog.log(c, "backup", "恢复作业附图写入失败");
+                    return false;
+                }
+                if (!CourseTodoStore.save(c, CourseTodo.fromJson(todos))) {
+                    DiagLog.log(c, "backup", "恢复作业待办写入失败");
+                    return false;
+                }
+            }
+            String oldRainCampus = Prefs.rainCampus(c);
+            boolean oldRainHint = Prefs.rainHint(c);
             JSONObject prefs = backup.optJSONObject("prefs");
             if (prefs != null) restorePrefs(c, prefs);
             JSONArray friends = backup.optJSONArray("friends");
             if (friends != null) {
-                c.getSharedPreferences("friends", Context.MODE_PRIVATE)
-                        .edit().putString("list", friends.toString()).apply();
-            }
-            JSONObject todos = backup.optJSONObject("todos");
-            if (todos != null) {
-                restoreTodoPhotos(c, bundle.todoPhotos);
-                CourseTodoStore.save(c, CourseTodo.fromJson(todos));
+                if (!c.getSharedPreferences("friends", Context.MODE_PRIVATE)
+                        .edit().putString("list", friends.toString()).commit()) {
+                    DiagLog.log(c, "backup", "恢复同学课表写入失败");
+                    return false;
+                }
             }
             JSONObject fun = backup.optJSONObject("fun");
             if (fun != null) restoreFun(c, fun);
 
+            // 同步刷新天气缓存、所有提醒与后台周期任务
+            if (!oldRainCampus.equals(Prefs.rainCampus(c)) || oldRainHint != Prefs.rainHint(c)) {
+                RainWeather.clearCache(c);
+                if (Prefs.rainHint(c)) RainWeather.refreshIfNeeded(c, true, null);
+            }
             ClassReminder.reschedule(c);
             ExamReminder.reschedule(c);
             TodoReminder.reschedule(c);
+            GradeCheckWorker.schedule(c);
+            TimetableCheckWorker.schedule(c);
+            NextClassNotice.update(c.getApplicationContext());
             ClassWidget.updateAll(c.getApplicationContext());
             return true;
         } catch (Throwable t) {
@@ -293,17 +316,20 @@ final class AppBackupManager {
         }
     }
 
-    private static void restoreTodoPhotos(Context c, Map<String, byte[]> photos) {
-        if (photos == null || photos.isEmpty()) return;
+    private static boolean restoreTodoPhotos(Context c, Map<String, byte[]> photos) {
+        if (photos == null || photos.isEmpty()) return true;
         for (Map.Entry<String, byte[]> e : photos.entrySet()) {
             String name = e.getKey();
             byte[] data = e.getValue();
             if (!AppBackup.isSafePhotoFilename(name) || data == null || data.length == 0) continue;
             File dst = TodoPhotoStore.fileOf(c, name);
-            if (dst == null) continue;
-            ArchiveQuarantine.replaceFileSafely(dst, data, f -> f.isFile() && f.length() == data.length,
+            if (dst == null) return false;
+            boolean ok = ArchiveQuarantine.replaceFileSafely(dst, data,
+                    f -> f.isFile() && f.length() == data.length,
                     ArchiveQuarantine.DEFAULT_OPS);
+            if (!ok) return false;
         }
+        return true;
     }
 
     private static JSONObject exportPrefs(Context c) throws Exception {

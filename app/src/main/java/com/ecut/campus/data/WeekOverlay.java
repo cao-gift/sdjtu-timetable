@@ -99,11 +99,14 @@ public final class WeekOverlay {
             boolean move = Timetable.Adjust.MOVE.equals(a.type);
             if (!cancel && !move) continue;
             if (a.week == week) {
+                cancelSearch:
                 for (Timetable.Course c : t.courses) {
-                    if (!c.matchesSavedName(a.name)) continue;
+                    if (!matchesCourse(a, c)) continue;
                     for (Timetable.Session s : c.sessions) {
                         if (matches(a, s, week)) {
                             o.cancelled.put(s, new Mark(cancel ? "停课" : "已调走", a.id));
+                            // 调课（或指定具体节次的精确停课）只作用到匹配到的单个目标课程，不误伤同名异号另一门课
+                            if (move) break cancelSearch;
                         }
                     }
                 }
@@ -111,7 +114,7 @@ public final class WeekOverlay {
             if (move && targetWeek(a) == week) {
                 moveSearch:
                 for (Timetable.Course c : t.courses) {
-                    if (!c.matchesSavedName(a.name)) continue;
+                    if (!matchesCourse(a, c)) continue;
                     for (Timetable.Session s : c.sessions) {
                         if (!matches(a, s, a.week)) continue;
                         Timetable.Session n = s.copy();
@@ -142,6 +145,15 @@ public final class WeekOverlay {
         return o;
     }
 
+    /** 优先按稳定 courseKey 精确匹配，旧记录缺 courseKey 时退回课名匹配。 */
+    public static boolean matchesCourse(Timetable.Adjust a, Timetable.Course c) {
+        if (a == null || c == null) return false;
+        if (a.courseKey != null && !a.courseKey.isEmpty()) {
+            return a.courseKey.equals(c.key);
+        }
+        return c.matchesSavedName(a.name);
+    }
+
     public static int targetWeek(Timetable.Adjust a) {
         return a.toWeek > 0 ? a.toWeek : a.week;
     }
@@ -160,7 +172,7 @@ public final class WeekOverlay {
     private static Timetable.Adjust findCancel(Timetable t, Timetable.Course c, Timetable.Session s, int week) {
         for (Timetable.Adjust a : t.adjusts) {
             if ((Timetable.Adjust.CANCEL.equals(a.type) || Timetable.Adjust.MOVE.equals(a.type))
-                    && a.week == week && c.matchesSavedName(a.name) && matches(a, s, week)) return a;
+                    && a.week == week && matchesCourse(a, c) && matches(a, s, week)) return a;
         }
         return null;
     }

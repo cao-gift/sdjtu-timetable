@@ -67,69 +67,89 @@ public final class WeekRange {
         String raw = expr == null ? "" : expr.trim();
         if (raw.isEmpty()) return new Parsed(new ArrayList<>(), false, null, raw);
 
-        // 1. 检测单双周标记（必须在剥离中文数字前做）
-        Boolean oddOnly = null;
-        boolean hasParity = false;
-        if (raw.contains("单")) {
-            hasParity = true;
-            oddOnly = Boolean.TRUE;
-        } else if (raw.contains("双")) {
-            hasParity = true;
-            oddOnly = Boolean.FALSE;
+        // 1. 统一区间连接符与多段分隔符，确保「1至4周」「1~4周」「1-4周(单),5-8周(双)」都能分段识别
+        String normalized = raw
+                .replace('，', ',')
+                .replace('、', ',')
+                .replace(';', ',')
+                .replace('；', ',')
+                .replace('至', '-')
+                .replace('到', '-')
+                .replace('~', '-')
+                .replace('～', '-')
+                .replace('—', '-')
+                .replace('–', '-')
+                .replace('－', '-');
+        // 兼容「1-4周(单)5-8周(双)」无逗号直接拼接的写法
+        normalized = normalized.replaceAll("([单双][周)）]*)\\s*(?=\\d)", "$1,");
+
+        String[] rawSegments = normalized.split(",");
+        boolean anyOdd = false;
+        boolean anyEven = false;
+        int paritySegCount = 0;
+        int nonEmptySegs = 0;
+        for (String seg : rawSegments) {
+            if (seg.trim().isEmpty()) continue;
+            nonEmptySegs++;
+            boolean hasO = seg.contains("单");
+            boolean hasE = seg.contains("双");
+            if (hasO) anyOdd = true;
+            if (hasE) anyEven = true;
+            if (hasO || hasE) paritySegCount++;
         }
 
-        // 2. 剥离所有非数字/非分隔符字符
-        //    保留：数字、'-'（区间连接）、','（多区间分隔）
-        //    统一：全角逗号/顿号 → ','
-        //    丢弃：周、()、（）、单、双、空格
-        StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char c = raw.charAt(i);
-            if ((c >= '0' && c <= '9') || c == '-') {
-                sb.append(c);
-            } else if (c == ',' || c == '，' || c == '、') {
-                sb.append(',');
-            }
-            // 其余字符（周、括号、单、双、空格）全部丢弃
-        }
+        boolean hasParity = anyOdd || anyEven;
+        Boolean globalOddOnly = null;
+        if (anyOdd && !anyEven) globalOddOnly = Boolean.TRUE;
+        else if (anyEven && !anyOdd) globalOddOnly = Boolean.FALSE;
 
-        String cleaned = sb.toString();
-        if (cleaned.isEmpty()) return new Parsed(new ArrayList<>(), hasParity, oddOnly, raw);
+        // 若多段表达式仅末段带统一单双标记（如 "1-4,7-10周(单)"），其余未标记段继承该全局单双标记
+        boolean inheritTrailingParity = nonEmptySegs > 1 && paritySegCount == 1 && globalOddOnly != null
+                && (rawSegments[rawSegments.length - 1].contains("单")
+                || rawSegments[rawSegments.length - 1].contains("双"));
 
-        // 3. 按逗号切段，每段可能是 "a-b" 或 "a"
         List<Integer> result = new ArrayList<>();
-        String[] parts = cleaned.split(",");
-        for (String part : parts) {
+        for (String seg : rawSegments) {
+            if (seg.trim().isEmpty()) continue;
+            Boolean segOdd = null;
+            if (seg.contains("单") && !seg.contains("双")) segOdd = Boolean.TRUE;
+            else if (seg.contains("双") && !seg.contains("单")) segOdd = Boolean.FALSE;
+            else if (inheritTrailingParity) segOdd = globalOddOnly;
+
+            StringBuilder sb = new StringBuilder(seg.length());
+            for (int i = 0; i < seg.length(); i++) {
+                char c = seg.charAt(i);
+                if ((c >= '0' && c <= '9') || c == '-') sb.append(c);
+            }
+            String part = sb.toString();
             if (part.isEmpty()) continue;
+
+            List<Integer> segWeeks = new ArrayList<>();
             int dash = part.indexOf('-');
             if (dash > 0 && dash < part.length() - 1) {
-                // 区间 a-b
                 Integer a = toInt(part.substring(0, dash));
                 Integer b = toInt(part.substring(dash + 1));
                 if (a == null || b == null) continue;
-                if (a > b) { int t = a; a = b; b = t; } // 容错：写反了也认
-                if (b - a > 60) continue;              // 异常区间，丢弃
-                for (int w = a; w <= b; w++) addDistinct(result, w);
+                if (a > b) { int t = a; a = b; b = t; }
+                if (b - a > 60) continue;
+                for (int w = a; w <= b; w++) addDistinct(segWeeks, w);
             } else {
-                // 单值 a，或形如 "5-" / "-5" 的残缺写法
                 Integer a = toInt(part.replace("-", ""));
-                if (a != null && a > 0 && a <= 60) addDistinct(result, a);
+                if (a != null && a > 0 && a <= 60) addDistinct(segWeeks, a);
+            }
+
+            if (segOdd != null) {
+                for (int w : segWeeks) {
+                    boolean isOdd = (w % 2 == 1);
+                    if (segOdd ? isOdd : !isOdd) addDistinct(result, w);
+                }
+            } else {
+                for (int w : segWeeks) addDistinct(result, w);
             }
         }
 
-        // 4. 应用单双周过滤
-        if (oddOnly != null) {
-            List<Integer> filtered = new ArrayList<>();
-            for (int w : result) {
-                boolean isOdd = (w % 2 == 1);
-                if (oddOnly ? isOdd : !isOdd) filtered.add(w);
-            }
-            result = filtered;
-        }
-
-        // 5. 排序去重
         result = sortedDistinct(result);
-        return new Parsed(result, hasParity, oddOnly, raw);
+        return new Parsed(result, hasParity, globalOddOnly, raw);
     }
 
     /** 便捷方法：判断某周是否上课。解析失败时返回 true（保底显示，避免课程消失） */

@@ -161,14 +161,20 @@ public class FreeTimeActivity extends AppCompatActivity {
 
         int sections = schedule.sectionCount();
         int days = Prefs.displayDays(this) == 5 ? 5 : 7;
+        String[] starts = new String[tables.size()];
+        starts[0] = myStart == null ? "" : myStart;
+        for (int i = 1; i < tables.size(); i++) {
+            String s = WeekMath.normalizeToMonday(tables.get(i).semester.startDate);
+            starts[i] = s == null ? "" : s;
+        }
         int[][] busyCount = new int[7][sections];
         for (int i = 0; i < tables.size(); i++) {
-            boolean[][] b = FreeTime.busy(tables.get(i), weeks[i], sections);
+            boolean[][] b = FreeTime.busy(tables.get(i), starts[i], weeks[i], sections);
             for (int d = 0; d < 7; d++) for (int s = 0; s < sections; s++) if (b[d][s]) busyCount[d][s]++;
         }
 
         Grid grid = new Grid(this, busyCount, days, sections, tables.size(),
-                (dayIdx, secIdx) -> showSlotDetail(names, tables, weeks, dayIdx + 1, secIdx + 1),
+                (dayIdx, secIdx) -> showSlotDetail(names, tables, starts, weeks, dayIdx + 1, secIdx + 1),
                 this::shiftWeek);
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 34 + sections * 44));
         gl.topMargin = Ui.dp(this, 8);
@@ -213,9 +219,9 @@ public class FreeTimeActivity extends AppCompatActivity {
         render();
     }
 
-    private void showSlotDetail(List<String> names, List<Timetable> tables, int[] weeks,
+    private void showSlotDetail(List<String> names, List<Timetable> tables, String[] starts, int[] weeks,
                                 int dayOfWeek, int section) {
-        FreeTime.SlotDetail detail = FreeTime.inspectSlot(names, tables, weeks, dayOfWeek, section);
+        FreeTime.SlotDetail detail = FreeTime.inspectSlot(names, tables, starts, weeks, dayOfWeek, section);
         String timeRange = schedule.startTime(section) + "–" + schedule.endTime(section);
         StringBuilder msg = new StringBuilder();
         if (!detail.freeNames.isEmpty()) {

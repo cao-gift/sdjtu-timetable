@@ -3,24 +3,38 @@ package com.ecut.campus;
 import android.content.Context;
 import android.util.Log;
 
+import com.ecut.campus.data.ArchiveQuarantine;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
-/** 作息配置原子读写（filesDir/schedule_settings.json）。 */
+/** 作息配置原子读写（filesDir/schedule_settings.json，带 .bak 回滚）。 */
 public final class ScheduleSettingsStore {
 
     private static final String TAG = "ScheduleSettingsStore";
     private static final String FILE_NAME = "schedule_settings.json";
     private static final String TMP_NAME = "schedule_settings.json.tmp";
+    private static final String BAK_NAME = "schedule_settings.json.bak";
 
     private ScheduleSettingsStore() {}
 
+    private static boolean verifyFile(File f) {
+        try {
+            ScheduleSettings parsed = ScheduleSettings.fromJson(
+                    new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
+            return parsed != null && parsed.sectionCount() > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static ScheduleSettings load(Context ctx) {
         File f = new File(ctx.getFilesDir(), FILE_NAME);
+        ArchiveQuarantine.recoverInterruptedReplace(f, ScheduleSettingsStore::verifyFile,
+                ArchiveQuarantine.DEFAULT_OPS);
         if (!f.exists()) return ScheduleSettings.createDefault();
         try {
             String json = readAll(new FileInputStream(f));
@@ -32,27 +46,14 @@ public final class ScheduleSettingsStore {
     }
 
     public static boolean save(Context ctx, ScheduleSettings settings) {
-        File dir = ctx.getFilesDir();
-        File tmp = new File(dir, TMP_NAME);
-        File dst = new File(dir, FILE_NAME);
+        if (ctx == null || settings == null) return false;
+        File dst = new File(ctx.getFilesDir(), FILE_NAME);
         try {
-            String json = settings.toJson().toString();
-            try (FileOutputStream fos = new FileOutputStream(tmp)) {
-                fos.write(json.getBytes(StandardCharsets.UTF_8));
-                fos.flush();
-                fos.getFD().sync();
-            }
-            if (dst.exists() && !dst.delete()) {
-                Log.w(TAG, "旧作息配置删除失败，继续覆盖");
-            }
-            if (!tmp.renameTo(dst)) {
-                Log.e(TAG, "作息配置 rename 失败");
-                return false;
-            }
-            return true;
+            byte[] bytes = settings.toJson().toString().getBytes(StandardCharsets.UTF_8);
+            return ArchiveQuarantine.replaceFileSafely(dst, bytes,
+                    ScheduleSettingsStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
         } catch (Exception e) {
             Log.e(TAG, "保存作息配置失败", e);
-            if (tmp.exists()) tmp.delete();
             return false;
         }
     }
@@ -61,6 +62,7 @@ public final class ScheduleSettingsStore {
         File dir = ctx.getFilesDir();
         new File(dir, FILE_NAME).delete();
         new File(dir, TMP_NAME).delete();
+        new File(dir, BAK_NAME).delete();
     }
 
     private static String readAll(InputStream is) throws Exception {

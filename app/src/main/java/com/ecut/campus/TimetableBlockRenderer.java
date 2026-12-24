@@ -161,11 +161,12 @@ final class TimetableBlockRenderer {
         return textColor;
     }
 
-    /** 绘制考试卡片底框。 */
+    /** 绘制考试卡片底框（实底混合纸色，绝不半透明透出底层文字）。 */
     void drawExamChrome(Canvas canvas, RectF rect) {
         float radius = G.GLASS ? dp(10f) : dp(3f);
         blockPaint.setStyle(Paint.Style.FILL);
-        blockPaint.setColor(G.alpha(G.alarm(), G.NIGHT ? 0x30 : 0x1E));
+        int solidFill = G.mix(G.alarm(), G.CARD, G.NIGHT ? 0.78f : 0.88f);
+        blockPaint.setColor(solidFill);
         canvas.drawRoundRect(rect, radius, radius, blockPaint);
         blockPaint.setStyle(Paint.Style.STROKE);
         blockPaint.setStrokeWidth(dp(1.5f));

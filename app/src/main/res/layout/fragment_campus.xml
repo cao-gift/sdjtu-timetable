@@ -125,6 +125,23 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tv_overflow_exams"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingStart="18dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="5dp"
+        android:text=""
+        android:textColor="?attr/gDanger"
+        android:textSize="11.5sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <com.ecut.campus.TimetableView
         android:id="@+id/timetable_view"
         android:layout_width="match_parent"

@@ -418,6 +418,16 @@ public final class Prefs {
     /** 上次成功拉取天气预报的时间戳（毫秒）。 */
     public static long rainFetchedAt(Context ctx) { return sp(ctx).getLong("rain_fetched_at", 0L); }
     public static void setRainFetchedAt(Context ctx, long t) { sp(ctx).edit().putLong("rain_fetched_at", t).apply(); }
+    /** 上次成功拉取天气预报的数据源标识（official / open-meteo）。 */
+    public static String rainSource(Context ctx) { return sp(ctx).getString("rain_source", ""); }
+    public static void setRainSource(Context ctx, String src) {
+        sp(ctx).edit().putString("rain_source", src == null ? "" : src).apply();
+    }
+    /** 最近一次天气拉取失败摘要（成功后清空），用于设置页提示与诊断日志。 */
+    public static String rainLastError(Context ctx) { return sp(ctx).getString("rain_last_error", ""); }
+    public static void setRainLastError(Context ctx, String err) {
+        sp(ctx).edit().putString("rain_last_error", err == null ? "" : err).apply();
+    }
 
     // ===== 1.6.1：查空教室常用校区与教学楼记忆（与天气校区双向联动） =====
     public static String studyRoomCampusValue(Context ctx) {

@@ -65,35 +65,79 @@ final class TimetablePoster {
     static final class Block {
         final Timetable.Course course;
         final int day, start, end;
-        final String location, teacher;
+        final String location, teacher, tag;
 
         Block(Timetable.Course course, int day, int start, int end, String location, String teacher) {
+            this(course, day, start, end, location, teacher, "");
+        }
+
+        Block(Timetable.Course course, int day, int start, int end, String location, String teacher, String tag) {
             this.course = course;
             this.day = day;
             this.start = start;
             this.end = end;
             this.location = location;
             this.teacher = teacher;
+            this.tag = tag == null ? "" : tag;
         }
     }
 
-    /** 合并同天同课同教室相邻连堂时段，用于海报与整周小组件整洁排版。 */
+    /** 合并同天同课同教室相邻连堂时段（默认叠加停调课，不把超出 maxSections 的晚课压进末节）。 */
     static List<Block> collectBlocks(Timetable t, int week, int displayDays, int maxSections,
                                      List<String> hiddenPhrases) {
+        return collectBlocks(t, "", week, displayDays, maxSections, hiddenPhrases, null);
+    }
+
+    /**
+     * 收集指定周的有效展示课块：
+     * - week > 0 时应用 WeekOverlay（剔除已停课/放假/已调走，加入补课/调入）；
+     * - 起始节次超出 maxSections 的晚课不压进末节，计数写入 outOverflow[0] 供界面提示「另有 N 节晚课」。
+     */
+    static List<Block> collectBlocks(Timetable t, String semesterStart, int week, int displayDays,
+                                     int maxSections, List<String> hiddenPhrases, int[] outOverflow) {
         List<Block> raw = new ArrayList<>();
-        if (t == null || t.courses == null) return raw;
+        int overflow = 0;
+        if (t == null || t.courses == null) {
+            if (outOverflow != null && outOverflow.length > 0) outOverflow[0] = 0;
+            return raw;
+        }
+        com.ecut.campus.data.WeekOverlay ov = week > 0
+                ? com.ecut.campus.data.WeekOverlay.build(t, semesterStart == null ? "" : semesterStart, week)
+                : com.ecut.campus.data.WeekOverlay.empty(0);
+
         for (Timetable.Course c : t.courses) {
             if (c == null || c.sessions == null) continue;
             for (Timetable.Session s : c.sessions) {
                 if (s.dayOfWeek < 1 || s.dayOfWeek > displayDays) continue;
-                if (week > 0 && !s.isActive(week)) continue;
-                int st = Math.max(1, Math.min(maxSections, s.startSection));
+                if (week > 0 && (!s.isActive(week) || ov.cancelled.containsKey(s))) continue;
+                if (s.startSection > maxSections) {
+                    overflow++;
+                    continue;
+                }
+                int st = Math.max(1, s.startSection);
                 int ed = Math.max(st, Math.min(maxSections, s.endSection));
                 String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
                 String teacher = week > 0 ? s.teacherFor(week, c.teacher).trim() : (c.teacher == null ? "" : c.teacher.trim());
-                raw.add(new Block(c, s.dayOfWeek, st, ed, loc, teacher));
+                raw.add(new Block(c, s.dayOfWeek, st, ed, loc, teacher, ""));
             }
         }
+        if (week > 0) {
+            for (com.ecut.campus.data.WeekOverlay.Extra ex : ov.extras) {
+                Timetable.Session s = ex.session;
+                if (s.dayOfWeek < 1 || s.dayOfWeek > displayDays) continue;
+                if (s.startSection > maxSections) {
+                    overflow++;
+                    continue;
+                }
+                int st = Math.max(1, s.startSection);
+                int ed = Math.max(st, Math.min(maxSections, s.endSection));
+                String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
+                String teacher = s.teacherFor(week, ex.course.teacher).trim();
+                raw.add(new Block(ex.course, s.dayOfWeek, st, ed, loc, teacher, ex.label));
+            }
+        }
+        if (outOverflow != null && outOverflow.length > 0) outOverflow[0] = overflow;
+
         Collections.sort(raw, Comparator.comparingInt((Block b) -> b.day)
                 .thenComparingInt(b -> b.start)
                 .thenComparing(b -> b.course.name == null ? "" : b.course.name));
@@ -106,9 +150,11 @@ final class TimetablePoster {
                 if (prev.day == cur.day
                         && prev.end + 1 == cur.start
                         && prev.end != 4 && prev.end != 8
+                        && TextUtils.equals(prev.tag, cur.tag)
                         && TextUtils.equals(prev.course.name, cur.course.name)
                         && TextUtils.equals(prev.location, cur.location)) {
-                    merged.set(i, new Block(prev.course, prev.day, prev.start, cur.end, prev.location, prev.teacher));
+                    merged.set(i, new Block(prev.course, prev.day, prev.start, cur.end,
+                            prev.location, prev.teacher, prev.tag));
                     combined = true;
                     break;
                 }

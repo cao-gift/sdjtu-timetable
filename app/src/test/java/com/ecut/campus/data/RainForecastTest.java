@@ -6,6 +6,7 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 public class RainForecastTest {
 
@@ -163,5 +164,55 @@ public class RainForecastTest {
         // 8 条课程全部下雨时约 353 KB，远低于 1MB 跨进程上限
         assertEquals(353_280, maxTotalBytes);
         assertTrue(maxTotalBytes < RainForecast.BINDER_SAFE_BYTES / 2);
+    }
+
+    @Test
+    public void endpointsPreferOfficialThenFallbackOpenMeteo() {
+        List<RainForecast.Endpoint> eps = RainForecast.endpoints(
+                "https://lvlv.freeblock.cn/", RainForecast.Campus.CHANGQING);
+        assertEquals(2, eps.size());
+        assertEquals(RainForecast.SOURCE_OFFICIAL, eps.get(0).label);
+        assertEquals("https://lvlv.freeblock.cn/weather/changqing", eps.get(0).url);
+        assertEquals(RainForecast.SOURCE_OPEN_METEO, eps.get(1).label);
+        assertTrue(eps.get(1).url.startsWith("https://api.open-meteo.com/v1/forecast?"));
+        assertTrue(eps.get(1).url.contains("latitude=36.54&longitude=116.80"));
+    }
+
+    @Test
+    public void endpointsSkipInvalidOrHttpSiteUrl() {
+        List<RainForecast.Endpoint> httpEps = RainForecast.endpoints(
+                "http://lvlv.freeblock.cn", RainForecast.Campus.WEIHAI);
+        assertEquals(1, httpEps.size());
+        assertEquals(RainForecast.SOURCE_OPEN_METEO, httpEps.get(0).label);
+
+        List<RainForecast.Endpoint> emptyEps = RainForecast.endpoints("", RainForecast.Campus.WUYINGSHAN);
+        assertEquals(1, emptyEps.size());
+        assertEquals(RainForecast.SOURCE_OPEN_METEO, emptyEps.get(0).label);
+    }
+
+    @Test
+    public void failCooldownBoundaries() {
+        long t0 = 1_700_000_000_000L;
+        assertFalse(RainForecast.inFailCooldown(0L, t0));
+        assertTrue(RainForecast.inFailCooldown(t0, t0));
+        assertTrue(RainForecast.inFailCooldown(t0, t0 + RainForecast.FAIL_COOLDOWN_MS - 1L));
+        assertFalse(RainForecast.inFailCooldown(t0, t0 + RainForecast.FAIL_COOLDOWN_MS));
+        // 系统时钟回拨不卡死冷却
+        assertFalse(RainForecast.inFailCooldown(t0, t0 - 1000L));
+    }
+
+    @Test
+    public void dateRangeSummarizesMinAndMaxDays() {
+        String singleJson = "{\"hourly\":{\"time\":[\"2026-11-03T10:00\"],"
+                + "\"precipitation_probability\":[40],\"precipitation\":[0.5]}}";
+        RainForecast single = RainForecast.parse(singleJson, 1000L);
+        assertNotNull(single);
+        assertEquals("2026-11-03", single.dateRange());
+
+        String multiJson = "{\"hourly\":{\"time\":[\"2026-11-05T08:00\",\"2026-11-03T09:00\",\"2026-11-09T20:00\"],"
+                + "\"precipitation_probability\":[10,20,30],\"precipitation\":[0,0,0.6]}}";
+        RainForecast multi = RainForecast.parse(multiJson, 1000L);
+        assertNotNull(multi);
+        assertEquals("2026-11-03..2026-11-09", multi.dateRange());
     }
 }

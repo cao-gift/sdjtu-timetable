@@ -410,7 +410,8 @@ public final class QiangzhiSource {
         s.teacher = teacher;
         for (Timetable.Session x : course.sessions) {
             if (x.dayOfWeek == s.dayOfWeek && x.startSection == s.startSection
-                    && x.endSection == s.endSection && x.weeksRaw.equals(s.weeksRaw)) {
+                    && x.endSection == s.endSection && x.weeksRaw.equals(s.weeksRaw)
+                    && x.location.equals(s.location) && x.teacher.equals(s.teacher)) {
                 return;
             }
         }

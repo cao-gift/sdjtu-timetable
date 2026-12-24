@@ -156,6 +156,15 @@ public final class AppBackup {
         if (root.has("todos") && !root.isNull("todos")) {
             JSONObject todos = root.optJSONObject("todos");
             if (todos == null) throw new JSONException("作业待办格式损坏");
+            if (todos.has("items") && !todos.isNull("items")) {
+                JSONArray items = todos.optJSONArray("items");
+                if (items == null) throw new JSONException("作业待办列表不是数组");
+                for (int i = 0; i < items.length(); i++) {
+                    if (items.optJSONObject(i) == null) {
+                        throw new JSONException("第 " + (i + 1) + " 条作业待办格式无效");
+                    }
+                }
+            }
             CourseTodo.fromJson(todos);
         }
         if (root.has("friends") && !root.isNull("friends")) {
@@ -163,16 +172,25 @@ public final class AppBackup {
         }
     }
 
-    /** 校验多学期课表归档对象：若存在 timetables，每一份学期必须可被 Timetable.fromJson 读取。 */
+    /** 校验多学期课表归档对象：若存在 timetables，每一份学期必须可被 Timetable.fromJson 读取且 activeId 有效。 */
     public static void validateArchiveObject(JSONObject arch) throws JSONException {
         if (arch == null) throw new JSONException("课表归档为空");
         if (arch.has("timetables") && !arch.isNull("timetables")) {
             JSONArray tts = arch.optJSONArray("timetables");
             if (tts == null) throw new JSONException("课表学期列表不是数组");
+            Set<String> ids = new LinkedHashSet<>();
             for (int i = 0; i < tts.length(); i++) {
                 JSONObject item = tts.optJSONObject(i);
                 if (item == null) throw new JSONException("第 " + (i + 1) + " 份学期课表格式无效");
-                Timetable.fromJson(item);
+                Timetable parsed = Timetable.fromJson(item);
+                if (parsed.semester != null && parsed.semester.id != null && !parsed.semester.id.isEmpty()) {
+                    ids.add(parsed.semester.id);
+                }
+            }
+            String active = arch.optString("active", "").trim();
+            if (active.isEmpty()) active = arch.optString("activeSemesterId", "").trim();
+            if (!active.isEmpty() && tts.length() > 0 && !ids.contains(active)) {
+                throw new JSONException("课表归档中找不到活动学期 " + active);
             }
         }
     }
@@ -203,9 +221,23 @@ public final class AppBackup {
                 && !name.contains("/") && !name.contains("\\") && !name.contains("..");
     }
 
-    /** 将备份 JSON 与作业附图打包为标准 ZIP 字节流。 */
+    /** 将备份 JSON 与作业附图打包为标准 ZIP 字节流（超限立即报错，不静默丢图）。 */
     public static void writeZipBundle(OutputStream out, JSONObject backupJson,
                                       Map<String, byte[]> photos) throws IOException, JSONException {
+        long totalPhotoBytes = 0L;
+        if (photos != null) {
+            for (Map.Entry<String, byte[]> e : photos.entrySet()) {
+                byte[] data = e.getValue();
+                if (!isSafePhotoFilename(e.getKey()) || data == null || data.length == 0) continue;
+                if (data.length > MAX_PHOTO_BYTES) {
+                    throw new IOException("单张作业附图超过 12 MB 上限：" + e.getKey());
+                }
+                totalPhotoBytes += data.length;
+                if (totalPhotoBytes > MAX_TOTAL_PHOTO_BYTES) {
+                    throw new IOException("作业附图总体积超过 80 MB 上限，无法打包为完整备份");
+                }
+            }
+        }
         try (ZipOutputStream zos = new ZipOutputStream(out)) {
             zos.putNextEntry(new ZipEntry(ZIP_ENTRY_JSON));
             zos.write(backupJson.toString(2).getBytes(StandardCharsets.UTF_8));
@@ -260,7 +292,10 @@ public final class AppBackup {
                     String fileName = name.substring(ZIP_PHOTOS_PREFIX.length());
                     if (isSafePhotoFilename(fileName)) {
                         byte[] img = readLimited(zis, MAX_PHOTO_BYTES);
-                        if (img.length > 0 && totalPhotoBytes + img.length <= MAX_TOTAL_PHOTO_BYTES) {
+                        if (img.length > 0) {
+                            if (totalPhotoBytes + img.length > MAX_TOTAL_PHOTO_BYTES) {
+                                throw new IOException("备份附图总体积超出 80 MB 限制，已停止读取以免丢图");
+                            }
                             photos.put(fileName, img);
                             totalPhotoBytes += img.length;
                         }

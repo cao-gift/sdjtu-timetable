@@ -168,6 +168,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     syncedAt = now;
                     message = "";
                     ExamReminder.reschedule(SdjtuExamActivity.this);
+                    CalendarSyncManager.syncIfEnabledAsync(getApplicationContext());
                     ClassWidget.updateAll(getApplicationContext());
                     GaugeNotice.show(SdjtuExamActivity.this, count > 0 ? "考试安排已更新：" + count + " 场" : "考试安排同步完毕：本学期暂无考试");
                 } else message = "已取得本次考试安排，保存到手机失败。";
@@ -180,13 +181,15 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 partial = true;
                 failed = true;
                 shown = data;
-                message = reason;
                 int count = data.optJSONArray("exams") == null ? 0 : data.optJSONArray("exams").length();
                 if (count == 0 && cached != null) {
                     shown = cached;
-                    message += " 当前显示上次完整结果。";
+                    message = reason + " 当前显示上次完整结果。";
                 } else if (count > 0) {
+                    message = reason + " 当前仅显示本次部分结果，考前提醒与日历仍依据上次完整同步。";
                     GaugeNotice.show(SdjtuExamActivity.this, "考试安排部分同步：" + count + " 场");
+                } else {
+                    message = reason;
                 }
                 render();
                 if (needsLogin && allowLoginPrompt) openLogin(reason);

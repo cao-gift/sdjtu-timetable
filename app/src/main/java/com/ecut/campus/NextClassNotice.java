@@ -123,18 +123,18 @@ public final class NextClassNotice {
         if (n.countdownMin >= 0) {
             long target = ClassPlans.at(ClassPlans.midnight(now), n.countdownMin);
             if (target > now) {
-                // 「还剩 mm:ss」/「mm:ss 后上课」由系统倒计时控件走秒，到点闹钟再翻页
+                // 仅保留系统动态倒计时控件，副行改用绝对时刻避免静态分钟数与动态秒表矛盾
                 b.setWhen(target).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
-                int remMin = Math.max(1, (int) Math.ceil((target - now) / 60_000.0));
+                String targetHm = com.ecut.campus.data.Timetable.Session.formatHm(n.countdownMin);
                 String sub = n.kind == NextClassText.CURRENT
-                        ? "正在上课 · 剩 " + remMin + " 分" : remMin + " 分后上课";
+                        ? "正在上课 · " + targetHm + " 下课" : targetHm + " 上课";
                 b.setSubText(sub);
                 // Android 14+ 实况通知 / 灵动岛状态胶囊元数据（不依赖 compileSdk 34+ API）
                 if (Build.VERSION.SDK_INT >= 34) {
                     android.os.Bundle liveExtras = new android.os.Bundle();
                     liveExtras.putBoolean("android.requestPromotedOngoing", true);
                     liveExtras.putString("android.shortCriticalText",
-                            n.kind == NextClassText.CURRENT ? "剩" + remMin + "分" : remMin + "分后");
+                            n.kind == NextClassText.CURRENT ? targetHm + "下课" : targetHm + "上课");
                     b.addExtras(liveExtras);
                 }
             } else {
@@ -161,7 +161,8 @@ public final class NextClassNotice {
             if (b >= 0) next = Math.min(next, ClassPlans.at(today, b));
         } catch (Exception ignored) {
         }
-        Wake.at(c, Math.max(now + 30_000L, next + 2_000L), tick(c));
+        long fire = next > now ? (next + 2_000L) : (now + 30_000L);
+        Wake.at(c, fire, tick(c));
     }
 
     private static PendingIntent tick(Context c) {

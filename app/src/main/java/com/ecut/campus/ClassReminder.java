@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
@@ -15,13 +16,17 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
+import com.ecut.campus.data.CourseTodo;
 import com.ecut.campus.data.DayPlan;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 课前提醒（默认关）：每次只排下一节课的一个闹钟，响了发通知再排下一个。
- * 用不精确闹钟（不申请精确闹钟权限），省电模式下可能晚一两分钟；通知里的倒计时按真实上课时间走。
+ * 课前提醒（默认关）：每次排最近一次上课的闹钟，响了发通知再排下一个。
+ * - 向后扫描最多 35 天，跨长假/双周课不漏排；
+ * - 同一时刻多门冲突课程聚合在一条提醒中展示；
+ * - 刚到点退后台重排时对 3 分钟内未送达的课前提醒做防撤销补发。
  */
 public final class ClassReminder {
     private ClassReminder() {}
@@ -29,10 +34,17 @@ public final class ClassReminder {
     static final String CH = "class_remind";
     private static final int NOTIF_ID = 2101;
     private static final int REQ = 61;
+    private static final int SCAN_DAYS = 35;
+    private static final long LATE_GRACE_MS = 3 * 60_000L;
     private static final String EX_START = "start";
     private static final String EX_END = "end";
     private static final String EX_TITLE = "title";
     private static final String EX_TEXT = "text";
+    private static final String EX_KEY = "remind_key";
+
+    private static SharedPreferences state(Context c) {
+        return c.getApplicationContext().getSharedPreferences("reminder_state", Context.MODE_PRIVATE);
+    }
 
     /** 打开/关闭、改提前分钟、课表或作息变了、开机、改时间后都调一次。 */
     public static void reschedule(Context c) {
@@ -41,10 +53,11 @@ public final class ClassReminder {
         PendingIntent old = pending(c, null);
         am.cancel(old);
         if (!Prefs.classRemind(c)) return;
-        Intent next = findNext(c, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        Intent next = findNext(c, now);
         if (next == null) return;
         long fire = next.getLongExtra(EX_START, 0) - Prefs.classRemindLead(c) * 60_000L;
-        fire = Math.max(fire, System.currentTimeMillis() + 1000);
+        fire = Math.max(fire, now + 1_000L);
         PendingIntent pi = pending(c, next);
         Wake.at(c, fire, pi);
     }
@@ -61,7 +74,7 @@ public final class ClassReminder {
             long leadMs = lead * 60_000L;
             long today = ClassPlans.midnight(now);
             outer:
-            for (int d = 0; d < 8; d++) {
+            for (int d = 0; d < SCAN_DAYS; d++) {
                 long mid = ClassPlans.addDays(today, d);
                 String ymd = ClassPlans.ymd(mid);
                 List<DayPlan.Item> items = ClassPlans.day(x, ymd);
@@ -84,34 +97,77 @@ public final class ClassReminder {
                 enabled, notifyOk, exactOk, lead, nextEv, ClassPlans.ymd(now));
     }
 
-    /** 往后 8 天里第一节「提醒时间还没过」的课。 */
+    /** 往后 35 天里最近一时刻的课程提醒（聚合同时刻多门课，兼容 3 分钟内未送达补发）。 */
     static Intent findNext(Context c, long now) {
         ClassPlans.Ctx x = ClassPlans.load(c);
-        long lead = Prefs.classRemindLead(c) * 60_000L;
+        int leadMin = Prefs.classRemindLead(c);
+        long lead = leadMin * 60_000L;
         long today = ClassPlans.midnight(now);
-        for (int d = 0; d < 8; d++) {
+        String delivered = state(c).getString("class_delivered_key", "");
+
+        long bestStart = Long.MAX_VALUE;
+        long bestEnd = 0L;
+        int bestStartMin = 0;
+        List<DayPlan.Item> matched = new ArrayList<>();
+
+        for (int d = 0; d < SCAN_DAYS; d++) {
             long mid = ClassPlans.addDays(today, d);
             String ymd = ClassPlans.ymd(mid);
             List<DayPlan.Item> items = ClassPlans.day(x, ymd);
             for (DayPlan.Item it : items) {
                 long start = ClassPlans.at(mid, it.startMin);
-                if (start - lead <= now) continue;
-                Intent i = new Intent(c, Receiver.class);
-                i.putExtra(EX_START, start);
-                i.putExtra(EX_END, ClassPlans.at(mid, it.endMin));
-                String time = com.ecut.campus.data.Timetable.Session.formatHm(it.startMin);
-                i.putExtra(EX_TITLE, time + "  " + it.name);
-                StringBuilder sb = new StringBuilder();
-                if (!it.location.isEmpty()) sb.append(it.location);
-                if (!it.sections.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(it.sections);
-                if (!it.tag.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(it.tag);
-                String todoNote = CourseTodoStore.load(c).reminderSummary(it.name);
-                if (!todoNote.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(todoNote);
-                i.putExtra(EX_TEXT, sb.toString());
-                return i;
+                long fireAt = start - lead;
+                // 正常未来提醒，或在 3 分钟宽限内尚未开课且未送达的临近提醒
+                boolean future = fireAt > now;
+                boolean latePending = !future && (now - fireAt) <= LATE_GRACE_MS && now < start;
+                if (!future && !latePending) continue;
+                String candidateKey = start + "|" + leadMin;
+                if (latePending && candidateKey.equals(delivered)) continue;
+
+                if (start < bestStart) {
+                    bestStart = start;
+                    bestEnd = ClassPlans.at(mid, it.endMin);
+                    bestStartMin = it.startMin;
+                    matched.clear();
+                    matched.add(it);
+                } else if (start == bestStart) {
+                    bestEnd = Math.max(bestEnd, ClassPlans.at(mid, it.endMin));
+                    matched.add(it);
+                }
+            }
+            if (!matched.isEmpty()) break;
+        }
+        if (matched.isEmpty()) return null;
+
+        CourseTodo todoBook = CourseTodoStore.load(c);
+        String time = com.ecut.campus.data.Timetable.Session.formatHm(bestStartMin);
+        String title;
+        StringBuilder sb = new StringBuilder();
+        if (matched.size() == 1) {
+            DayPlan.Item it = matched.get(0);
+            title = time + "  " + it.name;
+            if (!it.location.isEmpty()) sb.append(it.location);
+            if (!it.sections.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(it.sections);
+            if (!it.tag.isEmpty()) sb.append(sb.length() > 0 ? " · " : "").append(it.tag);
+            String todoNote = todoBook.reminderSummary(it.name);
+            if (!todoNote.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(todoNote);
+        } else {
+            title = time + "  " + matched.get(0).name + " 等 " + matched.size() + " 门课";
+            for (DayPlan.Item it : matched) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append("· ").append(it.name);
+                if (!it.location.isEmpty()) sb.append(" · ").append(it.location);
+                if (!it.sections.isEmpty()) sb.append("（").append(it.sections).append("）");
             }
         }
-        return null;
+
+        Intent i = new Intent(c, Receiver.class);
+        i.putExtra(EX_START, bestStart);
+        i.putExtra(EX_END, bestEnd);
+        i.putExtra(EX_TITLE, title);
+        i.putExtra(EX_TEXT, sb.toString());
+        i.putExtra(EX_KEY, bestStart + "|" + leadMin);
+        return i;
     }
 
     private static PendingIntent pending(Context c, Intent extras) {
@@ -131,6 +187,11 @@ public final class ClassReminder {
         long start = data.getLongExtra(EX_START, 0), end = data.getLongExtra(EX_END, 0);
         long now = System.currentTimeMillis();
         if (start <= 0 || now > end) return;
+        String key = data.getStringExtra(EX_KEY);
+        if (key != null && !key.isEmpty()) {
+            if (key.equals(state(c).getString("class_delivered_key", ""))) return;
+            state(c).edit().putString("class_delivered_key", key).apply();
+        }
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             NotificationChannel ch = new NotificationChannel(CH, "上课提醒", NotificationManager.IMPORTANCE_DEFAULT);

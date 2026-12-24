@@ -490,6 +490,7 @@ public final class SemesterArchive {
         new File(ctx.getFilesDir(), FILE_NAME).delete();
         new File(ctx.getFilesDir(), TMP_NAME).delete();
         new File(ctx.getFilesDir(), BAK_NAME).delete();
+        ArchiveQuarantine.clearQuarantineDir(quarantineDir(ctx));
     }
 
     // ---------- timetable.json 镜像同步 ----------
@@ -679,6 +680,19 @@ public final class SemesterArchive {
 
     private static JSONObject readRoot(Context ctx) {
         File f = new File(ctx.getFilesDir(), FILE_NAME);
+        boolean recovered = ArchiveQuarantine.recoverInterruptedReplace(f, file -> {
+            try {
+                byte[] bytes = ArchiveQuarantine.readAllBytes(file);
+                JSONObject obj = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                AppBackup.validateArchiveObject(obj);
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }, ArchiveQuarantine.DEFAULT_OPS);
+        if (recovered) {
+            DiagLog.log(ctx, "archive", "检测到上次归档替换中断，已从 .bak 自动恢复主归档");
+        }
         if (!f.exists()) return new JSONObject();
         String raw = null;
         try (InputStream is = new FileInputStream(f)) {

@@ -19,7 +19,7 @@ public final class ExamCountdown {
 
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d{4})\\s*[-./年]\\s*(\\d{1,2})\\s*[-./月]\\s*(\\d{1,2})(?!\\d)日?");
-    private static final Pattern CLOCK = Pattern.compile("(?<!\\d)([01]?\\d|2[0-3])\\s*[:：]\\s*([0-5]\\d)(?!\\d)");
+    private static final Pattern ANY_CLOCK = Pattern.compile("(?<!\\d)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)");
     public static final long ONE_DAY_MS = 24L * 60 * 60 * 1000;
     public static final long ONE_HOUR_MS = 60L * 60 * 1000;
 
@@ -32,17 +32,27 @@ public final class ExamCountdown {
         public String room = "";
         public String seat = "";
         public String invigilator = "";
-        /** yyyy-MM-dd，无日期时为空。 */
+        /** yyyy-MM-dd，无日期或日期非法时为空。 */
         public String date = "";
         /** 当天起始/结束分钟数；无具体时刻时为 -1。 */
         public int startMin = -1;
         public int endMin = -1;
+        /** 是否仅有开始时刻而无结束时刻（结束时间为推算参考，不代表确定结束）。 */
+        public boolean endEstimated = false;
         /** 考试开始/结束本地时间戳（毫秒）；无日期时为 -1。 */
         public long startMillis = -1L;
         public long endMillis = -1L;
 
         public boolean hasDate() { return !date.isEmpty() && startMillis > 0; }
-        public boolean hasClock() { return hasDate() && startMin >= 0 && endMin > startMin; }
+        /** 是否有确切开始时刻（包含仅有开始时刻的考试）。 */
+        public boolean hasExactStart() { return hasDate() && startMin >= 0; }
+        /** 是否有确切的起止时刻区间（排除无时刻或仅知开始时刻的估算）。 */
+        public boolean hasClock() { return hasDate() && startMin >= 0 && endMin > startMin && !endEstimated; }
+
+        /** 稳定唯一标识（用于提醒去重与重查）。 */
+        public String stableId() {
+            return (code.isEmpty() ? name : code) + "|" + date + "|" + startMin + "|" + room;
+        }
     }
 
     public static final class ReminderTrigger {
@@ -93,40 +103,83 @@ public final class ExamCountdown {
         int y = Integer.parseInt(dm.group(1));
         int m = Integer.parseInt(dm.group(2));
         int d = Integer.parseInt(dm.group(3));
-        if (m < 1 || m > 12 || d < 1 || d > 31) return;
-        e.date = String.format(Locale.US, "%04d-%02d-%02d", y, m, d);
+        String candidateDate = String.format(Locale.US, "%04d-%02d-%02d", y, m, d);
+        if (!Dates.valid(candidateDate)) return;
+        e.date = candidateDate;
 
-        Matcher cm = CLOCK.matcher(e.timeRaw);
-        int sMin = -1, eMin = -1;
-        if (cm.find(dm.end())) {
-            sMin = Integer.parseInt(cm.group(1)) * 60 + Integer.parseInt(cm.group(2));
-            if (cm.find()) {
-                eMin = Integer.parseInt(cm.group(1)) * 60 + Integer.parseInt(cm.group(2));
+        // 严格扫描日期之后的时钟令牌：任一令牌小时/分钟越界（如 25:15）或结束早于等于开始，均视作时刻待定，不捏造时间
+        String tail = e.timeRaw.substring(dm.end());
+        Matcher cm = ANY_CLOCK.matcher(tail);
+        List<Integer> clocks = new ArrayList<>();
+        boolean invalidClock = false;
+        while (cm.find()) {
+            int hh = Integer.parseInt(cm.group(1));
+            int mm = Integer.parseInt(cm.group(2));
+            if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+                invalidClock = true;
+                break;
             }
-            if (eMin <= sMin) eMin = Math.min(23 * 60 + 55, sMin + 120);
+            clocks.add(hh * 60 + mm);
+        }
+
+        int sMin = -1, eMin = -1;
+        boolean estimated = false;
+        if (!invalidClock && !clocks.isEmpty()) {
+            if (clocks.size() == 1) {
+                sMin = clocks.get(0);
+                estimated = true;
+            } else {
+                int first = clocks.get(0);
+                int second = clocks.get(1);
+                if (second > first) {
+                    sMin = first;
+                    eMin = second;
+                }
+            }
         }
         e.startMin = sMin;
         e.endMin = eMin;
+        e.endEstimated = estimated;
 
         Calendar cal = Calendar.getInstance();
         cal.clear();
-        cal.set(y, m - 1, d, sMin >= 0 ? sMin / 60 : 9, sMin >= 0 ? sMin % 60 : 0, 0);
-        e.startMillis = cal.getTimeInMillis();
         Calendar endCal = Calendar.getInstance();
         endCal.clear();
-        int endM = eMin > 0 ? eMin : (sMin >= 0 ? sMin + 120 : 11 * 60);
-        endCal.set(y, m - 1, d, endM / 60, endM % 60, 0);
+        if (sMin >= 0) {
+            cal.set(y, m - 1, d, sMin / 60, sMin % 60, 0);
+            int refEnd = eMin > sMin ? eMin : Math.min(23 * 60 + 55, sMin + 120);
+            endCal.set(y, m - 1, d, refEnd / 60, refEnd % 60, 0);
+        } else {
+            // 有日期但时刻待定：按全天边界计算，不伪造 09:00–11:00
+            cal.set(y, m - 1, d, 0, 0, 0);
+            endCal.set(y, m - 1, d, 0, 0, 0);
+            endCal.add(Calendar.DAY_OF_YEAR, 1);
+        }
+        e.startMillis = cal.getTimeInMillis();
         e.endMillis = endCal.getTimeInMillis();
     }
 
-    /** 倒计时短标签：已结束 / 进行中 / 剩 X 小时 / 明天 / 剩 N 天 / 待公布。 */
+    /** 倒计时短标签：已结束 / 进行中 / 剩 X 分 / 剩 1 小时 XX 分 / 剩 X 小时 / 明天 / 剩 N 天 / 待公布。 */
     public static String countdownLabel(Entry e, long nowMillis) {
         if (e == null || !e.hasDate()) return "待公布";
+        if (!e.hasExactStart()) {
+            if (nowMillis >= e.endMillis) return "已结束";
+            int days = calendarDaysBetween(nowMillis, e.startMillis);
+            if (days <= 0) return "今天 · 时间待定";
+            if (days == 1) return "明天";
+            return "剩 " + days + " 天";
+        }
         if (nowMillis >= e.endMillis) return "已结束";
-        if (nowMillis >= e.startMillis) return "进行中";
+        if (nowMillis >= e.startMillis) return e.endEstimated ? "已开考" : "进行中";
         long diff = e.startMillis - nowMillis;
         if (diff < ONE_HOUR_MS) {
-            return "剩 " + Math.max(1, diff / 60_000L) + " 分";
+            return "剩 " + Math.max(1, (diff + 59_999L) / 60_000L) + " 分";
+        }
+        if (diff < 2 * ONE_HOUR_MS) {
+            long totalMin = diff / 60_000L;
+            long hrs = totalMin / 60L;
+            long remMin = totalMin % 60L;
+            return remMin > 0 ? ("剩 " + hrs + " 小时 " + remMin + " 分") : ("剩 " + hrs + " 小时");
         }
         if (diff < ONE_DAY_MS) {
             long hrs = diff / ONE_HOUR_MS;
@@ -152,19 +205,38 @@ public final class ExamCountdown {
         return "";
     }
 
-    /** 找出下一次应触发的考试提醒（每场考试支持考前一天与考前一小时各提醒一次）。 */
+    /** 找出下一次应触发的考试提醒（首条；无确切开考时刻的待定考试不发小时级提醒）。 */
     public static ReminderTrigger nextReminder(List<Entry> list, long nowMillis) {
-        if (list == null || list.isEmpty()) return null;
-        ReminderTrigger best = null;
+        List<ReminderTrigger> batch = nextReminders(list, nowMillis);
+        return batch.isEmpty() ? null : batch.get(0);
+    }
+
+    /** 找出下一次最早触发时刻的全部考试提醒（支持同刻多场考试一并提醒，不漏报）。 */
+    public static List<ReminderTrigger> nextReminders(List<Entry> list, long nowMillis) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+        long bestTime = Long.MAX_VALUE;
+        List<ReminderTrigger> best = new ArrayList<>();
         for (Entry e : list) {
-            if (!e.hasDate() || e.startMillis <= nowMillis) continue;
+            if (e == null || !e.hasExactStart() || e.startMillis <= nowMillis) continue;
             long dayBefore = e.startMillis - ONE_DAY_MS;
             long hourBefore = e.startMillis - ONE_HOUR_MS;
-            if (dayBefore > nowMillis && (best == null || dayBefore < best.fireAtMillis)) {
-                best = new ReminderTrigger(e, dayBefore, "明天考试");
+            if (dayBefore > nowMillis) {
+                if (dayBefore < bestTime) {
+                    bestTime = dayBefore;
+                    best.clear();
+                    best.add(new ReminderTrigger(e, dayBefore, "明天考试"));
+                } else if (dayBefore == bestTime) {
+                    best.add(new ReminderTrigger(e, dayBefore, "明天考试"));
+                }
             }
-            if (hourBefore > nowMillis && (best == null || hourBefore < best.fireAtMillis)) {
-                best = new ReminderTrigger(e, hourBefore, "1 小时后考试");
+            if (hourBefore > nowMillis) {
+                if (hourBefore < bestTime) {
+                    bestTime = hourBefore;
+                    best.clear();
+                    best.add(new ReminderTrigger(e, hourBefore, "1 小时后考试"));
+                } else if (hourBefore == bestTime) {
+                    best.add(new ReminderTrigger(e, hourBefore, "1 小时后考试"));
+                }
             }
         }
         return best;

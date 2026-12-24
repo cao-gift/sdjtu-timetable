@@ -124,7 +124,7 @@ public final class WeekScrubber implements View.OnTouchListener {
     public boolean onTouch(View v, MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                cancelSprings();
+                cancelSprings(v);
                 downX = e.getRawX();
                 scrubbing = false;
                 baseWeek = host.viewedWeek();
@@ -170,6 +170,7 @@ public final class WeekScrubber implements View.OnTouchListener {
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
+                cancelSprings(v);
                 if (scrubbing) {
                     scrubbing = false;
                     if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
@@ -182,9 +183,15 @@ public final class WeekScrubber implements View.OnTouchListener {
         return detector.onTouchEvent(e);
     }
 
-    private void cancelSprings() {
+    private void cancelSprings(View v) {
         if (edgeSpring != null) { edgeSpring.cancel(); edgeSpring = null; }
         if (rollSpring != null) { rollSpring.cancel(); rollSpring = null; }
+        if (v != null) {
+            v.animate().cancel();
+            v.setTranslationX(0f);
+            v.setTranslationY(0f);
+            v.setAlpha(1f);
+        }
     }
 
     private void springEdgeBump(View v, float offsetPx) {

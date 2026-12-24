@@ -282,12 +282,16 @@ final class SdjtuStudyRoomsRenderer {
         String untilEndTime = "";
         boolean fromNowActive = false;
         LinkedHashSet<String> distinctBuildings = new LinkedHashSet<>();
+        int hiddenByFilterMatchCount = 0;
+        String firstHiddenMatchName = "";
 
         for (int i = 0; i < totalRecords; i++) {
             JSONObject r = records.optJSONObject(i);
             if (r == null) continue;
             String rawName = r.optString("name");
             SdjtuStudyFormat.RoomLabel split = SdjtuStudyFormat.splitRoomLabel(rawName, buildingHint);
+            boolean keywordMatched = needle.isEmpty()
+                    || (rawName + " " + split.room + " " + split.building).toLowerCase(Locale.ROOT).contains(needle);
             String state;
             SdjtuStudyFormat.StudyRecommendation rec;
 
@@ -295,7 +299,13 @@ final class SdjtuStudyRoomsRenderer {
                 boolean rangeFree = SdjtuStudyFormat.isFreeForSectionRange(r, targetStartSec, targetEndSec);
                 state = rangeFree ? "free" : "busy";
                 if (rangeFree) totalFree++;
-                if (!rangeFree) continue; // 目标时段模式只列全段连续空闲的房间
+                if (!rangeFree) {
+                    if (!needle.isEmpty() && keywordMatched) {
+                        hiddenByFilterMatchCount++;
+                        if (firstHiddenMatchName.isEmpty()) firstHiddenMatchName = split.room;
+                    }
+                    continue; // 目标时段模式只列全段连续空闲的房间
+                }
                 rec = SdjtuStudyFormat.evaluateTargetRange(r, targetStartSec, targetEndSec, schedule);
             } else {
                 state = SdjtuStudyFormat.effectiveState(r, selectedPeriodFilter);
@@ -312,11 +322,16 @@ final class SdjtuStudyRoomsRenderer {
                         }
                     }
                 }
-                if (freeOnly && !"free".equals(state)) continue;
+                if (freeOnly && !"free".equals(state)) {
+                    if (!needle.isEmpty() && keywordMatched) {
+                        hiddenByFilterMatchCount++;
+                        if (firstHiddenMatchName.isEmpty()) firstHiddenMatchName = split.room;
+                    }
+                    continue;
+                }
             }
 
-            if (!needle.isEmpty() && !(rawName + " " + split.room + " " + split.building)
-                    .toLowerCase(Locale.ROOT).contains(needle)) continue;
+            if (!keywordMatched) continue;
             if (!split.building.isEmpty()) distinctBuildings.add(split.building);
 
             String badge = rec.badgeOverride.isEmpty()
@@ -358,11 +373,18 @@ final class SdjtuStudyRoomsRenderer {
         } else if (totalRecords == 0) {
             countText = "本次教务查询返回 0 间教室";
         } else if (matched.isEmpty()) {
-            countText = rangeActive
-                    ? "第 " + targetStartSec + "–" + targetEndSec + " 节暂无全段连续空闲教室（共查 " + totalRecords + " 间）"
-                    : (freeOnly
-                            ? "当前筛选时段暂无空闲教室（共 " + totalRecords + " 间，可切「全部教室」查看）"
-                            : "没有符合搜索条件的教室");
+            if (!needle.isEmpty() && hiddenByFilterMatchCount > 0) {
+                String label = firstHiddenMatchName.isEmpty() ? needle : firstHiddenMatchName;
+                countText = rangeActive
+                        ? label + " 在第 " + targetStartSec + "–" + targetEndSec + " 节非全段空闲（可清除目标时段查看占用详情）"
+                        : label + " 当前筛选时段无空闲（共 " + hiddenByFilterMatchCount + " 间匹配，点右侧切「全部教室」可查看占用）";
+            } else {
+                countText = rangeActive
+                        ? "第 " + targetStartSec + "–" + targetEndSec + " 节暂无全段连续空闲教室（共查 " + totalRecords + " 间）"
+                        : (freeOnly
+                                ? "当前筛选时段暂无空闲教室（共 " + totalRecords + " 间，可切「全部教室」查看）"
+                                : "本次结果未包含「" + needle + "」教室");
+            }
         } else if (rangeActive) {
             countText = "第 " + targetStartSec + "–" + targetEndSec + " 节全段连空 "
                     + matched.size() + "/" + totalRecords + " 间" + legend;

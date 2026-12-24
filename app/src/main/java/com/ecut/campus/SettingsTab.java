@@ -92,7 +92,10 @@ final class SettingsTab {
             rainSw.setOnCheckedChangeListener((b, on) -> {
                 Prefs.setRainHint(a, on);
                 if (on) {
-                    RainWeather.refreshIfNeeded(a, false, a::refreshTimetableTab);
+                    RainWeather.refreshIfNeeded(a, false, () -> {
+                        a.refreshTimetableTab();
+                        renderRainHintSub();
+                    }, this::renderRainHintSub);
                 }
                 renderRainHintSub();
                 a.refreshTimetableTab();
@@ -190,14 +193,23 @@ final class SettingsTab {
         if (clearDataBtn != null) {
             clearDataBtn.setOnClickListener(v -> GaugeDialog.confirm(a,
                     "DANGER · 清空数据", "清空本地数据",
-                    "将清空课表、成绩、空教室查询结果、培养方案、考试安排、作业待办与上课时间配置，并删除本机保存的自动登录账号密码。清空后无法恢复。",
+                    "将清空课表（含损坏隔离副本）、成绩、空教室、培养方案、考试安排、作业待办、上课时间、通知栏旧提醒与门户登录会话，并删除本机保存的自动登录账号密码。清空后无法恢复。",
                     "清空", true, () -> {
+                        CampusSyncClient.invalidateInFlightSyncs();
                         boolean credentialsCleared = SdjtuCredentials.clear(a);
+                        Prefs.setPortalSession(a, false);
+                        Prefs.setSessionExpired(a, false);
+                        try {
+                            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                            cm.removeAllCookies(null);
+                            cm.flush();
+                        } catch (Throwable ignored) {}
                         TimetableStore.clear(a);
                         GradesStore.clear(a);
                         SdjtuStudyStore.clear(a);
                         CourseTodoStore.clear(a);
                         ScheduleSettingsStore.clear(a);
+                        RainWeather.clearCache(a);
                         Prefs.setLastSyncTime(a, "");
                         Prefs.setTimetableSyncedAt(a, 0L);
                         Prefs.setGradesSyncedAt(a, 0L);
@@ -206,7 +218,7 @@ final class SettingsTab {
                         Prefs.setSemesterStartDate(a, "");
                         Prefs.setCurrentWeek(a, 1);
                         Prefs.clearStudyRoomPlace(a);
-                        Notify.cancelNewGrades(a);
+                        Notify.cancelAllBusiness(a);
                         ClassWidget.updateAll(a.getApplicationContext());
                         ClassReminder.reschedule(a.getApplicationContext());
                         ExamReminder.reschedule(a.getApplicationContext());
@@ -214,7 +226,7 @@ final class SettingsTab {
                         NextClassNotice.update(a.getApplicationContext());
                         a.refreshTimetableTab();
                         refresh();
-                        GaugeNotice.showLong(a, credentialsCleared ? "本地数据已清空" : "已清空教务数据并停用自动登录，凭据清除失败");
+                        GaugeNotice.showLong(a, credentialsCleared ? "本地数据与门户会话已清空" : "已清空教务数据与会话，凭据清除失败");
                     }));
         }
     }
@@ -313,9 +325,25 @@ final class SettingsTab {
     }
 
     private void renderRainHintSub() {
+        if (a.isFinishing() || a.isDestroyed()) return;
         TextView sub = settingsFragment.findViewById(R.id.tv_rain_hint_sub);
         if (sub == null) return;
         com.ecut.campus.data.RainForecast.Campus c = RainWeather.currentCampus(a);
+        if (!Prefs.rainHint(a)) {
+            sub.setText(c.name + "（" + c.region + "）· 点此切换校区");
+            return;
+        }
+        long fetchedAt = Prefs.rainFetchedAt(a);
+        if (fetchedAt > 0L && RainWeather.current(a) != null) {
+            String at = com.ecut.campus.data.SyncTimeFormat.format(fetchedAt, System.currentTimeMillis());
+            sub.setText(c.name + " · " + at + " 更新 · 点此切换校区");
+            return;
+        }
+        String err = Prefs.rainLastError(a);
+        if (!err.isEmpty()) {
+            sub.setText(c.name + " · 预报获取失败 · 点此切换或重试");
+            return;
+        }
         sub.setText(c.name + "（" + c.region + "）· 点此切换校区");
     }
 
@@ -339,8 +367,11 @@ final class SettingsTab {
             }
             if (changed) RainWeather.clearCache(a);
             renderRainHintSub();
-            RainWeather.refreshIfNeeded(a, true, a::refreshTimetableTab);
-            GaugeNotice.show(a, "已切换为" + chosen.name + "天气");
+            RainWeather.refreshIfNeeded(a, true, () -> {
+                a.refreshTimetableTab();
+                renderRainHintSub();
+            }, this::renderRainHintSub);
+            GaugeNotice.show(a, changed ? ("已切换为" + chosen.name + "天气") : ("正在刷新" + chosen.name + "天气"));
         });
     }
 

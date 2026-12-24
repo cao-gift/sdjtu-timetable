@@ -173,20 +173,23 @@ public final class GpaSimulator {
         java.util.List<PlannedCourse> out = new java.util.ArrayList<>();
         if (timetable == null || timetable.courses == null || timetable.courses.isEmpty()) return out;
 
-        // 收集当前学期已经出分的课程（跳过已出分，避免重复计入）
-        java.util.Set<String> gradedKeys = new java.util.HashSet<>();
+        // 收集当前学期已经正式出分的课程（跳过待公布/空白成绩；按课程号与缺课号同名分别索引）
+        java.util.Set<String> gradedCodes = new java.util.HashSet<>();
+        java.util.Set<String> gradedLegacyNames = new java.util.HashSet<>();
         String semId = timetable.semester != null && timetable.semester.id != null
                 ? timetable.semester.id.trim() : "";
         if (existingGrades != null && existingGrades.semesters != null && !semId.isEmpty()) {
             for (Grades.SemesterGrades s : existingGrades.semesters) {
                 if (s == null || !semId.equals(s.id) || s.courses == null) continue;
                 for (Grades.CourseGrade cg : s.courses) {
-                    if (cg == null) continue;
-                    if (cg.code != null && !cg.code.trim().isEmpty()) {
-                        gradedKeys.add("C:" + cg.code.trim().toUpperCase(Locale.ROOT));
+                    if (cg == null || (Grades.isScorePending(cg.score, cg.scoreValue) && !cg.isPassed)) continue;
+                    String cCode = cg.code == null ? "" : cg.code.trim().toUpperCase(Locale.ROOT);
+                    if (!cCode.isEmpty()) {
+                        gradedCodes.add(cCode);
+                    } else {
+                        String nk = CourseColorAssigner.normalizeName(cg.name);
+                        if (!nk.isEmpty()) gradedLegacyNames.add(nk);
                     }
-                    String nk = CourseColorAssigner.normalizeName(cg.name);
-                    if (!nk.isEmpty()) gradedKeys.add("N:" + nk);
                 }
             }
         }
@@ -215,9 +218,11 @@ public final class GpaSimulator {
             String name = c.name.trim();
             String nk = CourseColorAssigner.normalizeName(name);
             String code = c.code == null ? "" : c.code.trim().toUpperCase(Locale.ROOT);
-            if (!seen.add(nk.isEmpty() ? name : nk)) continue;
-            if ((!code.isEmpty() && gradedKeys.contains("C:" + code))
-                    || (!nk.isEmpty() && gradedKeys.contains("N:" + nk))) {
+            String dedupeKey = !code.isEmpty() ? ("C:" + code) : ("N:" + (nk.isEmpty() ? name : nk));
+            if (!seen.add(dedupeKey)) continue;
+            if (!code.isEmpty()) {
+                if (gradedCodes.contains(code)) continue;
+            } else if (!nk.isEmpty() && gradedLegacyNames.contains(nk)) {
                 continue;
             }
             double cr = c.credit;
@@ -230,9 +235,24 @@ public final class GpaSimulator {
                 if (found != null) cr = found;
             }
             if (cr <= 0.0) cr = 2.0;
-            out.add(new PlannedCourse(name, round1(cr), score));
+            String label = !code.isEmpty() && hasDuplicateCourseName(timetable.courses, nk)
+                    ? (name + " (" + c.code.trim() + ")") : name;
+            out.add(new PlannedCourse(label, round1(cr), score));
         }
         return out;
+    }
+
+    private static boolean hasDuplicateCourseName(java.util.List<Timetable.Course> courses, String normName) {
+        if (normName == null || normName.isEmpty()) return false;
+        java.util.Set<String> codes = new java.util.HashSet<>();
+        for (Timetable.Course c : courses) {
+            if (c == null || c.name == null) continue;
+            if (normName.equals(CourseColorAssigner.normalizeName(c.name))) {
+                codes.add(c.code == null ? "" : c.code.trim().toUpperCase(Locale.ROOT));
+                if (codes.size() > 1) return true;
+            }
+        }
+        return false;
     }
 
     private static double round1(double v) {

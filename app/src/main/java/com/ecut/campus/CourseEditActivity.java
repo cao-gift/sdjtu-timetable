@@ -669,6 +669,7 @@ public class CourseEditActivity extends AppCompatActivity {
             timetable.courses.add(target);
         }
         String oldName = editingCourse == null ? null : editingCourse.name;
+        boolean renamed = oldName != null && !oldName.isEmpty() && !oldName.equals(name);
         target.name = name;
         target.teacher = etTeacher.getText().toString().trim();
         target.note = etNote.getText().toString().trim();
@@ -677,8 +678,44 @@ public class CourseEditActivity extends AppCompatActivity {
         target.sessions.clear();
         for (Timetable.Session s : draftSessions) target.sessions.add(copySession(s));
 
+        // 改名时同步迁移归属于该课程的停调课记录，保持原课与调整关联不丢失
+        boolean anotherCourseHasOldName = false;
+        if (renamed) {
+            for (Timetable.Course other : timetable.courses) {
+                if (other != target && oldName.equals(other.name)) {
+                    anotherCourseHasOldName = true;
+                    break;
+                }
+            }
+            for (Timetable.Adjust adj : timetable.adjusts) {
+                if (adj == null) continue;
+                boolean keyHit = adj.courseKey != null && !adj.courseKey.isEmpty()
+                        && adj.courseKey.equals(target.key);
+                boolean nameHit = (adj.courseKey == null || adj.courseKey.isEmpty())
+                        && !anotherCourseHasOldName && oldName.equals(adj.name);
+                if (keyHit || nameHit) {
+                    adj.name = name;
+                    adj.courseKey = target.key;
+                }
+            }
+        }
+
         if (TimetableStore.save(this, timetable)) {
-            if (oldName != null) com.ecut.campus.fun.FunPrefs.renameAbsence(this, timetable, oldName, name);
+            if (renamed) {
+                com.ecut.campus.fun.FunPrefs.renameAbsence(this, timetable, oldName, name);
+                if (!anotherCourseHasOldName) {
+                    com.ecut.campus.data.CourseTodo todoBook = CourseTodoStore.load(this);
+                    String oldKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(oldName);
+                    boolean todoChanged = false;
+                    for (com.ecut.campus.data.CourseTodo.Item it : todoBook.items) {
+                        if (it != null && oldKey.equals(com.ecut.campus.data.CourseTodo.normalizeCourseKey(it.courseName))) {
+                            it.courseName = name;
+                            todoChanged = true;
+                        }
+                    }
+                    if (todoChanged) CourseTodoStore.save(this, todoBook);
+                }
+            }
             dirty = false;
             GaugeNotice.show(this, "已保存课程：" + name);
             setResult(RESULT_OK);

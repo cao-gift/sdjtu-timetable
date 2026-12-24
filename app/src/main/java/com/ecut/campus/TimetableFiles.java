@@ -87,7 +87,7 @@ final class TimetableFiles {
         }
     }
 
-    /** 读选中的 JSON 备份并合并进当前课表。成功返回 true（已提示）。 */
+    /** 读选中的 JSON 备份并合并进当前课表或保存为独立学期。成功返回 true（已提示）。 */
     static boolean importFrom(Activity a, Uri uri) {
         if (uri == null) return false;
         try (InputStream is = a.getContentResolver().openInputStream(uri);
@@ -99,8 +99,37 @@ final class TimetableFiles {
             }
             String json = bos.toString("UTF-8");
             Timetable imported = TimetableStore.importJson(json);
-            Timetable merged = TimetableStore.merge(TimetableStore.load(a), imported);
-            TimetableStore.save(a, merged);
+            Timetable local = TimetableStore.load(a);
+
+            // 空课表保护：避免误导空文件替换掉本地已有的教务课程
+            if (imported.courses.isEmpty() && !local.courses.isEmpty()) {
+                GaugeNotice.showLong(a, "导入文件中不包含任何课程，已保留原课表");
+                return false;
+            }
+
+            String localSem = local.semester != null && local.semester.id != null ? local.semester.id.trim() : "";
+            String importSem = imported.semester != null && imported.semester.id != null ? imported.semester.id.trim() : "";
+            boolean crossSemester = !localSem.isEmpty() && !importSem.isEmpty() && !localSem.equals(importSem);
+
+            if (crossSemester) {
+                Timetable existingTarget = com.ecut.campus.data.SemesterArchive.loadSemester(a, importSem);
+                Timetable mergedTarget = existingTarget != null
+                        ? TimetableStore.merge(existingTarget, imported)
+                        : imported;
+                if (!com.ecut.campus.data.SemesterArchive.saveSemester(a, mergedTarget, true)) {
+                    GaugeNotice.showLong(a, "保存导入学期失败，原课表已保留");
+                    return false;
+                }
+                GaugeNotice.showLong(a, "已导入并切换至 " + mergedTarget.semester.name
+                        + "（共 " + mergedTarget.courses.size() + " 门课）");
+                return true;
+            }
+
+            Timetable merged = TimetableStore.merge(local, imported);
+            if (!TimetableStore.save(a, merged)) {
+                GaugeNotice.showLong(a, "保存课表失败，原课表已保留");
+                return false;
+            }
             GaugeNotice.show(a, "导入成功：共 " + merged.courses.size() + " 门课程");
             return true;
         } catch (Exception e) {

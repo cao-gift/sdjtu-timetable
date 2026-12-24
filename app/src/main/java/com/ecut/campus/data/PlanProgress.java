@@ -209,79 +209,87 @@ public final class PlanProgress {
         return new PlanProgress(grades, timetable);
     }
 
-    /** 判定单门培养方案课程的综合修读状态并附带完整溯源（本地成绩 > 当前在读课表 > 教务原状态文本）。 */
+    /** 判定单门培养方案课程的综合修读状态并附带完整溯源（课程号精确匹配 > 缺课号老记录同名回退 > 教务原状态文本）。 */
     public CourseMatch match(String code, String name, String rawStatus) {
         String c = normCode(code);
         String n = normName(name);
 
-        // 1. 本地成绩（已通过）：先按课程号精确匹配，再按规范化课程名回退
-        List<TraceRecord> passedCodeList = !c.isEmpty() ? passedByCode.get(c) : null;
-        if (passedCodeList != null && !passedCodeList.isEmpty()) {
-            TraceRecord best = passedCodeList.get(0);
-            String sc = best.score.isEmpty() ? "已通过" : best.score;
-            return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_CODE,
-                    best, passedCodeList, false);
-        }
-        List<TraceRecord> passedNameList = !n.isEmpty() ? passedByName.get(n) : null;
-        if (passedNameList != null && !passedNameList.isEmpty()) {
-            TraceRecord best = pickBestNameCandidate(passedNameList, c);
-            String sc = best.score.isEmpty() ? "已通过" : best.score;
-            boolean missingCode = best.code.isEmpty();
-            List<TraceRecord> allSameName = combineSameName(n);
-            return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_NAME,
-                    best, allSameName, missingCode);
-        }
-
-        // 2. 当前课表（修读中）：先课程号，再课程名
-        List<TraceRecord> activeCodeList = !c.isEmpty() ? activeByCode.get(c) : null;
-        if (activeCodeList != null && !activeCodeList.isEmpty()) {
-            return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_CODE,
-                    activeCodeList.get(0), activeCodeList, false);
-        }
-        List<TraceRecord> activeNameList = !n.isEmpty() ? activeByName.get(n) : null;
-        if (activeNameList != null && !activeNameList.isEmpty()) {
-            TraceRecord best = pickBestNameCandidate(activeNameList, c);
-            boolean missingCode = best.code.isEmpty();
-            return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_NAME,
-                    best, combineSameName(n), missingCode);
+        // 1. 先完成按课程号的精确匹配（已通过 > 修读中 > 未通过），避免同名异号课程互相借分
+        if (!c.isEmpty()) {
+            List<TraceRecord> passedCodeList = passedByCode.get(c);
+            if (passedCodeList != null && !passedCodeList.isEmpty()) {
+                TraceRecord best = passedCodeList.get(0);
+                String sc = best.score.isEmpty() ? "已通过" : best.score;
+                return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_CODE,
+                        best, passedCodeList, false);
+            }
+            List<TraceRecord> activeCodeList = activeByCode.get(c);
+            if (activeCodeList != null && !activeCodeList.isEmpty()) {
+                return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_CODE,
+                        activeCodeList.get(0), activeCodeList, false);
+            }
+            List<TraceRecord> failedCodeList = failedByCode.get(c);
+            if (failedCodeList != null && !failedCodeList.isEmpty()) {
+                TraceRecord best = failedCodeList.get(0);
+                String sc = best.score.isEmpty() ? "未通过" : best.score;
+                return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_CODE,
+                        best, failedCodeList, false);
+            }
         }
 
-        // 3. 本地成绩（未通过）
-        List<TraceRecord> failedCodeList = !c.isEmpty() ? failedByCode.get(c) : null;
-        if (failedCodeList != null && !failedCodeList.isEmpty()) {
-            TraceRecord best = failedCodeList.get(0);
-            String sc = best.score.isEmpty() ? "未通过" : best.score;
-            return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_CODE,
-                    best, failedCodeList, false);
-        }
-        List<TraceRecord> failedNameList = !n.isEmpty() ? failedByName.get(n) : null;
-        if (failedNameList != null && !failedNameList.isEmpty()) {
-            TraceRecord best = pickBestNameCandidate(failedNameList, c);
-            String sc = best.score.isEmpty() ? "未通过" : best.score;
-            boolean missingCode = best.code.isEmpty();
-            return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_NAME,
-                    best, combineSameName(n), missingCode);
+        // 2. 同名回退：若方案有课程号，仅回退匹配缺课号的老记录，禁止借用其他明确不同课号的同名课
+        if (!n.isEmpty()) {
+            TraceRecord passedByNameHit = pickNameCandidate(passedByName.get(n), c);
+            if (passedByNameHit != null) {
+                String sc = passedByNameHit.score.isEmpty() ? "已通过" : passedByNameHit.score;
+                return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_NAME,
+                        passedByNameHit, combineSameName(n), passedByNameHit.code.isEmpty());
+            }
+            TraceRecord activeByNameHit = pickNameCandidate(activeByName.get(n), c);
+            if (activeByNameHit != null) {
+                return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_NAME,
+                        activeByNameHit, combineSameName(n), activeByNameHit.code.isEmpty());
+            }
+            TraceRecord failedByNameHit = pickNameCandidate(failedByName.get(n), c);
+            if (failedByNameHit != null) {
+                String sc = failedByNameHit.score.isEmpty() ? "未通过" : failedByNameHit.score;
+                return new CourseMatch(Status.FAILED, sc, MatchSource.GRADES_BY_NAME,
+                        failedByNameHit, combineSameName(n), failedByNameHit.code.isEmpty());
+            }
         }
 
-        // 4. 培养方案原始修读状态文本
+        // 3. 培养方案原始修读状态文本：先判否定词再判肯定词，避免「未通过」误命中「通过」
         String raw = rawStatus == null ? "" : rawStatus.trim();
-        if (raw.contains("已修") || raw.contains("通过") || raw.contains("免修")) {
-            return new CourseMatch(Status.PASSED, raw, MatchSource.PLAN_RAW_STATUS, null,
-                    Collections.emptyList(), false);
-        }
-        if (raw.contains("在修") || raw.contains("修读中") || raw.contains("选修中")) {
-            return new CourseMatch(Status.IN_PROGRESS, raw, MatchSource.PLAN_RAW_STATUS, null,
-                    Collections.emptyList(), false);
+        if (!raw.isEmpty()) {
+            if (raw.contains("未通过") || raw.contains("不及格") || raw.contains("不合格")
+                    || raw.contains("挂科") || raw.contains("未达标")) {
+                return new CourseMatch(Status.FAILED, raw, MatchSource.PLAN_RAW_STATUS, null,
+                        Collections.emptyList(), false);
+            }
+            if (raw.contains("未修") || raw.contains("未选") || raw.contains("待修")) {
+                return new CourseMatch(Status.UNTAKEN, raw, MatchSource.PLAN_RAW_STATUS, null,
+                        Collections.emptyList(), false);
+            }
+            if (raw.contains("在修") || raw.contains("修读中") || raw.contains("选修中")) {
+                return new CourseMatch(Status.IN_PROGRESS, raw, MatchSource.PLAN_RAW_STATUS, null,
+                        Collections.emptyList(), false);
+            }
+            if (raw.contains("已修") || raw.contains("通过") || raw.contains("免修") || raw.contains("合格")) {
+                return new CourseMatch(Status.PASSED, raw, MatchSource.PLAN_RAW_STATUS, null,
+                        Collections.emptyList(), false);
+            }
         }
         return new CourseMatch(Status.UNTAKEN, "", MatchSource.NONE, null, Collections.emptyList(), false);
     }
 
-    /** 同名回退时，若方案有课程号，优先挑缺课号的老记录（避免误优先其它不同编号同名课）。 */
-    private static TraceRecord pickBestNameCandidate(List<TraceRecord> list, String planNormCode) {
+    /** 同名回退：方案有课号时只匹配缺课号的老记录，拒绝编号明确冲突的同名课。 */
+    private static TraceRecord pickNameCandidate(List<TraceRecord> list, String planNormCode) {
+        if (list == null || list.isEmpty()) return null;
         if (!planNormCode.isEmpty()) {
             for (TraceRecord r : list) {
                 if (r.code.isEmpty()) return r;
             }
+            return null;
         }
         return list.get(0);
     }

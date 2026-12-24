@@ -64,6 +64,14 @@ public final class CampusSyncClient {
     private static final String TAG = "CampusSync";
     private static final long SDJTU_NAVIGATION_TIMEOUT_MS = 65_000L;
     private static final long DATA_TIMEOUT_MS = 25_000L;
+    /** 清空本地数据或切换账号时递增，拦截所有在途直连/WebView 响应写回。 */
+    private static final java.util.concurrent.atomic.AtomicLong DATA_EPOCH =
+            new java.util.concurrent.atomic.AtomicLong(0);
+
+    public static void invalidateInFlightSyncs() {
+        DATA_EPOCH.incrementAndGet();
+    }
+
     private final Context appContext;
     private final java.util.function.Supplier<WebView> webViewFactory;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -72,6 +80,9 @@ public final class CampusSyncClient {
     private final String targetXnm;
     private final String targetXqm;
     private final boolean notifyTimetableDiff;
+    private final boolean backgroundMode;
+    private final long startCredGeneration;
+    private final long startDataEpoch;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final SyncTiming timing = new SyncTiming(android.os.SystemClock.elapsedRealtime());
@@ -95,6 +106,16 @@ public final class CampusSyncClient {
         this.targetXnm = xnm;
         this.targetXqm = xqm;
         this.notifyTimetableDiff = notifyTimetableDiff;
+        this.backgroundMode = notifyTimetableDiff;
+        this.startCredGeneration = SdjtuCredentials.generation(this.appContext);
+        this.startDataEpoch = DATA_EPOCH.get();
+    }
+
+    private boolean isStale() {
+        return finished
+                || startCredGeneration != SdjtuCredentials.generation(appContext)
+                || startDataEpoch != DATA_EPOCH.get()
+                || (sdjtu != null && !sdjtu.current());
     }
 
     /** 必须在主线程调用，并先把 WebView 附着到当前 Activity 的不可见容器。 */
@@ -257,7 +278,7 @@ public final class CampusSyncClient {
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, DATA_TIMEOUT_MS);
         SdjtuDirectGrades.fetchAsync(appContext, academicBase, directCancelled, outcome -> {
-            if (finished) return;
+            if (isStale()) { cancel(); return; }
             dlog("GRADE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
             switch (outcome.status) {
                 case SUCCESS:
@@ -291,7 +312,7 @@ public final class CampusSyncClient {
         boolean needStartProbe = (targetXnm == null || targetXnm.isEmpty());
         SdjtuDirectTimetable.fetchAsync(appContext, academicBase,
                 targetXnm, targetXqm, needStartProbe, directCancelled, outcome -> {
-                    if (finished) return;
+                    if (isStale()) { cancel(); return; }
                     dlog("TIMETABLE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
                     switch (outcome.status) {
                         case SUCCESS:
@@ -448,7 +469,7 @@ public final class CampusSyncClient {
     }
 
     private void saveTimetable(QiangzhiSource.Result result, QiangzhiSource.SyncTarget target) {
-        if (finished || (sdjtu != null && !sdjtu.current())) return;
+        if (isStale()) { cancel(); return; }
         if (target == null || target.action == QiangzhiSource.SyncTarget.Action.SKIP
                 || target.semesterId.isEmpty()) {
             fail(target != null && !target.skipReason.isEmpty() ? target.skipReason : "课表学期无效，已跳过保存");
@@ -466,17 +487,36 @@ public final class CampusSyncClient {
             }
         } else {
             Timetable currentActive = TimetableStore.load(appContext);
-            Timetable before = target.semesterId.equals(currentActive.semester.id)
+            String currentActiveId = currentActive != null && currentActive.semester != null
+                    && currentActive.semester.id != null ? currentActive.semester.id : "";
+            // 后台自动检查不擅自切走用户手动停留的自建/历史学期，只静默更新目标归档
+            boolean keepActivePointer = backgroundMode
+                    && !currentActiveId.isEmpty()
+                    && !currentActiveId.equals(target.semesterId);
+            Timetable before = target.semesterId.equals(currentActiveId)
                     ? currentActive : SemesterArchive.loadSemester(appContext, target.semesterId);
             if (before == null) before = new Timetable();
+
+            int oldJwCount = countJwCourses(before);
+            int newJwCount = countJwCourses(result.timetable);
+            if (oldJwCount >= 2 && newJwCount > 0 && newJwCount * 2 <= oldJwCount
+                    && (backgroundMode || result.failedWeekExpr > 0 || !result.warnings.isEmpty())) {
+                DiagLog.log(appContext, "sync", "课表记录骤减(" + oldJwCount + "→" + newJwCount
+                        + ")且存在异常/后台模式，已保留原课表");
+                fail("返回的课表记录异常偏少，已保留原课表，请重试或手动核对");
+                return;
+            }
+
             merged = TimetableStore.merge(before, result.timetable);
             lastTimetableDiff = SyncDiff.summarize(before, merged);
-            if (!SemesterArchive.saveSemester(appContext, merged, true)) {
+            if (!SemesterArchive.saveSemester(appContext, merged, !keepActivePointer)) {
                 fail("课表写入本地失败");
                 return;
             }
-            if (notifyTimetableDiff && lastTimetableDiff != null && !lastTimetableDiff.isEmpty()) {
-                Notify.scheduleChanged(appContext, lastTimetableDiff);
+            if (!keepActivePointer && notifyTimetableDiff) {
+                if (lastTimetableDiff != null && !lastTimetableDiff.isEmpty()) {
+                    Notify.scheduleChanged(appContext, lastTimetableDiff);
+                }
                 CalendarSyncManager.syncIfEnabledAsync(appContext);
                 ClassReminder.reschedule(appContext);
                 ClassWidget.updateAll(appContext);
@@ -488,6 +528,15 @@ public final class CampusSyncClient {
                 + " courses (" + result.rawRecords + " records)");
         Prefs.setPortalSession(appContext, true);
         finishSuccess(merged.courses.size());
+    }
+
+    private static int countJwCourses(Timetable t) {
+        if (t == null || t.courses == null) return 0;
+        int n = 0;
+        for (Timetable.Course c : t.courses) {
+            if (c != null && Timetable.SOURCE_JWGLXT.equals(c.source)) n++;
+        }
+        return n;
     }
 
     private void extractGrades() {
@@ -521,12 +570,17 @@ public final class CampusSyncClient {
     }
 
     private void extractGradesViaWebView() {
-        if (finished || webView == null || (sdjtu != null && !sdjtu.current())) return;
+        if (isStale() || webView == null) return;
         webView.evaluateJavascript(QiangzhiGrades.extractionJs(), raw -> {
-            if (finished || (sdjtu != null && !sdjtu.current())) return;
+            if (isStale()) { cancel(); return; }
             String html = WebShellActivity.unwrapJsString(raw);
             if ("__NOPERM__".equals(html)) {
                 fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步");
+                return;
+            }
+            if (html != null && html.startsWith("__PARTIAL__:")) {
+                dlog("GRADE_PARTIAL: " + html);
+                fail("成绩分页未完整加载，已保留上次完整成绩，请稍后重试", false);
                 return;
             }
             if (html != null && html.startsWith("NOTABLE") && retrySdjtuAfterMissingTable()) return;
@@ -556,26 +610,21 @@ public final class CampusSyncClient {
     }
 
     private void saveGrades(Grades parsed) {
-        if (finished || (sdjtu != null && !sdjtu.current())) return;
-        // 教务成绩是全量权威数据。直接覆盖而不是合并，避免旧演示数据
-        // 或已撤销课程永久残留。
+        if (isStale()) { cancel(); return; }
+        // 教务成绩是全量权威数据。先算出增量差异，必须等写盘成功后再更新未读键与发通知。
         parsed.updatedAt = new SimpleDateFormat(
                 "yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date());
         parsed.recomputeAll();
-        // 0.4：和上一次对比，记下新出的成绩（首次同步不算）
+        boolean wasDemo = Prefs.isGradesDemo(appContext);
+        java.util.List<Grades.CourseGrade> fresh = java.util.Collections.emptyList();
+        java.util.List<String> newKeys = java.util.Collections.emptyList();
         try {
-            Grades before = GradesStore.load(appContext);
-            if (!Prefs.isGradesDemo(appContext)) {
-                java.util.List<Grades.CourseGrade> fresh =
-                        com.ecut.campus.data.GradeDiff.newGrades(before, parsed);
+            if (!wasDemo) {
+                Grades before = GradesStore.load(appContext);
+                fresh = com.ecut.campus.data.GradeDiff.newGrades(before, parsed);
                 if (!fresh.isEmpty()) {
-                    java.util.Set<String> keys = Prefs.newGradeKeys(appContext);
-                    keys.addAll(com.ecut.campus.data.GradeDiff.newKeys(before, parsed));
-                    Prefs.setNewGradeKeys(appContext, keys);
-                    Notify.newGrades(appContext, fresh);
+                    newKeys = com.ecut.campus.data.GradeDiff.newKeys(before, parsed);
                 }
-            } else {
-                Prefs.setNewGradeKeys(appContext, java.util.Collections.emptySet());
             }
         } catch (Exception e) {
             Log.w(TAG, "grade diff failed", e);
@@ -583,6 +632,14 @@ public final class CampusSyncClient {
         if (!GradesStore.save(appContext, parsed)) {
             fail("成绩写入本地失败");
             return;
+        }
+        if (wasDemo) {
+            Prefs.setNewGradeKeys(appContext, java.util.Collections.emptySet());
+        } else if (!fresh.isEmpty()) {
+            java.util.Set<String> keys = Prefs.newGradeKeys(appContext);
+            keys.addAll(newKeys);
+            Prefs.setNewGradeKeys(appContext, keys);
+            Notify.newGrades(appContext, fresh);
         }
         Prefs.setGradesDemo(appContext, false);
         Prefs.setLastSyncTime(appContext, now());

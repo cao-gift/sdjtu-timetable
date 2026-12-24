@@ -378,17 +378,29 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 @Override
-                public void onExamClick(com.ecut.campus.data.ExamCountdown.Entry exam) {
+                public void onExamClick(com.ecut.campus.data.ExamCountdown.Entry exam,
+                                        @Nullable Timetable.Course replacedCourse,
+                                        @Nullable Timetable.Session replacedSession) {
                     String cd = com.ecut.campus.data.ExamCountdown.countdownLabel(exam, System.currentTimeMillis());
                     StringBuilder msg = new StringBuilder();
                     msg.append("倒计时：").append(cd);
                     if (!exam.timeRaw.isEmpty()) msg.append("\n时间：").append(exam.timeRaw);
-                    if (!exam.room.isEmpty()) msg.append("\n考场：").append(exam.room);
+                    msg.append("\n考场：").append(exam.room.isEmpty() ? "考场待定" : exam.room);
                     if (!exam.seat.isEmpty()) msg.append("\n座位号：").append(exam.seat);
                     if (!exam.invigilator.isEmpty()) msg.append("\n监考老师：").append(exam.invigilator);
-                    GaugeDialog.info(MainActivity.this, "EXAM · 考试安排", exam.name, msg.toString(),
-                            "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
-                            "关闭");
+                    if (replacedCourse != null && replacedSession != null) {
+                        msg.append("\n\n同时段原课：").append(replacedCourse.name);
+                        if (!replacedSession.location.isEmpty()) {
+                            msg.append(" · 原教室 ").append(replacedSession.location);
+                        }
+                        GaugeDialog.info(MainActivity.this, "EXAM · 考试安排", exam.name, msg.toString(),
+                                "查看原课程", () -> openCourseEditor(replacedCourse, replacedSession),
+                                "关闭", "全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)));
+                    } else {
+                        GaugeDialog.info(MainActivity.this, "EXAM · 考试安排", exam.name, msg.toString(),
+                                "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
+                                "关闭");
+                    }
                 }
 
                 @Override
@@ -620,6 +632,7 @@ public class MainActivity extends AppCompatActivity {
             timetableView.setExamEntries(Prefs.examInTimetable(this)
                     ? ExamReminder.loadEntries(this) : java.util.Collections.emptyList());
             timetableView.setTimetable(currentTimetable, week);
+            updateOverflowExamsBanner(week);
             if (textDock != null && textDock.getHeight() > 0) {
                 timetableView.setBottomInset(dockInset());
             }
@@ -630,6 +643,41 @@ public class MainActivity extends AppCompatActivity {
                 if (!isFinishing() && timetableView != null) timetableView.invalidate();
             });
         }
+    }
+
+    private void updateOverflowExamsBanner(int week) {
+        if (campusFragment == null || timetableView == null) return;
+        TextView bar = campusFragment.findViewById(R.id.tv_overflow_exams);
+        if (bar == null) return;
+        java.util.List<com.ecut.campus.data.ExamCountdown.Entry> overflow =
+                Prefs.examInTimetable(this) ? timetableView.overflowExamsForWeek(week) : java.util.Collections.emptyList();
+        if (overflow.isEmpty()) {
+            bar.setVisibility(View.GONE);
+            bar.setOnClickListener(null);
+            return;
+        }
+        String first = overflow.get(0).name;
+        String label = overflow.size() == 1
+                ? "● 本周另有 1 场网格外考试：" + first + "（点此查看）"
+                : "● 本周另有 " + overflow.size() + " 场网格外考试（" + first + " 等 · 点此查看）";
+        bar.setText(label);
+        bar.setVisibility(View.VISIBLE);
+        bar.setOnClickListener(v -> {
+            StringBuilder sb = new StringBuilder();
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < overflow.size(); i++) {
+                com.ecut.campus.data.ExamCountdown.Entry ex = overflow.get(i);
+                if (i > 0) sb.append("\n\n");
+                sb.append(ex.name).append("（").append(com.ecut.campus.data.ExamCountdown.countdownLabel(ex, now)).append("）");
+                if (!ex.timeRaw.isEmpty()) sb.append("\n时间：").append(ex.timeRaw);
+                sb.append("\n考场：").append(ex.room.isEmpty() ? "考场待定" : ex.room);
+                if (!ex.seat.isEmpty()) sb.append(" · 座位 ").append(ex.seat);
+            }
+            GaugeDialog.info(MainActivity.this, "EXAM · 网格外考试", "第 " + week + " 周其他考试",
+                    sb.toString(),
+                    "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
+                    "关闭");
+        });
     }
 
     private void openCourseEditor(@Nullable Timetable.Course course, Timetable.Session session) {

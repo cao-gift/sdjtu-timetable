@@ -77,6 +77,12 @@ public class TimetableView extends View {
                                         String label, String adjustId, boolean extra, int week) {}
         /** 点击叠加在课表中的考试卡片。 */
         default void onExamClick(com.ecut.campus.data.ExamCountdown.Entry exam) {}
+        /** 点击叠加在课表中的考试卡片（含同课同时间被替代的原课信息，便于在详情中回看原课）。 */
+        default void onExamClick(com.ecut.campus.data.ExamCountdown.Entry exam,
+                                 @Nullable Timetable.Course replacedCourse,
+                                 @Nullable Timetable.Session replacedSession) {
+            onExamClick(exam);
+        }
         /** 点击重修/时间冲突课程叠卡簇时回调，展示同簇全部冲突课程。 */
         default void onConflictClick(List<ConflictItem> items, Timetable.Course tappedCourse, int week) {
             if (!items.isEmpty()) onSessionClick(items.get(0).course, items.get(0).primarySession, true);
@@ -227,6 +233,8 @@ public class TimetableView extends View {
         int clusterSize = 1;
         @Nullable RectF todoHitRect;
         com.ecut.campus.data.ExamCountdown.Entry exam;
+        @Nullable Timetable.Course replacedCourse;
+        @Nullable Timetable.Session replacedSession;
 
         HitBlock(RectF rect, Timetable.Course course, Timetable.Session session, boolean active) {
             this.rect = rect;
@@ -617,7 +625,7 @@ public class TimetableView extends View {
             subTextPaint.setTypeface(Typeface.MONOSPACE);
             subTextPaint.setTextSize(sp(9.5f));
             subTextPaint.setTextAlign(Paint.Align.CENTER);
-            subTextPaint.setColor(isToday ? todayInk : INK_3);
+            subTextPaint.setColor(isToday ? todayInk : (G.NIGHT ? INK_3 : INK_2));
             String dayLabel = overlay.dayLabels[d];
             if (dayLabel != null) {
                 // 放假 / 补课日：日期换成标签
@@ -647,7 +655,7 @@ public class TimetableView extends View {
 
                 subTextPaint.setTypeface(Typeface.MONOSPACE);
                 subTextPaint.setTextSize(sp(7.5f));
-                subTextPaint.setColor(G.MUTE);
+                subTextPaint.setColor(G.NIGHT ? G.MUTE : G.SUB);
                 subTextPaint.setTextAlign(Paint.Align.CENTER);
                 canvas.drawText(schedule.startTime(sec), timeColWidth / 2f, cy + dp(2), subTextPaint);
                 canvas.drawText(schedule.endTime(sec), timeColWidth / 2f, cy + dp(11), subTextPaint);
@@ -695,10 +703,32 @@ public class TimetableView extends View {
                 }
             }
         }
+        // 先识别本周可落入可见网格的考试，用于同课同时间优先单层展示（避免叠字）
+        List<com.ecut.campus.data.ExamCountdown.Entry> gridExams = new ArrayList<>();
+        java.util.Map<com.ecut.campus.data.ExamCountdown.Entry, TimetableLayout.DisplayBlock> replacedByExam =
+                new java.util.IdentityHashMap<>();
+        java.util.Set<Timetable.Session> suppressedByExam =
+                Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        if (activePass && !examEntries.isEmpty() && semesterStartDate != null && !semesterStartDate.isEmpty()) {
+            List<com.ecut.campus.data.ExamCountdown.Entry> weekExams =
+                    com.ecut.campus.data.ExamCountdown.examsInWeek(examEntries, semesterStartDate, currentWeek);
+            for (com.ecut.campus.data.ExamCountdown.Entry ex : weekExams) {
+                if (isExamInGrid(ex)) gridExams.add(ex);
+            }
+        }
+
         for (int d = 1; d <= columnCount(); d++) {
             List<TimetableLayout.DisplayBlock> merged =
                     TimetableLayout.mergeConsecutiveActive(solidRaw.get(d), currentWeek, schedule);
             for (TimetableLayout.DisplayBlock b : merged) {
+                com.ecut.campus.data.ExamCountdown.Entry matchedExam =
+                        findSameTimeSameCourseExam(d, b, gridExams, replacedByExam);
+                if (matchedExam != null) {
+                    replacedByExam.put(matchedExam, b);
+                    suppressedByExam.add(b.displaySession);
+                    continue;
+                }
                 perDay.get(d).add(b.displaySession);
                 blockBySession.put(b.displaySession, b);
             }
@@ -759,49 +789,119 @@ public class TimetableView extends View {
             }
         }
         if (activePass) {
-            drawExamBlocks(canvas, colWidth);
+            drawExamBlocks(canvas, colWidth, gridExams, replacedByExam);
             drawNowLine(canvas, colWidth);
             drawGhost(canvas, colWidth);
         }
     }
 
-    /** 把落在当前周的考试安排叠加绘制到对应列和时间槽（朱砂描边 + [考试] 标签）。 */
-    private void drawExamBlocks(Canvas canvas, float colWidth) {
-        if (examEntries.isEmpty() || semesterStartDate == null || semesterStartDate.isEmpty()) return;
+    /** 返回落在指定周但无法画入课表网格的考试（时间待定、午间/晚间超出作息、五天视图隐藏的周末）。 */
+    public List<com.ecut.campus.data.ExamCountdown.Entry> overflowExamsForWeek(int week) {
+        if (examEntries.isEmpty() || semesterStartDate == null || semesterStartDate.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<com.ecut.campus.data.ExamCountdown.Entry> weekExams =
-                com.ecut.campus.data.ExamCountdown.examsInWeek(examEntries, semesterStartDate, currentWeek);
-        if (weekExams.isEmpty()) return;
-        float padH = dp(1.6f), padV = dp(1.6f);
+                com.ecut.campus.data.ExamCountdown.examsInWeek(examEntries, semesterStartDate, week);
+        if (weekExams.isEmpty()) return Collections.emptyList();
+        List<com.ecut.campus.data.ExamCountdown.Entry> out = new ArrayList<>();
         for (com.ecut.campus.data.ExamCountdown.Entry ex : weekExams) {
+            if (!isExamInGrid(ex)) out.add(ex);
+        }
+        return out;
+    }
+
+    private boolean isExamInGrid(com.ecut.campus.data.ExamCountdown.Entry ex) {
+        if (ex == null || !ex.hasExactStart()) return false;
+        int day = com.ecut.campus.data.Dates.dayOfWeek(ex.date);
+        if (day < 1 || day > columnCount()) return false;
+        Timetable.Session s = examAsSession(ex, day);
+        float[] pos = position(s);
+        // 午休/晚间末节外映射到网格高度不足 0.45 格时，归入网格外考试列表，避免压扁或消失
+        return (pos[1] - pos[0]) >= 0.45f;
+    }
+
+    private Timetable.Session examAsSession(com.ecut.campus.data.ExamCountdown.Entry ex, int day) {
+        Timetable.Session s = new Timetable.Session();
+        s.dayOfWeek = day;
+        int stMin = ex.startMin;
+        int enMin = ex.endMin > stMin ? ex.endMin : Math.min(23 * 60 + 55, stMin + 120);
+        s.timeStart = Timetable.Session.formatHm(stMin);
+        s.timeEnd = Timetable.Session.formatHm(enMin);
+        String room = ex.room.isEmpty() ? "考场待定" : ex.room;
+        s.location = ex.seat.isEmpty() ? room : (room + " · 座" + ex.seat);
+        return s;
+    }
+
+    private com.ecut.campus.data.ExamCountdown.Entry findSameTimeSameCourseExam(
+            int day, TimetableLayout.DisplayBlock block,
+            List<com.ecut.campus.data.ExamCountdown.Entry> gridExams,
+            java.util.Map<com.ecut.campus.data.ExamCountdown.Entry, TimetableLayout.DisplayBlock> alreadyMatched) {
+        if (gridExams.isEmpty() || block == null || block.course == null) return null;
+        int cStart = sessionStartMin(block.displaySession);
+        int cEnd = sessionEndMin(block.displaySession);
+        String cCode = block.course.code == null ? "" : block.course.code.trim();
+        String cNorm = com.ecut.campus.data.CourseTodo.normalizeCourseKey(block.course.name);
+        for (com.ecut.campus.data.ExamCountdown.Entry ex : gridExams) {
+            if (alreadyMatched.containsKey(ex) || !ex.hasClock()) continue;
+            if (com.ecut.campus.data.Dates.dayOfWeek(ex.date) != day) continue;
+            if (ex.startMin != cStart || ex.endMin != cEnd) continue;
+            String eCode = ex.code == null ? "" : ex.code.trim();
+            if (!cCode.isEmpty() && !eCode.isEmpty()) {
+                if (cCode.equalsIgnoreCase(eCode)) return ex;
+            } else {
+                String eNorm = com.ecut.campus.data.CourseTodo.normalizeCourseKey(ex.name);
+                if (!cNorm.isEmpty() && cNorm.equals(eNorm)) return ex;
+            }
+        }
+        return null;
+    }
+
+    /** 把落在当前周可见网格内的考试叠加绘制（同课同刻已单层替换，双考试同刻自动横向错层防叠字）。 */
+    private void drawExamBlocks(Canvas canvas, float colWidth,
+                                List<com.ecut.campus.data.ExamCountdown.Entry> gridExams,
+                                java.util.Map<com.ecut.campus.data.ExamCountdown.Entry, TimetableLayout.DisplayBlock> replacedByExam) {
+        if (gridExams == null || gridExams.isEmpty()) return;
+        float padH = dp(1.6f), padV = dp(1.6f);
+        List<RectF> drawnExamRects = new ArrayList<>();
+        for (com.ecut.campus.data.ExamCountdown.Entry ex : gridExams) {
             int day = com.ecut.campus.data.Dates.dayOfWeek(ex.date);
             if (day < 1 || day > columnCount()) continue;
-            Timetable.Session s = new Timetable.Session();
-            s.dayOfWeek = day;
-            int stMin = ex.startMin >= 0 ? ex.startMin : 9 * 60;
-            int enMin = ex.endMin > stMin ? ex.endMin : Math.min(23 * 60 + 55, stMin + 120);
-            s.timeStart = Timetable.Session.formatHm(stMin);
-            s.timeEnd = Timetable.Session.formatHm(enMin);
-            s.location = ex.room.isEmpty()
-                    ? (ex.seat.isEmpty() ? "" : "座" + ex.seat)
-                    : (ex.room + (ex.seat.isEmpty() ? "" : " · 座" + ex.seat));
+            Timetable.Session s = examAsSession(ex, day);
             float[] pos = position(s);
-            float left = timeColWidth + (day - 1) * colWidth + padH;
-            float right = left + colWidth - padH * 2;
+            float baseLeft = timeColWidth + (day - 1) * colWidth + padH;
+            float baseRight = baseLeft + colWidth - padH * 2;
             float top = posY(pos[0]) + padV;
             float bottom = posY(pos[1]) - padV;
-            RectF rect = new RectF(left, top, right, bottom);
-            if (rect.bottom <= headerHeight || rect.top >= getHeight()) continue;
+            if (bottom <= headerHeight || top >= getHeight()) continue;
+
+            // 同天同刻双考试错层，避免文字完全重叠与前一场被覆盖无法点到
+            int overlapIdx = 0;
+            for (RectF prev : drawnExamRects) {
+                boolean sameCol = Math.abs(prev.right - baseRight) < dp(2f);
+                boolean yOverlap = Math.max(prev.top, top) < Math.min(prev.bottom, bottom) - dp(2f);
+                if (sameCol && yOverlap) overlapIdx++;
+            }
+            float step = overlapIdx > 0 ? Math.min(dp(5f) * overlapIdx, colWidth * 0.25f) : 0f;
+            float topStep = overlapIdx > 0 ? Math.min(dp(14f) * overlapIdx, Math.max(0f, (bottom - top) * 0.4f)) : 0f;
+            RectF rect = new RectF(baseLeft + step, top + topStep, baseRight, bottom);
+            drawnExamRects.add(rect);
 
             blockRenderer.drawExamChrome(canvas, rect);
 
             Timetable.Course fake = new Timetable.Course();
             fake.name = ex.name;
-            fake.key = "exam_" + ex.name;
+            fake.key = "exam_" + ex.stableId();
             blockRenderer.drawBlockText(canvas, rect, rect, headerHeight, fake, s, currentWeek, true, G.INK,
                     "[考试] ", -1, com.ecut.campus.data.RainForecast.NONE, showCourseCode,
-                    hiddenLocationPhrases, todoCounts, urgentTodoCourses, warnCourses, 0, 1, null);
+                    hiddenLocationPhrases, Collections.emptyMap(), Collections.emptySet(),
+                    Collections.emptySet(), 0, 1, null);
             HitBlock hb = new HitBlock(rect, fake, s, true);
             hb.exam = ex;
+            TimetableLayout.DisplayBlock replaced = replacedByExam.get(ex);
+            if (replaced != null) {
+                hb.replacedCourse = replaced.course;
+                hb.replacedSession = replaced.primarySession;
+            }
             hitBlocks.add(hb);
         }
     }
@@ -1200,8 +1300,14 @@ public class TimetableView extends View {
                     velocityTracker.computeCurrentVelocity(1000, dp(6000));
                     float velocityX = velocityTracker.getXVelocity(activePointerId);
                     settlePage(dragDx < 0 ? 1 : (dragDx > 0 ? -1 : 0), velocityX);
-                } else if (!moved && !longPressFired) {
-                    handleTap(event.getX(), event.getY());
+                } else {
+                    if (Math.abs(dragDx) > 0.5f) {
+                        dragDx = 0f;
+                        invalidate();
+                    }
+                    if (!moved && !longPressFired) {
+                        handleTap(event.getX(), event.getY());
+                    }
                 }
                 finishGesture();
                 gestureMode = 0;
@@ -1212,7 +1318,10 @@ public class TimetableView extends View {
                 removeCallbacks(longPressRunnable);
                 if (gestureMode == 3) { ghostDay = 0; invalidate(); }
                 if (gestureMode == 2) springBackIfNeeded();
-                if (gestureMode == 1) settlePage(dragDx < 0 ? 1 : (dragDx > 0 ? -1 : 0), 0f);
+                // 系统手势取消时一律回原页，绝不按普通松手阈值误翻周
+                if (gestureMode == 1 || Math.abs(dragDx) > 0.5f) {
+                    animatePageTo(0f, 0, false, 0f);
+                }
                 finishGesture();
                 gestureMode = 0;
                 return true;
@@ -1260,7 +1369,7 @@ public class TimetableView extends View {
             HitBlock b = hitBlocks.get(i);
             if (b.rect.contains(x, y)) {
                 if (b.exam != null) {
-                    listener.onExamClick(b.exam);
+                    listener.onExamClick(b.exam, b.replacedCourse, b.replacedSession);
                 } else if (b.todoHitRect != null && b.todoHitRect.contains(x, y)) {
                     listener.onTodoBadgeClick(b.course);
                 } else if (b.clusterSize > 1 && b.clusterKey > 0 && b.active) {
@@ -1311,7 +1420,7 @@ public class TimetableView extends View {
             if (b.rect.contains(downX, downY)) {
                 longPressFired = true;
                 performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                if (b.exam != null) listener.onExamClick(b.exam);
+                if (b.exam != null) listener.onExamClick(b.exam, b.replacedCourse, b.replacedSession);
                 else listener.onSessionLongPress(b.course, b.hitSession, b.active, b.label,
                         b.adjustId, b.extra, currentWeek);
                 return;

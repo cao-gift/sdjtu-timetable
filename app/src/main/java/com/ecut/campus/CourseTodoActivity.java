@@ -81,6 +81,16 @@ public final class CourseTodoActivity extends AppCompatActivity {
         courseName = courseName.trim();
         globalMode = courseName.isEmpty();
         draftCourse = courseName;
+        if (savedInstanceState != null) {
+            String savedDraftCourse = savedInstanceState.getString("draft_course");
+            if (savedDraftCourse != null && !savedDraftCourse.isEmpty()) draftCourse = savedDraftCourse;
+            draftDue = savedInstanceState.getString("draft_due", "");
+            ArrayList<String> savedPhotos = savedInstanceState.getStringArrayList("draft_photos");
+            if (savedPhotos != null) draftPhotos.addAll(savedPhotos);
+            photoTargetItemId = savedInstanceState.getString("photo_target_item_id", null);
+            String capPath = savedInstanceState.getString("pending_capture_path", null);
+            if (capPath != null && !capPath.isEmpty()) pendingCaptureFile = new File(capPath);
+        }
         book = CourseTodoStore.load(this);
         loadCourseMeta();
 
@@ -316,8 +326,12 @@ public final class CourseTodoActivity extends AppCompatActivity {
         }
         String note = noteInput.getText().toString().trim();
         String targetCourse = globalMode ? draftCourse : courseName;
-        book.add(targetCourse, title, draftDue, note, draftPhotos);
-        CourseTodoStore.save(this, book);
+        CourseTodo.Item added = book.add(targetCourse, title, draftDue, note, draftPhotos);
+        if (!CourseTodoStore.save(this, book)) {
+            book.remove(added.id);
+            GaugeNotice.showLong(this, "保存失败，已保留输入内容和附图，请重试");
+            return;
+        }
         if (!draftDue.isEmpty()) Notify.requestPermissionIfNeeded(this);
         rescheduleAll();
         titleInput.setText("");
@@ -674,36 +688,61 @@ public final class CourseTodoActivity extends AppCompatActivity {
         return box;
     }
 
-    /** 立即删除待办并提供底部「撤销」条；仅当 Snackbar 关闭且未撤销时才物理删除附图文件。 */
+    /** 立即删除待办并提供底部「撤销」条；仅当写入成功且 Snackbar 关闭时未被重新引用才物理删图。 */
     private void deleteItemWithUndo(CourseTodo.Item item) {
         int rawIndex = book.items.indexOf(item);
         List<String> orphanedPhotos = new ArrayList<>(item.photos);
         book.remove(item.id);
-        CourseTodoStore.save(this, book);
+        if (!CourseTodoStore.save(this, book)) {
+            book.restoreItem(item, rawIndex);
+            GaugeNotice.showLong(this, "删除保存失败，已保留该待办");
+            return;
+        }
         rescheduleAll();
         renderList();
 
         GaugeNotice.showUndo(this, "已删除「" + item.title + "」", "撤销", () -> {
             book.restoreItem(item, rawIndex);
-            CourseTodoStore.save(this, book);
+            if (!CourseTodoStore.save(this, book)) {
+                book.remove(item.id);
+                GaugeNotice.showLong(this, "撤销保存失败");
+                return;
+            }
             rescheduleAll();
             renderList();
         }, () -> {
-            for (String ph : orphanedPhotos) TodoPhotoStore.delete(CourseTodoActivity.this, ph);
+            for (String ph : orphanedPhotos) deletePhotoIfUnused(ph);
         });
     }
 
     /** 立即移除附图并提供「撤销」，避免手滑删掉黑板/习题照片。 */
     private void deletePhotoWithUndo(String itemId, String filename) {
         book.removePhoto(itemId, filename);
-        CourseTodoStore.save(this, book);
+        if (!CourseTodoStore.save(this, book)) {
+            book.addPhoto(itemId, filename);
+            GaugeNotice.showLong(this, "移除附图保存失败，已保留原图");
+            return;
+        }
         renderList();
 
         GaugeNotice.showUndo(this, "已移除附图", "撤销", () -> {
             book.addPhoto(itemId, filename);
-            CourseTodoStore.save(this, book);
+            if (!CourseTodoStore.save(this, book)) {
+                book.removePhoto(itemId, filename);
+                GaugeNotice.showLong(this, "撤销保存失败");
+                return;
+            }
             renderList();
-        }, () -> TodoPhotoStore.delete(CourseTodoActivity.this, filename));
+        }, () -> deletePhotoIfUnused(filename));
+    }
+
+    private void deletePhotoIfUnused(String filename) {
+        if (filename == null || filename.isEmpty()) return;
+        if (draftPhotos.contains(filename)) return;
+        for (CourseTodo.Item it : book.items) {
+            if (it != null && it.photos != null && it.photos.contains(filename)) return;
+        }
+        TodoPhotoStore.delete(CourseTodoActivity.this, filename);
     }
 
     private View thumbView(List<String> allPhotos, int index, TodoPhotoViewerDialog.OnDeletePhoto onDelete) {
@@ -786,10 +825,26 @@ public final class CourseTodoActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    protected void onSaveInstanceState(@androidx.annotation.NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString("draft_course", draftCourse);
+        outState.putString("draft_due", draftDue);
+        outState.putStringArrayList("draft_photos", new ArrayList<>(draftPhotos));
+        if (photoTargetItemId != null) outState.putString("photo_target_item_id", photoTargetItemId);
+        if (pendingCaptureFile != null) outState.putString("pending_capture_path", pendingCaptureFile.getAbsolutePath());
+    }
+
     private void attachSavedPhoto(String filename) {
         if (photoTargetItemId != null) {
-            book.addPhoto(photoTargetItemId, filename);
-            CourseTodoStore.save(this, book);
+            String targetId = photoTargetItemId;
+            book.addPhoto(targetId, filename);
+            if (!CourseTodoStore.save(this, book)) {
+                book.removePhoto(targetId, filename);
+                TodoPhotoStore.delete(this, filename);
+                GaugeNotice.showLong(this, "附图保存失败，请重试");
+                return;
+            }
             photoTargetItemId = null;
             renderList();
         } else {
