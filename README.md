@@ -59,6 +59,7 @@
 | `privacy.html` | 华为应用商店合规隐私政策与隐私权利页（含 `#rights` 锚点） |
 | `latest.json` | 客户端应用内检查更新清单（版本号、更新说明、文件大小、SHA-256 与 APK 地址） |
 | `changelog.json` | 结构化版本变更数据，由主分支 `scripts/sync-site-changelog.mjs` 生成 |
+| `edge-functions/weather/[campus].js` | EdgeOne 边缘函数，为交院三校区（`wuyingshan` / `changqing` / `weihai`）中转并缓存 Open-Meteo 7 天逐小时预报 |
 | `downloads/` | 最新正式版 APK 目录（仅保留当前最新版本，供官网与客户端直连高速下载） |
 | `showcase/` | 5 张 9:16 脱敏界面展示图 |
 | `icon.png` / `edgeone-logo.png` | 站点图标、Favicon 与 CDN 赞助徽标 |
