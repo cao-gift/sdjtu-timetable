@@ -1,7 +1,169 @@
 {
-  "generatedAt": "2026-12-24T08:55:35.727Z",
-  "count": 14,
+  "generatedAt": "2026-12-25T09:48:04.242Z",
+  "count": 15,
   "releases": [
+    {
+      "version": "1.8.0",
+      "date": "2026-12-25",
+      "items": [
+        {
+          "type": "heading",
+          "text": "数据安全、备份恢复与导入修复（BUG-81~83、104~105、#03/#04/#27/#28/#53）"
+        },
+        {
+          "type": "item",
+          "text": "**全量恢复事务级回滚**：`AppBackupManager` 新增 `RecoveryPoint` 全量恢复点与回滚核验，任一模块写入失败时自动回滚课表归档、作息、待办、附图及全部偏好，区分「恢复成功 / 已回滚保留 / 回滚不完整」提示；导出前校验归档与待办完整性（拒绝损坏归档生成缺课表备份），备份文件名精确到毫秒防覆盖并经临时文件回读验证。"
+        },
+        {
+          "type": "item",
+          "text": "**严格校验空课程、异常待办、重复学期与缺图**：`TimetableStore.importJson` 拒绝空课程对象 `{}` 与非法星期/节次/周次，`TimetableFiles` 课程减少时弹出纸墨确认框；`AppBackup` 拒绝 `todos` 为 `{}`/`{\"items\":null}`/`{\"items\":[{}]}`、重复学期 ID 与 ZIP 缺引用图片；`CourseTodoStore`/`CourseTodoActivity` 提示损坏隔离副本、写入失败回滚勾选完成态并在页面重建时恢复标题与备注草稿。"
+        },
+        {
+          "type": "heading",
+          "text": "系统日历、ICS 时区与跨日修复（BUG-80、108~109、#16/#32/#36/#41/#54）"
+        },
+        {
+          "type": "item",
+          "text": "**串行防重、保留手动事件与学期隔离**：`CalendarSyncManager` 所有同步入口走单一串行队列与锁并合并并发异步请求；通过 `_SYNC_ID` 与本地托管 ID 集合只管理本应用写入事件，保留用户在「驴驴课表」日历中手动添加的安排；分离日历目标学期与浏览学期，考试同步改为增量仅更新考试事件。"
+        },
+        {
+          "type": "item",
+          "text": "**时区、未确认周次与跨午夜修复**：`ExamCountdown` 统一使用 `Asia/Shanghai` 解析与计算（修复 UTC 时区 8 小时偏差），仅开始时刻按 +2h 自然跨午夜不再倒扣为负时长；`IcsExporter` 支持 16 节/跨午夜正时长、纳入第 21 周及以后课程，并跳过未确认的空周次课程。"
+        },
+        {
+          "type": "heading",
+          "text": "提醒、通知渠道与后台同步修复（BUG-84~86、93~98、106~107、110~114）"
+        },
+        {
+          "type": "item",
+          "text": "**防无权限循环唤醒与渠道检测**：`Notify` 统一校验通知总权限及单渠道开关，未授权或渠道关闭时三类提醒停止短间隔重排且不错误标记已送达（返回主界面自动恢复排程）；清空本地数据时清理 `reminder_state` 历史记录；成绩通知默认隐藏具体分数防翻牌前剧透。"
+        },
+        {
+          "type": "item",
+          "text": "**考试/作业/课前提醒准确性**：`ExamCountdown`/`ExamReminder` 扫描完整 5 分钟补发窗口并按单条触发键集合去重（不漏第二场），不同开考时刻的多场考试分条展示各自日期与倒计时；`TodoReminder` 送达前校验 `CourseTodo.isDueForReminderAt` 防作业延期后旧闹钟提前通知；`ClassReminder` 统一预览与实际调度查询逻辑。"
+        },
+        {
+          "type": "item",
+          "text": "**同步防回退、成绩分页与变动识别**：`CampusSyncClient` 引入单调请求序号与 `DATA_EPOCH` 阻止旧同步覆盖新提交或刚恢复的数据，按学期独立记录同步时间，加强课表骤减保护并在完整成绩同步后自动清理已撤回成绩的未读键与旧通知；`QiangzhiGrades`/`SdjtuDirectGrades` 拦截仅有表头的残缺分页并上报 `MAX_ROWS` 截断；`GradeDiff` 识别占位/未通过转为正式分数；`SyncDiff` 识别仅换任课教师而不误报新增+取消；`GradeCheckWorker`/`TimetableCheckWorker` 失败时返回 `Result.retry()` / `Result.failure()`。"
+        },
+        {
+          "type": "heading",
+          "text": "课表冲突、编辑、小组件、分享码与共同空闲修复（BUG-87~92、99~103、#09/#11/#31/#33/#37/#38）"
+        },
+        {
+          "type": "item",
+          "text": "**考试与课程统一冲突处理**：`TimetableView`/`CourseBlockActions` 将多场重叠考试聚合为考试冲突卡，异课考试覆盖普通课程时标注冲突总数，点击弹出完整考试+课程对比面板并支持连堂合并块选择目标时段；无障碍读屏同步自定义时间与分周教师。"
+        },
+        {
+          "type": "item",
+          "text": "**课程编辑与解析修正**：`CourseEditActivity` 改名同步更新待办 `courseKey`、改默认教师同步更新沿用原教师的时段、切换/新增时段统一拦截非法自定义时间；`CourseEditHelper` 仅完整单双周才简写为 `1-N周(单/双)`；`QiangzhiHtml` 优先解析「第3节」等单节表头；`SdjtuStudyFormat` 修复临近下课误报现在可用与未知状态误报今日满课。"
+        },
+        {
+          "type": "item",
+          "text": "**小组件、分享码与共同空闲**：`WidgetProgress` 区分未导入课表与未设开学日期；`WidgetExam` 区分未同步与已同步 0 场考试；`TimetablePoster`/`WeekGridWidget` 对跨第 12 节被截断的长课标注延伸节数并计入溢出；`TimetableShare` 携带停调课与生成时间并拒绝超第 60 周越界静默转每周上课；`FreeTime`/`FreeTimeActivity` 支持尚未开学（第 0 周）独立标注及按真实分钟区间（含不同作息与自定义时间）比对共同空闲。"
+        },
+        {
+          "type": "heading",
+          "text": "稳定性与实测回归修复（#108-R、#129~#156）"
+        },
+        {
+          "type": "item",
+          "text": "**数据安全、严格备份校验与待办增量合并（#139 / #140 / #141 / #144）**：`Timetable.fromJsonStrict` 与 `ScheduleSettings.fromJsonStrict` 接入 `AppBackup` 恢复前严格校验，拒绝 `courses`/`sessions`/`sections` 类型损坏或非法首节时间静默回退为空课表/默认作息（同时保留合法主动空课表）；`TimetableStore` 统一管理 `timetable_last_good.json` 并在清空本地数据时一并删除其 `.tmp`/`.bak`；`CourseTodoStore.mutate` 与 `CourseTodoActivity.onResume` 实现按最新磁盘状态增量更新并保留草稿，防止桌面组件勾选被主程序旧内存覆盖；`AppBackupManager` 补齐 `scheduleChangeNotify` 开关的导出与恢复并联动重排 `TimetableCheckWorker`。"
+        },
+        {
+          "type": "item",
+          "text": "**并发同步防污染、历史浏览期调课不漏发与提醒精准化（#142 / #143 / #145 / #146 / #147 / #148）**：`CampusSyncClient` 与 `SdjtuSyncSession` 新增全局有效会话序号 `LAST_SESSION_VALID_SEQ`，迟到的旧同步登录失效不再污染较新已成功的门户会话；`CampusSyncClient.saveTimetable` 解耦浏览学期与本学期调课通知，避免浏览历史学期时永久漏掉本学期调课提醒；`ClassReminder` 升级为多键已送达集合 `class_delivered_keys` 并合并补发窗口，彻底消除相近两门课交替循环推送；`GradeDiff` 过滤新增缓考/待考/待公布/空白成绩、对数值成绩按浮点相等比较（消除 `82` → `82.0` 误报），并在部分成绩撤回时通过 `Notify.updateUnreadGradesSilently` 静默保留并刷新其余未读成绩通知。"
+        },
+        {
+          "type": "item",
+          "text": "**桌面小组件考试融合、配置一致与跨日/跨周修复（#149~#156）**：`WidgetDay` 自动预告明天复用增强版课程+考试合并流程（不遗漏明日考试且遵守 `showRoom`/`showCourseCode`/`showTeacher`/`hideSeat`），关闭「隐藏已结束课程」后仍精确按未结束数量统计标题并在全课结束时显示「今日课程已全部结束」；`WidgetWeatherTravel`/`WeatherTravelWidget` 按组件实例读取 `showRoom`/`showCourseCode`/`showTeacher`；`WidgetSmartCard`/`WidgetTomorrow`/`WidgetTimeline` 严格区分确定起止、仅知开考时刻与时间待定考试（不捏造倒计时、零分钟区间或虚拟午休），且无课表时仍独立展示已同步考试；`ToolboxWidget`/`MainActivity` 区分明日课表跳转并自动定位明日所在教学周（周日自动跨周）；`ClassWidgetService` 为考试倒计时显示「后开考 / 距结束」；`WidgetExamList` 按 `Asia/Shanghai` 日历日期判定 `isToday`，避免跨午夜次日考试被误标为今天。"
+        },
+        {
+          "type": "item",
+          "text": "**系统日历安全迁移与防重（#108-R / #129）**：`CalendarSyncManager` 拆分 `calendarClassMigrated` 与 `calendarExamMigrated` 独立迁移状态，修复仅同步考试误标课程已迁移导致重复课程的问题；旧事件迁移改为核对「标题 + 起止时间 + 地点」或当前课表课程名与周次描述，严禁仅因 `[考试]` 前缀误删用户自建事件。"
+        },
+        {
+          "type": "item",
+          "text": "**成绩未读键升级迁移与并发防卡死（#130 / #131）**：`GradeDiff.migrateAndPruneUnreadKeys` 在清理撤回成绩前先将旧版 `M1` / `sem|M1` 未读标记迁移为新版完整键（同课多条记录保守全部遮挡）；`CampusSyncClient.Callback` 新增 `onSuperseded()` 回调，旧同步被较新同步替代时通知 `GradesActivity` / `MainSyncHelper` / 后台 Worker 立即解除加载态并刷新本地数据。"
+        },
+        {
+          "type": "item",
+          "text": "**空教室组件请求格式、跨日隔离与清空彻底（#132 / #133 / #134）**：`FreeRoomWidget` 复用标准嵌套 `roomConditions` 请求构造；`FreeRoomWidgetStore` 持久化查询目标日期/周次/星期与代次计数器 `EPOCH`，非今日查询不覆盖组件缓存且跨日自动判定过期；清空本地数据、清除凭据或切换账号时同步清理 `free_room_widget_snap.json` 并拦截在途响应写回。"
+        },
+        {
+          "type": "item",
+          "text": "**考试格子等高对齐与小组件精度修复（#135 / #136 / #137 / #138）**：`TimetableLayout.examGridPosition` 将 `08:30–10:00` / `10:30–12:00` / `13:30–15:00` / `15:30–17:00` 标准考试整格对齐为等高 2 格（保留真实考试时间）；`WidgetTimeline` 先合并重叠/嵌套课程最大结束时刻再计算午休；`WidgetTermProgress` 课时占比改按 `WeekOverlay` 生效课表与当日已结束课程统计；`WeekGridWidget` 修复开学前首次点 `›` 跳第 2 周与首末周越界偏移累积；`TodoListWidget` 按 `appWidgetId` 独立保存撤销记录并在执行撤销时二次核验 60 秒有效期。"
+        },
+        {
+          "type": "heading",
+          "text": "桌面小组件统一外观、现有 5 款升级与 3 款旗舰新组件"
+        },
+        {
+          "type": "item",
+          "text": "**统一外观引擎与小组件实时预览中心**：新增 `WidgetStyle` / `WidgetPrefs` / `WidgetTheme` 与 `WidgetCenterActivity`，全部 8 款小组件共用 6 种外观风格（纸墨白 / 纸墨黑 / 液态玻璃 / 奶油彩色 / 极简透明 / 自定义壁纸），支持刻度尺调节背景不透明度/卡片圆角/壁纸遮罩、信息密度与教室/教师/课号/考试/待办/隐藏座位号开关，支持按 `appWidgetId` 单实例独立覆盖与真实数据实时预览。"
+        },
+        {
+          "type": "item",
+          "text": "**现有 5 款小组件全面升级**：`ClassWidget` 支持桌面切换今天/明天、课程待办角标、当日考试融合与连堂换教室/跨楼提示；`WeekGridWidget` 支持顶栏 `‹ / ›` 切换周次与一键回本周、考试图层叠加与冲突课程 `重` 角标；`CountdownWidget` 增加建议出发时间、跨楼提示与下课倒计时；`DayProgressWidget` 增加已完成/剩余门数与今日最后下课时间；`ExamCountdownWidget` 支持多场考试 `‹ / ›` 切换、座位号隐藏与考完态。"
+        },
+        {
+          "type": "item",
+          "text": "**新增 9 款桌面小组件（累计 14 款，全部接入统一外观引擎与实时预览中心）**："
+        },
+        {
+          "type": "item",
+          "text": "`#01 SmartCampusWidget`（智能校园信息卡）：按正在考试 / 即将考试 / 正在上课 / 课间 / 长时间空闲 / 今日课毕明日首节+作业 / 假期自动切换，支持优先级策略与 Chronometer 倒计时；"
+        },
+        {
+          "type": "item",
+          "text": "`#02 TodoListWidget`（作业待办清单）：逾期自动置顶、桌面直接点 `○` 勾选完成与 60 秒撤销、右上角 `＋` 快速添加及按课程筛选；"
+        },
+        {
+          "type": "item",
+          "text": "`#03 FreeRoomWidget`（当前空闲教室）：独立短时结果存储（30 分钟过期，绝不后台高频轮询教务）、收藏教室置顶、目标时段连空筛选、手动 `↻` 刷新与登录失效提示，并排除 `unknown` 状态教室；"
+        },
+        {
+          "type": "item",
+          "text": "`#04 TomorrowWidget`（明日课表）：优先融合明日考试、自动提示早八与跨教学楼并展示起止时间与总门数；"
+        },
+        {
+          "type": "item",
+          "text": "`#05 ExamListWidget`（近期考试安排）：列表展示未来 3–5 场考试日期/时间/地点/座位号（支持隐私隐藏），已结束自动移出，考试当天朱砂高亮；"
+        },
+        {
+          "type": "item",
+          "text": "`#07 TermProgressWidget`（学期进度刻度）：2×2 精密环形刻度盘 / 4×1 横向刻度条自适应，桌面一键切换学期、本周、今日、课时占比、距离放假、距离毕业 6 种统计模式；"
+        },
+        {
+          "type": "item",
+          "text": "`#08 ToolboxWidget`（校园快捷工具箱）：4×1 4 入口 / 4×2 6 入口网格自适应，支持从 11 个校园高频入口自由定制；"
+        },
+        {
+          "type": "item",
+          "text": "`#09 TimelineWidget`（课程时间轴）：4×4 全日时间轴，过去淡化、当前朱砂突出+进度条、自动展示午休与课间空闲并独立标识考试；"
+        },
+        {
+          "type": "item",
+          "text": "`#16 WeatherTravelWidget`（校园天气与出行）：复用 `RainWeather` 校区天气预报（兼容 `temperature_2m` 气温展示），结合上下课时刻提示课前/下课带伞、换教学楼与跨校区出行。"
+        },
+        {
+          "type": "heading",
+          "text": "课表短课/非标准时段、整周小组件、成绩与空教室专项修复（BUG-115~128）"
+        },
+        {
+          "type": "item",
+          "text": "**课表自定义时间与精确冲突/拖选**：`TimetableLayout` 分离真实时间区间与视觉最小高度（不重叠短课不再误判冲突）、`TimetableView`/`MainActivity` 为超出作息范围的自定义时间课程提供顶栏网格外安排入口、`TimetableView.occupied` 按真实时间区间判断节次占用防止长按拖选穿过短课；`TimetablePoster`/`WeekGridWidget` 禁止自定义课回落失效原节次、对齐课号/教师/身份连堂合并条件，并在尚未开学时展示独立「距开学 N 天」状态。"
+        },
+        {
+          "type": "item",
+          "text": "**成绩翻牌、正考/补考、缓考与排序**：`GradesActivity` 同步成功立即重读未读集合并先校验选中学期再构建列表；`GradeDiff` 成绩唯一键纳入考试性质使同课正考与补考可独立识别提醒和独立翻牌；`Grades.classifyStatus` 区分 `缓考待考`/`成绩待公布` 与 `未通过`；`GradeSort` 补齐 `A+..D-/F` 全字母等级排序。"
+        },
+        {
+          "type": "item",
+          "text": "**空教室多表解析、嵌套占用与筛选一致**：`SdjtuDirectStudyParser` 改为两遍扫描防多星期表顺序篡改目标日期，并递归识别嵌套 HTML 元素 `title`/`aria-label`/`class`/`style` 占用标识；`SdjtuStudyFormat` 统一普通节次筛选与目标连空筛选（缺失节次返回 `unknown` 不回退整室状态）；`SdjtuStudyActivity`/`SdjtuStudyRoomsRenderer` 重新查询时自动校验/清除失效目标连空并在过滤生效期间保留可见清除入口。"
+        }
+      ]
+    },
     {
       "version": "1.7.6",
       "date": "2026-12-24",
