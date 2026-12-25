@@ -1,7 +1,29 @@
 {
-  "generatedAt": "2026-12-25T09:48:04.242Z",
-  "count": 15,
+  "generatedAt": "2026-12-25T13:08:24.067Z",
+  "count": 16,
   "releases": [
+    {
+      "version": "1.8.1",
+      "date": "2026-12-25",
+      "items": [
+        {
+          "type": "heading",
+          "text": "全量深度审计修复与体验美化（含二轮对抗复审加固）"
+        },
+        {
+          "type": "item",
+          "text": "**并发安全、数据完整性与后台同步加固**：`ArchiveQuarantine` 改用纳秒级唯一临时文件名；`SemesterArchive` / `TimetableStore` / `GradesStore` / `ScheduleSettingsStore` / `FreeRoomWidgetStore` 统一加锁同步读写，消除并发写盘竞态与 4× 冗余读盘，修复删最后一个学期从镜像复活与无本地课表空 ID 合并 NPE；`GradesStore.merge` 按 `GradeDiff.key` 去重以保留同课正考与补考/重修；`SdjtuDirectStudyParser.parsePlanPage` 对比页面初始选中项修复培养方案多方案切换不提交 POST；`SdjtuDirectTimetable`/`SdjtuDirectGrades`/`SdjtuDirectStudy`/`CampusSyncClient` 完善多分页与登录后 403 IP 限制透传及提前期末重拉校验；`SdjtuSyncSession`/`SdjtuStudySync` 修复首次建连断网白等超时；`SdjtuCredentials` 支持坏 Keystore 密钥自愈重建；`WebShellActivity.onNewIntent` 完整重建页面控制器与 `EXTRA_MANUAL_AUTH` 防止手动验证误触发自动填密；`CalendarSyncManager` 修复同步删除墓碑堆积（`CALLER_IS_SYNCADAPTER` + `deleted=0`）、异常回滚与双队列衔接；`NextClassNotice` 监听精确闹钟权限恢复并补齐广播 Action 校验与无权限停排；`PrivacyConsent` 修复静态状态卡死并在隐私同意前拦截外部 Intent 与后台 Worker；`FreeRoomTileService` 切换至 `FreeRoomWidget` 实时数据管线；`WeekGridWidget`/`WidgetCenterActivity` 消除全局色板跨线程突变并补充内存降级与空态兜底。"
+        },
+        {
+          "type": "item",
+          "text": "**备份导出、解析精度与交互性能**：`AppBackup`/`AppBackupManager` 全链路异步带进度弹窗并纳入 `SemesterArchive.withArchiveLock` 互斥保护，新增 `widgetPrefs`/`gradeNotifyPrivacy`/`widgetMask` 备份恢复与 `RecoveryPoint` 事务回滚，清理旧缺勤与孤立附图，清空本地数据彻底清理全部业务存储与导出目录；新增 `backup_rules.xml`/`data_extraction_rules.xml` 约束系统云备份；`DayPlan` 支持分周轮换教师，`WeekRange` 修复尾部单双周污染前段区间，`WeekOverlay` 校验非法补课周次，`Grades`/`GradesExporter` 排除缓考/待公布误计挂科并防护 CSV 公式注入，`XlsxWriter` 保留 UTF-16 代理对与工作表重名去重，`IcsExporter` 补齐 RFC 5545 75 字节折行，`TimetableShare` 增加 512KB 解压上限与星期/节次校验，`FreeTime`/`Dates`/`ReminderPreview` 修复非周一开学对齐与超 7 天日期提示；`TodoPhotoStore`/`TodoPhotoViewerDialog`/`CourseTodoActivity`/`ShareActivity`/`SettingsTab`/`Updater`/`UpdateInstaller` 全链路补齐 EXIF 摆正、异步解码/导出、位图安全释放防预测返回崩绘及下载与清理防竞态；`CourseEditActivity`/`ScheduleSettingsActivity`/`SemesterPicker`/`WebShellActivity` 变更即时联动桌面组件、提醒与系统日历，`HistorySync` 优先直连 HTTP 免重复建 WebView，`SdjtuStudyRoomsRenderer`/`TimetableView`/`DockBlurView`/`GpaGaugeChartView`/`RulerDialView`/`FreeTimeActivity` 消除绘制分配与无障碍冗余刷新。"
+        },
+        {
+          "type": "item",
+          "text": "**视觉规范、双主题海报与 14 款小组件全面美化**：主界面激活「回第 XX 周」一键返回胶囊并防宽体字换行裁切；全面统一磨砂玻璃 `G.alarm()` 语义与 `GaugeDialog`/`GaugeNotice` 弹窗轻提示；`TimetablePoster` 对齐 24 色主色板、支持浅纸底/深墨底双主题、冲突课分栏并排、调课标签/教师/自定义时间与溢出脚标；`SdjtuStudyPlanRenderer` 消除堆叠卡片双倍边框并改用流式标签，`SdjtuExamActivity` 支持点按复制考试信息与异步 ICS 导出，`item_grade_card` 适配宽体衬线字体，`AboutActivity` 去除开关重建与竖屏锁定；`TodoListWidget` 改用非 `ListView` 行容器在 Android 10–15 全版本同时支持桌面 `○` 静默勾选与点条目直开作业页；`WidgetTheme`/`WidgetBg` 支持壁纸自定义圆角、进度条明暗对比适配、玻璃顶边高光与 360px 轻量底板；`WidgetCenterActivity` 消除 7 处 `recreate()` 重置，同步全部开关状态，新增浅/暗/格纹预览衬底、6 风格色点、已放置计数与全组件遮罩实时预览；全部 14 款小组件补齐独立 `previewLayout`、通用示例课名、WeatherTravel 动态 `Chronometer` 去双倒计时、`ClassWidget` 精确刷新边界与 `WeekDialView`/`RulerDialView`/`ThemeReveal` 动画生命周期加固。"
+        }
+      ]
+    },
     {
       "version": "1.8.0",
       "date": "2026-12-25",
