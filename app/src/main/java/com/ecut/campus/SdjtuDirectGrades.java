@@ -30,6 +30,7 @@ final class SdjtuDirectGrades {
         SUCCESS,
         EMPTY_CONFIRMED,
         NO_PERMISSION,
+        PARTIAL,
         EXPIRED,
         FALLBACK
     }
@@ -113,7 +114,11 @@ final class SdjtuDirectGrades {
             }
         }
 
-        Grades parsed = QiangzhiGrades.parseHtml(combinedHtml);
+        QiangzhiGrades.ParseResult pr = QiangzhiGrades.parseHtmlDetailed(combinedHtml);
+        if (pr.truncated) {
+            return new Outcome(Status.PARTIAL, null, "rows_truncated>" + QiangzhiGrades.MAX_ROWS);
+        }
+        Grades parsed = pr.grades;
         if (parsed.totalCourseCount() > 0) {
             return new Outcome(Status.SUCCESS, parsed,
                     "direct_ok pages=" + totalPages + " courses=" + parsed.totalCourseCount());
@@ -142,7 +147,7 @@ final class SdjtuDirectGrades {
                 PageResponse resp = f.get();
                 if (resp == null || resp.expired || resp.body == null) return null;
                 String tbl = QiangzhiGrades.extractDataListTable(resp.body);
-                if (tbl.isEmpty() || !seen.add(tbl)) return null;
+                if (tbl.isEmpty() || QiangzhiGrades.countDataRows(tbl) <= 0 || !seen.add(tbl)) return null;
                 merged.append('\n').append(tbl);
             }
             return merged.toString();

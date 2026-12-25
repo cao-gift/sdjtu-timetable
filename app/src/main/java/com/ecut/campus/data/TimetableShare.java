@@ -27,6 +27,7 @@ public final class TimetableShare {
         public String owner = "";
         public String semesterId = "";
         public String startDate = "";
+        public long generatedAt = 0L;
         public Timetable timetable;
         /** 分享者的作息（紧凑格式 {f, n, d[], b[]}），旧版分享码没有则为 null。 */
         public JSONObject schedule;
@@ -36,20 +37,28 @@ public final class TimetableShare {
         return encode(t, owner, null);
     }
 
-    /** @param schedule 作息（紧凑格式），可空；旧版烫梨解析时会忽略这个字段 */
+    /** @param schedule 作息（紧凑格式），可空；同时兼容旧版解析（附带停调课与生成时间）。 */
     public static String encode(Timetable t, String owner, JSONObject schedule) throws JSONException {
         JSONObject o = new JSONObject();
         if (schedule != null) o.put("w", schedule);
         o.put("o", owner == null ? "" : owner);
         o.put("s", t.semester.id);
         o.put("d", t.semester.startDate);
+        o.put("g", System.currentTimeMillis());
         JSONArray cs = new JSONArray();
         for (Timetable.Course c : t.courses) {
             JSONObject co = new JSONObject();
             co.put("n", c.name);
             if (!c.code.isEmpty()) co.put("k", c.code);
+            if (c.key != null && !c.key.isEmpty()) co.put("i", c.key);
             JSONArray ss = new JSONArray();
             for (Timetable.Session s : c.sessions) {
+                for (int w : s.weeks) {
+                    if (w < 1 || w > WeekRange.MAX_WEEK) {
+                        throw new JSONException("课程「" + c.name + "」包含超出支持范围的周次（第 " + w
+                                + " 周，上限为第 " + WeekRange.MAX_WEEK + " 周）");
+                    }
+                }
                 JSONArray a = new JSONArray();
                 a.put(s.dayOfWeek).put(s.startSection).put(s.endSection)
                         .put(WeekRange.compress(s.weeks)).put(s.location == null ? "" : s.location);
@@ -60,6 +69,13 @@ public final class TimetableShare {
             cs.put(co);
         }
         o.put("c", cs);
+        if (t.adjusts != null && !t.adjusts.isEmpty()) {
+            JSONArray aa = new JSONArray();
+            for (Timetable.Adjust adj : t.adjusts) {
+                if (adj != null) aa.put(adj.toJson());
+            }
+            if (aa.length() > 0) o.put("a", aa);
+        }
         byte[] raw = o.toString().getBytes(StandardCharsets.UTF_8);
         Deflater def = new Deflater(Deflater.BEST_COMPRESSION, true);
         def.setInput(raw);
@@ -71,7 +87,7 @@ public final class TimetableShare {
         return PREFIX + B64.encode(bos.toByteArray());
     }
 
-    /** 从任意文本里找出分享码并解析（允许前后夹着微信里的其他文字）。失败返回 null。 */
+    /** 从任意文本里找出分享码并解析（允许前后夹着微信里的其他文字）。越界周次或格式非法返回 null，绝不静默降级为每周有课。 */
     public static Shared decode(String text) {
         if (text == null) return null;
         int i = text.indexOf(PREFIX);
@@ -97,6 +113,7 @@ public final class TimetableShare {
             sh.owner = o.optString("o", "");
             sh.semesterId = o.optString("s", "");
             sh.startDate = o.optString("d", "");
+            sh.generatedAt = o.optLong("g", 0L);
             sh.schedule = o.optJSONObject("w");
             Timetable t = new Timetable();
             t.semester.id = sh.semesterId;
@@ -107,7 +124,8 @@ public final class TimetableShare {
                 Timetable.Course c = new Timetable.Course();
                 c.name = co.optString("n", "");
                 c.code = co.isNull("k") ? "" : co.optString("k", "");
-                c.key = "shared_" + a;
+                String origKey = co.isNull("i") ? "" : co.optString("i", "").trim();
+                c.key = origKey.isEmpty() ? ("shared_" + a) : origKey;
                 JSONArray ss = co.getJSONArray("t");
                 for (int b = 0; b < ss.length(); b++) {
                     JSONArray x = ss.getJSONArray(b);
@@ -116,14 +134,27 @@ public final class TimetableShare {
                     s.startSection = x.getInt(1);
                     s.endSection = x.getInt(2);
                     s.weeksRaw = x.getString(3);
-                    WeekRange.Parsed p = WeekRange.parse(s.weeksRaw);
-                    s.weeks = p.ok() ? new ArrayList<>(p.weeks) : new ArrayList<>();
+                    if (!s.weeksRaw.trim().isEmpty()) {
+                        if (WeekRange.hasOutOfRangeWeek(s.weeksRaw)) return null;
+                        WeekRange.Parsed p = WeekRange.parse(s.weeksRaw);
+                        if (!p.ok()) return null;
+                        s.weeks = new ArrayList<>(p.weeks);
+                    } else {
+                        s.weeks = new ArrayList<>();
+                    }
                     s.location = x.optString(4, "");
                     s.timeStart = x.optString(5, "");
                     s.timeEnd = x.optString(6, "");
                     c.sessions.add(s);
                 }
                 t.courses.add(c);
+            }
+            JSONArray aa = o.optJSONArray("a");
+            if (aa != null) {
+                for (int idx = 0; idx < aa.length(); idx++) {
+                    JSONObject ao = aa.optJSONObject(idx);
+                    if (ao != null) t.adjusts.add(Timetable.Adjust.fromJson(ao));
+                }
             }
             sh.timetable = t;
             return sh;

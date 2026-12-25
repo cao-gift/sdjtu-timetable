@@ -69,10 +69,15 @@ final class SdjtuStudyRoomsRenderer {
     }
 
     JSONObject defaultQueryRequest(int curWeek, int curDay) {
-        String campusVal = Prefs.studyRoomCampusValue(a);
-        String campusHint = Prefs.effectiveStudyRoomCampusHint(a);
-        String buildingVal = Prefs.studyRoomBuildingValue(a);
-        String buildingHint = Prefs.effectiveStudyRoomBuildingHint(a);
+        return buildDefaultQueryRequest(a, curWeek, curDay);
+    }
+
+    /** 与桌面空闲教室组件共用的标准嵌套 roomConditions 请求构造器（#132）。 */
+    static JSONObject buildDefaultQueryRequest(android.content.Context ctx, int curWeek, int curDay) {
+        String campusVal = Prefs.studyRoomCampusValue(ctx);
+        String campusHint = Prefs.effectiveStudyRoomCampusHint(ctx);
+        String buildingVal = Prefs.studyRoomBuildingValue(ctx);
+        String buildingHint = Prefs.effectiveStudyRoomBuildingHint(ctx);
 
         JSONObject cond = new JSONObject();
         if (!campusVal.isEmpty()) SdjtuStudyActivity.put(cond, "campus", campusVal);
@@ -187,27 +192,32 @@ final class SdjtuStudyRoomsRenderer {
         }
         JSONObject choices = data.optJSONObject("choices");
         JSONArray periods = choices == null ? null : choices.optJSONArray("periods");
-        if (periods == null || periods.length() <= 1) {
+        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
+        if (!rangeActive && (periods == null || periods.length() <= 1)) {
             periodBarBox.setVisibility(View.GONE);
             return "";
         }
         periodBarBox.setVisibility(View.VISIBLE);
-        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
 
         addChip(periodBarBox, "全部时段", !rangeActive && selectedPeriodFilter.isEmpty(),
                 v -> onSelectPeriod.accept(""));
 
         String rangeLabel = rangeActive
-                ? "第 " + targetStartSec + "–" + targetEndSec + " 节连空 ▾"
+                ? "第 " + targetStartSec + "–" + targetEndSec + " 节连空 ×"
                 : "按时段找自习室 ▾";
-        addChip(periodBarBox, rangeLabel, rangeActive, v -> onPickTargetRange.run());
+        addChip(periodBarBox, rangeLabel, rangeActive, v -> {
+            if (rangeActive) onSelectPeriod.accept("");
+            else onPickTargetRange.run();
+        });
 
-        for (int i = 0; i < periods.length(); i++) {
-            String p = periods.optString(i).trim();
-            if (p.isEmpty()) continue;
-            addChip(periodBarBox, SdjtuStudyFormat.shortPeriodLabel(p),
-                    !rangeActive && p.equals(selectedPeriodFilter),
-                    v -> onSelectPeriod.accept(p));
+        if (periods != null && periods.length() > 1) {
+            for (int i = 0; i < periods.length(); i++) {
+                String p = periods.optString(i).trim();
+                if (p.isEmpty()) continue;
+                addChip(periodBarBox, SdjtuStudyFormat.shortPeriodLabel(p),
+                        !rangeActive && p.equals(selectedPeriodFilter),
+                        v -> onSelectPeriod.accept(p));
+            }
         }
         return selectedPeriodFilter;
     }

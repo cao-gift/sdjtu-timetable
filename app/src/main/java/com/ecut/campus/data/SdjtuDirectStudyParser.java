@@ -850,13 +850,47 @@ public final class SdjtuDirectStudyParser {
         Set<Integer> dayChoicesSet = new LinkedHashSet<>();
         Set<String> periodChoicesSet = new LinkedHashSet<>();
         boolean matchedTable = false;
-        int resolvedDay = plan.day;
 
+        // Pass 1：先扫描全部表格并汇总全部可用星期，防止表格排列顺序导致提前改写用户查询日期
+        final class ParsedRoomTable {
+            final List<List<RawCell>> rows;
+            final RoomTableShape shape;
+            ParsedRoomTable(List<List<RawCell>> rows, RoomTableShape shape) {
+                this.rows = rows;
+                this.shape = shape;
+            }
+        }
+        List<ParsedRoomTable> parsedTables = new ArrayList<>();
+        boolean hasGridTable = false;
         for (String tbl : tables) {
             List<List<RawCell>> rows = parseTableRows(tbl);
             RoomTableShape shape = detectRoomShape(rows, tbl);
             if (shape == null) continue;
             matchedTable = true;
+            parsedTables.add(new ParsedRoomTable(rows, shape));
+            if (shape.statusCol < 0) {
+                hasGridTable = true;
+                for (RoomSlot slot : shape.slots) dayChoicesSet.add(slot.day);
+            }
+        }
+
+        // 严格尊重用户原始查询星期：若表格集合中不存在目标星期，绝不擅自回退为其他星期的空闲状态
+        int resolvedDay = plan.day;
+        if (hasGridTable) {
+            if (plan.day > 0) {
+                if (!dayChoicesSet.contains(plan.day)) {
+                    return null;
+                }
+                resolvedDay = plan.day;
+            } else {
+                resolvedDay = dayChoicesSet.isEmpty() ? 0 : dayChoicesSet.iterator().next();
+            }
+        }
+
+        // Pass 2：按已确定的 resolvedDay 统一提取所有表格数据
+        for (ParsedRoomTable pt : parsedTables) {
+            List<List<RawCell>> rows = pt.rows;
+            RoomTableShape shape = pt.shape;
 
             if (shape.statusCol >= 0) {
                 for (int r = shape.startRow; r < rows.size(); r++) {
@@ -872,10 +906,6 @@ public final class SdjtuDirectStudyParser {
                     byRoom.put(name, byRoom.containsKey(name) ? combineStates(byRoom.get(name), st) : st);
                 }
             } else {
-                for (RoomSlot slot : shape.slots) dayChoicesSet.add(slot.day);
-                if (resolvedDay <= 0 || !dayChoicesSet.contains(resolvedDay)) {
-                    resolvedDay = dayChoicesSet.isEmpty() ? 0 : dayChoicesSet.iterator().next();
-                }
                 List<RoomSlot> daySlots = new ArrayList<>();
                 Map<String, List<Integer>> colsByPeriod = new LinkedHashMap<>();
                 for (RoomSlot slot : shape.slots) {
@@ -884,6 +914,7 @@ public final class SdjtuDirectStudyParser {
                     periodChoicesSet.add(slot.period);
                     colsByPeriod.computeIfAbsent(slot.period, k -> new ArrayList<>()).add(slot.col);
                 }
+                if (daySlots.isEmpty()) continue;
                 for (int r = shape.startRow; r < rows.size(); r++) {
                     List<RawCell> cells = rows.get(r);
                     if (shape.nameCol >= cells.size()) continue;
@@ -1112,12 +1143,36 @@ public final class SdjtuDirectStudyParser {
             if (!t.isEmpty()) lines.add(t);
         }
         if (lines.isEmpty()) {
-            String lowerAttrs = cell.rawAttrs.toLowerCase(Locale.ROOT);
-            String lowerInner = rawInner.toLowerCase(Locale.ROOT);
-            if (lowerAttrs.contains("bgcolor") || lowerAttrs.contains("background")
-                    || lowerAttrs.matches(".*class\\s*=\\s*[\"'][^\"']*(?:busy|occupied|booked|disabled).*")
-                    || lowerInner.matches(".*<(?:img|a|svg|button|input|iframe|canvas|i)\\b.*")
-                    || lowerAttrs.matches(".*(?:title|aria-label)\\s*=\\s*[\"'][^\"']+[\"'].*")) {
+            // 同时检查外层 td 与全部嵌套元素（如 span/div/i）的 title、aria-label、class、style/background
+            String combinedRaw = cell.rawAttrs + " " + rawInner;
+            String combinedLower = combinedRaw.toLowerCase(Locale.ROOT);
+            Matcher labelM = Pattern.compile("(?is)\\b(?:title|aria-label)\\s*=\\s*([\"'])(.*?)\\1").matcher(combinedRaw);
+            boolean hasAnyLabel = false;
+            boolean sawFreeLabel = false;
+            while (labelM.find()) {
+                String lbl = compact(decodeEntities(labelM.group(2)));
+                if (lbl.isEmpty()) continue;
+                hasAnyLabel = true;
+                if (ROOM_BUSY_WORD.matcher(lbl).matches()
+                        || lbl.contains("占用") || lbl.contains("有课") || lbl.contains("借用")
+                        || lbl.contains("考试") || lbl.contains("停用") || lbl.contains("不可用")) {
+                    return "busy";
+                }
+                if (ROOM_FREE_WORD.matcher(lbl).matches()) {
+                    sawFreeLabel = true;
+                } else {
+                    return "unknown";
+                }
+            }
+            if (combinedLower.matches("(?s).*\\bclass\\s*=\\s*[\"'][^\"']*\\b(?:busy|occupied|booked|used|full|red)\\b.*")) {
+                return "busy";
+            }
+            if (combinedLower.contains("bgcolor") || combinedLower.contains("background")
+                    || combinedLower.matches("(?s).*\\bclass\\s*=\\s*[\"'][^\"']*(?:busy|occupied|booked|disabled|used).*")
+                    || rawInner.toLowerCase(Locale.ROOT).matches("(?s).*<(?:img|a|svg|button|input|iframe|canvas|i)\\b.*")) {
+                return "unknown";
+            }
+            if (hasAnyLabel && !sawFreeLabel) {
                 return "unknown";
             }
             return "free";

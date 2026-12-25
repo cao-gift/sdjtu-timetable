@@ -20,6 +20,9 @@ import java.util.List;
  */
 public final class WeekRange {
 
+    /** 全应用统一支持的最大周次上限（解析、导入、分享码、日历导出一致）。 */
+    public static final int MAX_WEEK = 60;
+
     private WeekRange() {}
 
     /** 解析结果 */
@@ -131,11 +134,11 @@ public final class WeekRange {
                 Integer b = toInt(part.substring(dash + 1));
                 if (a == null || b == null) continue;
                 if (a > b) { int t = a; a = b; b = t; }
-                if (b - a > 60) continue;
+                if (b - a > MAX_WEEK || a < 1 || b > MAX_WEEK) continue;
                 for (int w = a; w <= b; w++) addDistinct(segWeeks, w);
             } else {
                 Integer a = toInt(part.replace("-", ""));
-                if (a != null && a > 0 && a <= 60) addDistinct(segWeeks, a);
+                if (a != null && a > 0 && a <= MAX_WEEK) addDistinct(segWeeks, a);
             }
 
             if (segOdd != null) {
@@ -150,6 +153,21 @@ public final class WeekRange {
 
         result = sortedDistinct(result);
         return new Parsed(result, hasParity, globalOddOnly, raw);
+    }
+
+    /** 检查周次表达式中是否包含超过 MAX_WEEK 或 ≤0 的越界数字（用于分享码与导入严格拦截）。 */
+    public static boolean hasOutOfRangeWeek(String expr) {
+        if (expr == null || expr.trim().isEmpty()) return false;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+").matcher(expr);
+        while (m.find()) {
+            try {
+                int v = Integer.parseInt(m.group());
+                if (v <= 0 || v > MAX_WEEK) return true;
+            } catch (NumberFormatException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 便捷方法：判断某周是否上课。解析失败时返回 true（保底显示，避免课程消失） */
@@ -169,7 +187,7 @@ public final class WeekRange {
     }
 
     private static void addDistinct(List<Integer> list, int v) {
-        if (v <= 0 || v > 60) return;
+        if (v <= 0 || v > MAX_WEEK) return;
         if (!list.contains(v)) list.add(v);
     }
 

@@ -58,28 +58,48 @@ public class GradeCheckWorker extends Worker {
         CountDownLatch done = new CountDownLatch(1);
         final CampusSyncClient[] client = new CampusSyncClient[1];
         final java.util.concurrent.atomic.AtomicBoolean aborted = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger(0);
+        // 0=timeout, 1=success, 2=failure, 3=login_required
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
             if (aborted.get()) return;
             try {
                 client[0] = CampusSyncClient.startLazy(ctx, () -> new WebView(ctx),
                         CampusSyncClient.Kind.GRADES, new CampusSyncClient.Callback() {
-                    @Override public void onSuccess(int count) { done.countDown(); }
-                    @Override public void onFailure(String message) { done.countDown(); }
+                    @Override public void onSuccess(int count) {
+                        state.compareAndSet(0, 1);
+                        done.countDown();
+                    }
+                    @Override public void onFailure(String message) {
+                        state.compareAndSet(0, 2);
+                        done.countDown();
+                    }
+                    @Override public void onLoginRequired(String message) {
+                        state.compareAndSet(0, 3);
+                        done.countDown();
+                    }
+                    @Override public void onSuperseded() {
+                        state.compareAndSet(0, 1);
+                        done.countDown();
+                    }
                 });
             } catch (Throwable t) {
+                state.compareAndSet(0, 2);
                 done.countDown();
             }
         });
         try {
             done.await(90, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         } finally {
             aborted.set(true);
             main.post(() -> {
                 if (client[0] != null) client[0].cancel();
             });
         }
-        return Result.success();
+        int outcome = state.get();
+        if (outcome == 1 || outcome == 3) return Result.success();
+        return getRunAttemptCount() < 3 ? Result.retry() : Result.failure();
     }
 }

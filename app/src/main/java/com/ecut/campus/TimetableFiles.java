@@ -87,9 +87,9 @@ final class TimetableFiles {
         }
     }
 
-    /** 读选中的 JSON 备份并合并进当前课表或保存为独立学期。成功返回 true（已提示）。 */
-    static boolean importFrom(Activity a, Uri uri) {
-        if (uri == null) return false;
+    /** 读选中的 JSON 备份并合并进当前课表或保存为独立学期。若会导致课程大幅减少则先弹窗确认。 */
+    static void importFrom(Activity a, Uri uri, Runnable onImported) {
+        if (uri == null) return;
         try (InputStream is = a.getContentResolver().openInputStream(uri);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
             if (is != null) {
@@ -103,8 +103,8 @@ final class TimetableFiles {
 
             // 空课表保护：避免误导空文件替换掉本地已有的教务课程
             if (imported.courses.isEmpty() && !local.courses.isEmpty()) {
-                GaugeNotice.showLong(a, "导入文件中不包含任何课程，已保留原课表");
-                return false;
+                GaugeNotice.showLong(a, "导入文件中不包含任何有效课程，已保留原课表");
+                return;
             }
 
             String localSem = local.semester != null && local.semester.id != null ? local.semester.id.trim() : "";
@@ -118,18 +118,81 @@ final class TimetableFiles {
                         : imported;
                 if (!com.ecut.campus.data.SemesterArchive.saveSemester(a, mergedTarget, true)) {
                     GaugeNotice.showLong(a, "保存导入学期失败，原课表已保留");
+                    return;
+                }
+                CampusSyncClient.invalidateInFlightSyncs();
+                GaugeNotice.showLong(a, "已导入并切换至 " + mergedTarget.semester.name
+                        + "（共 " + mergedTarget.courses.size() + " 门课）");
+                if (onImported != null) onImported.run();
+                return;
+            }
+
+            Timetable merged = TimetableStore.merge(local, imported);
+            int localCount = local.courses.size();
+            int mergedCount = merged.courses.size();
+            Runnable commitImport = () -> {
+                if (!TimetableStore.save(a, merged)) {
+                    GaugeNotice.showLong(a, "保存课表失败，原课表已保留");
+                    return;
+                }
+                CampusSyncClient.invalidateInFlightSyncs();
+                GaugeNotice.show(a, "导入成功：共 " + merged.courses.size() + " 门课程");
+                if (onImported != null) onImported.run();
+            };
+
+            if (localCount > 0 && mergedCount < localCount) {
+                int removed = localCount - mergedCount;
+                String msg = "当前课表 " + localCount + " 门，导入后将变为 " + mergedCount + " 门（减少 " + removed + " 门）。\n\n确认使用该文件覆盖当前学期课表吗？";
+                GaugeDialog.confirm(a, "IMPORT · 导入确认", "确认导入课表", msg, "确认导入", true, commitImport);
+                return;
+            }
+            commitImport.run();
+        } catch (Exception e) {
+            DiagLog.error(a, "import", "课表文件导入失败", e);
+            DiagLog.failDialog(a, "课表文件没导进来", "原因：" + e.getMessage());
+        }
+    }
+
+    /** 兼容旧调用方：同步导入（无大幅减课确认弹窗）。 */
+    static boolean importFrom(Activity a, Uri uri) {
+        if (uri == null) return false;
+        try (InputStream is = a.getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            if (is != null) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            }
+            String json = bos.toString("UTF-8");
+            Timetable imported = TimetableStore.importJson(json);
+            Timetable local = TimetableStore.load(a);
+            if (imported.courses.isEmpty() && !local.courses.isEmpty()) {
+                GaugeNotice.showLong(a, "导入文件中不包含任何有效课程，已保留原课表");
+                return false;
+            }
+            String localSem = local.semester != null && local.semester.id != null ? local.semester.id.trim() : "";
+            String importSem = imported.semester != null && imported.semester.id != null ? imported.semester.id.trim() : "";
+            boolean crossSemester = !localSem.isEmpty() && !importSem.isEmpty() && !localSem.equals(importSem);
+            if (crossSemester) {
+                Timetable existingTarget = com.ecut.campus.data.SemesterArchive.loadSemester(a, importSem);
+                Timetable mergedTarget = existingTarget != null
+                        ? TimetableStore.merge(existingTarget, imported)
+                        : imported;
+                if (!com.ecut.campus.data.SemesterArchive.saveSemester(a, mergedTarget, true)) {
+                    GaugeNotice.showLong(a, "保存导入学期失败，原课表已保留");
                     return false;
                 }
+                CampusSyncClient.invalidateInFlightSyncs();
                 GaugeNotice.showLong(a, "已导入并切换至 " + mergedTarget.semester.name
                         + "（共 " + mergedTarget.courses.size() + " 门课）");
                 return true;
             }
-
             Timetable merged = TimetableStore.merge(local, imported);
             if (!TimetableStore.save(a, merged)) {
                 GaugeNotice.showLong(a, "保存课表失败，原课表已保留");
                 return false;
             }
+            CampusSyncClient.invalidateInFlightSyncs();
             GaugeNotice.show(a, "导入成功：共 " + merged.courses.size() + " 门课程");
             return true;
         } catch (Exception e) {

@@ -269,6 +269,42 @@ public final class Grades {
         return fromJson(new JSONObject(json));
     }
 
+    /** 成绩展示状态：明确区分已通过、未通过、缓考待考、成绩待公布、缺考、免修，避免缓考误标未通过。 */
+    public enum DisplayStatus {
+        PASSED,
+        FAILED,
+        DEFERRED,
+        PENDING,
+        ABSENT,
+        EXEMPT
+    }
+
+    public static DisplayStatus classifyStatus(CourseGrade cg) {
+        if (cg == null) return DisplayStatus.PENDING;
+        String raw = cg.score == null ? "" : cg.score.trim();
+        if (raw.contains("免修")) return DisplayStatus.EXEMPT;
+        if (raw.contains("缓考") || raw.contains("暂缓")) return DisplayStatus.DEFERRED;
+        if (isScorePending(raw, cg.scoreValue)) return DisplayStatus.PENDING;
+        if (raw.contains("缺考") || raw.contains("旷考")) return DisplayStatus.ABSENT;
+        if (cg.scoreValue != null) {
+            return cg.scoreValue >= 60.0 ? DisplayStatus.PASSED : DisplayStatus.FAILED;
+        }
+        return cg.isPassed ? DisplayStatus.PASSED : DisplayStatus.FAILED;
+    }
+
+    public static String statusLabel(CourseGrade cg) {
+        DisplayStatus st = classifyStatus(cg);
+        String raw = cg == null || cg.score == null ? "" : cg.score.trim();
+        switch (st) {
+            case DEFERRED: return "缓考待考";
+            case PENDING: return raw.contains("未录入") ? "尚未录入" : "成绩待公布";
+            case ABSENT: return "缺考";
+            case EXEMPT: return "免修";
+            case FAILED: return "未通过";
+            default: return "已通过";
+        }
+    }
+
     /** 判断成绩是否尚未正式出分（空白、占位符、缓考、待公布等）。 */
     public static boolean isScorePending(String scoreText, Double scoreVal) {
         if (scoreVal != null) return false;
@@ -277,7 +313,8 @@ public final class Grades {
         if (s.isEmpty() || "-".equals(s) || "--".equals(s) || "—".equals(s) || "无".equals(s)) {
             return true;
         }
-        return s.contains("缓考") || s.contains("待公布") || s.contains("未公布") || s.contains("暂缓") || s.contains("未录入");
+        return s.contains("缓考") || s.contains("待考") || s.contains("待公布")
+                || s.contains("未公布") || s.contains("暂缓") || s.contains("未录入");
     }
 
     public static boolean evaluatePassed(String scoreText, Double scoreVal) {

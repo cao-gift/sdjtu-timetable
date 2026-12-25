@@ -11,6 +11,39 @@
         android:contentDescription="本周课表网格"
         android:scaleType="fitXY" />
 
+    <!-- 顶部透明触控热区：左上一周 / 中回本周或进课表 / 右下一周 -->
+    <LinearLayout
+        android:id="@+id/ww_nav_bar"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/ww_prev"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:contentDescription="上一周"
+            android:gravity="center"
+            android:text="" />
+
+        <TextView
+            android:id="@+id/ww_reset"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="回到本周"
+            android:gravity="center"
+            android:text="" />
+
+        <TextView
+            android:id="@+id/ww_next"
+            android:layout_width="48dp"
+            android:layout_height="match_parent"
+            android:contentDescription="下一周"
+            android:gravity="center"
+            android:text="" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/ww_empty"
         android:layout_width="match_parent"

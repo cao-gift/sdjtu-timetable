@@ -155,6 +155,8 @@ final class SdjtuCredentialsDialog {
             clearBtn.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 boolean removed = SdjtuCredentials.clear(activity);
+                FreeRoomWidgetStore.clear(activity);
+                ClassWidget.updateAll(activity.getApplicationContext());
                 dialog.dismiss();
                 if (refresh != null) refresh.run();
                 GaugeNotice.show(activity, removed ? "已清除凭据，自动登录已关闭" : "已停用自动登录，请重试清除");
@@ -197,6 +199,10 @@ final class SdjtuCredentialsDialog {
             password.setEnabled(false);
             SdjtuCredentials.save(activity, name, password.getText().toString(), saved -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
+                if (saved && (existing == null || !name.equals(existing.username))) {
+                    FreeRoomWidgetStore.clear(activity);
+                    ClassWidget.updateAll(activity.getApplicationContext());
+                }
                 dialog.dismiss();
                 if (refresh != null) refresh.run();
                 GaugeNotice.show(activity, saved ? "自动登录已启用" : "保存失败，请重试");

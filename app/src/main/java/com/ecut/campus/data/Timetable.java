@@ -412,6 +412,110 @@ public final class Timetable {
         return fromJson(new JSONObject(json));
     }
 
+    /**
+     * 严格校验并反序列化课表（用于全量备份恢复）：
+     * 区分合法空课表（courses 为 []）与字段缺失/类型损坏，拒绝将坏字段静默吞成空列表。
+     */
+    public static Timetable fromJsonStrict(JSONObject o) throws JSONException {
+        if (o == null) throw new JSONException("课表对象为空");
+        int ver = o.optInt("schemaVersion", 0);
+        if (ver > SCHEMA_VERSION) {
+            throw new JSONException("课表数据版本 " + ver + " 高于当前支持版本 " + SCHEMA_VERSION + "，请升级 App");
+        }
+        if (o.has("semester") && !o.isNull("semester") && o.optJSONObject("semester") == null) {
+            throw new JSONException("课表学期信息格式损坏");
+        }
+        if (!o.has("courses") || o.isNull("courses")) {
+            throw new JSONException("课表缺少 courses 字段");
+        }
+        JSONArray ca = o.optJSONArray("courses");
+        if (ca == null) {
+            throw new JSONException("课表 courses 字段不是数组");
+        }
+        for (int i = 0; i < ca.length(); i++) {
+            JSONObject co = ca.optJSONObject(i);
+            if (co == null) {
+                throw new JSONException("第 " + (i + 1) + " 门课程格式损坏");
+            }
+            if (!(co.opt("name") instanceof String) || co.optString("name", "").trim().isEmpty()) {
+                throw new JSONException("第 " + (i + 1) + " 门课程缺少有效名称");
+            }
+            if (!co.has("sessions") || co.isNull("sessions")) {
+                throw new JSONException("课程「" + co.optString("name", "") + "」缺少 sessions 字段");
+            }
+            JSONArray sa = co.optJSONArray("sessions");
+            if (sa == null) {
+                throw new JSONException("课程「" + co.optString("name", "") + "」的 sessions 字段不是数组");
+            }
+            for (int j = 0; j < sa.length(); j++) {
+                JSONObject so = sa.optJSONObject(j);
+                if (so == null) {
+                    throw new JSONException("课程「" + co.optString("name", "") + "」第 " + (j + 1) + " 个时段格式损坏");
+                }
+                Object dowObj = so.opt("dayOfWeek");
+                if (!(dowObj instanceof Number)) {
+                    throw new JSONException("课程「" + co.optString("name", "") + "」缺少有效星期");
+                }
+                int dow = ((Number) dowObj).intValue();
+                if (dow < 1 || dow > 7) {
+                    throw new JSONException("课程「" + co.optString("name", "") + "」星期值超出 1–7：" + dow);
+                }
+                String ts = so.optString("timeStart", "").trim();
+                String te = so.optString("timeEnd", "").trim();
+                boolean hasAnyCustom = !ts.isEmpty() || !te.isEmpty();
+                boolean validCustom = false;
+                if (hasAnyCustom) {
+                    int a = Session.minutesOf(ts);
+                    int b = Session.minutesOf(te);
+                    if (a < 0 || b <= a) {
+                        throw new JSONException("课程「" + co.optString("name", "") + "」自定义起止时间无效");
+                    }
+                    validCustom = true;
+                }
+                if (!validCustom) {
+                    Object ssObj = so.opt("startSection");
+                    Object esObj = so.opt("endSection");
+                    if (!(ssObj instanceof Number) || !(esObj instanceof Number)) {
+                        throw new JSONException("课程「" + co.optString("name", "") + "」缺少有效节次");
+                    }
+                    int ss = ((Number) ssObj).intValue();
+                    int es = ((Number) esObj).intValue();
+                    if (ss < 1 || es < ss || es > 30) {
+                        throw new JSONException("课程「" + co.optString("name", "") + "」节次范围无效：" + ss + "-" + es);
+                    }
+                }
+                if (so.has("weeks") && !so.isNull("weeks")) {
+                    JSONArray wa = so.optJSONArray("weeks");
+                    if (wa == null) {
+                        throw new JSONException("课程「" + co.optString("name", "") + "」周次列表不是数组");
+                    }
+                    for (int k = 0; k < wa.length(); k++) {
+                        Object wObj = wa.opt(k);
+                        if (!(wObj instanceof Number)) {
+                            throw new JSONException("课程「" + co.optString("name", "") + "」周次包含非数字项");
+                        }
+                        int w = ((Number) wObj).intValue();
+                        if (w < 1 || w > 60) {
+                            throw new JSONException("课程「" + co.optString("name", "") + "」周次超出范围：" + w);
+                        }
+                    }
+                } else if (so.optString("weeksRaw", "").trim().isEmpty()) {
+                    throw new JSONException("课程「" + co.optString("name", "") + "」缺少周次信息");
+                }
+            }
+        }
+        if (o.has("adjusts") && !o.isNull("adjusts")) {
+            JSONArray aa = o.optJSONArray("adjusts");
+            if (aa == null) throw new JSONException("课表调整记录 adjusts 不是数组");
+            for (int i = 0; i < aa.length(); i++) {
+                if (aa.optJSONObject(i) == null) {
+                    throw new JSONException("第 " + (i + 1) + " 条课表调整记录格式损坏");
+                }
+            }
+        }
+        return fromJson(o);
+    }
+
     /** 按课程名查（调试用） */
     public Course findByName(String name) {
         for (Course c : courses) {

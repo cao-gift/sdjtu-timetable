@@ -275,6 +275,13 @@ final class HistorySync {
                                 + "-" + historyCursorTerm + " 跳过: " + message);
                         advanceHistoryCursor();
                     }
+
+                    @Override
+                    public void onSuperseded() {
+                        a.activeSync = null;
+                        if (cancelled) return;
+                        dismissProgress();
+                    }
                 });
     }
 

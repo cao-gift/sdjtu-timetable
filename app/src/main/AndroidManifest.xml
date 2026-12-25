@@ -157,6 +157,12 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".WidgetCenterActivity"
+            android:exported="false"
+            android:label="桌面小组件中心"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
 
         <activity
             android:name=".AboutActivity"
@@ -271,6 +277,114 @@
                 android:resource="@xml/widget_exam_countdown_info" />
         </receiver>
 
+        <receiver
+            android:name=".SmartCampusWidget"
+            android:exported="false"
+            android:label="智能校园信息卡">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_smart_campus_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TodoListWidget"
+            android:exported="false"
+            android:label="作业待办清单">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_todo_list_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TomorrowWidget"
+            android:exported="false"
+            android:label="明日课表">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_tomorrow_info" />
+        </receiver>
+
+        <receiver
+            android:name=".FreeRoomWidget"
+            android:exported="false"
+            android:label="当前空闲教室">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_free_room_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ExamListWidget"
+            android:exported="false"
+            android:label="近期考试安排">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_exam_list_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TermProgressWidget"
+            android:exported="false"
+            android:label="学期进度刻度">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_term_progress_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ToolboxWidget"
+            android:exported="false"
+            android:label="校园快捷工具箱">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_toolbox_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TimelineWidget"
+            android:exported="false"
+            android:label="课程时间轴">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_timeline_info" />
+        </receiver>
+
+        <receiver
+            android:name=".WeatherTravelWidget"
+            android:exported="false"
+            android:label="校园天气与出行">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_weather_travel_info" />
+        </receiver>
+
         <!-- 考前提醒（考前一天与考前一小时） -->
         <receiver
             android:name=".ExamReminder$Receiver"
@@ -332,6 +446,26 @@
         <!-- 小组件「今日课程」里的课程列表（只有系统桌面能绑定） -->
         <service
             android:name=".ClassWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".TodoListWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".TomorrowWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".ExamListWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".TimelineWidgetService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 

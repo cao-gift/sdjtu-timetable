@@ -207,6 +207,7 @@ final class SettingsTab {
                         TimetableStore.clear(a);
                         GradesStore.clear(a);
                         SdjtuStudyStore.clear(a);
+                        FreeRoomWidgetStore.clear(a);
                         CourseTodoStore.clear(a);
                         ScheduleSettingsStore.clear(a);
                         RainWeather.clearCache(a);
@@ -218,6 +219,10 @@ final class SettingsTab {
                         Prefs.setSemesterStartDate(a, "");
                         Prefs.setCurrentWeek(a, 1);
                         Prefs.clearStudyRoomPlace(a);
+                        Prefs.setCalendarTargetSemesterId(a, "");
+                        Prefs.setCalendarManagedIds(a, "class", java.util.Collections.emptySet());
+                        Prefs.setCalendarManagedIds(a, "exam", java.util.Collections.emptySet());
+                        ClassReminder.clearState(a);
                         Notify.cancelAllBusiness(a);
                         ClassWidget.updateAll(a.getApplicationContext());
                         ClassReminder.reschedule(a.getApplicationContext());
@@ -391,7 +396,14 @@ final class SettingsTab {
 
         TextView gradeNew = settingsFragment.findViewById(R.id.tv_settings_grade_new);
         if (gradeNew != null) {
-            int n = Prefs.newGradeKeys(a).size();
+            Grades loadedGrades = GradesStore.load(a);
+            java.util.Set<String> rawUnread = Prefs.newGradeKeys(a);
+            java.util.Set<String> validGradeKeys = com.ecut.campus.data.GradeDiff.allKeys(loadedGrades);
+            if (!rawUnread.isEmpty() && rawUnread.retainAll(validGradeKeys)) {
+                Prefs.setNewGradeKeys(a, rawUnread);
+                if (rawUnread.isEmpty()) Notify.cancelNewGrades(a);
+            }
+            int n = rawUnread.size();
             if (n > 0) {
                 gradeNew.setText("● " + n + " 门新成绩");
                 gradeNew.setTextSize(11f);
@@ -569,15 +581,18 @@ final class SettingsTab {
     private android.graphics.Bitmap widgetPreviewPhoto;
     private long widgetPreviewPhotoMtime = -1L;
 
-    // ===== 桌面组件：一键添加 + 实时预览 + 刻度遮罩 =====
+    // ===== 桌面组件：小组件中心 + 统一外观预览 + 刻度遮罩 =====
     private void bindWidget() {
         View pin = settingsFragment.findViewById(R.id.row_widget_pin);
-        if (pin != null) pin.setOnClickListener(v -> PinWidgetActivity.choose(a));
+        if (pin != null) pin.setOnClickListener(v -> a.startActivity(WidgetCenterActivity.intent(a)));
         View allow = settingsFragment.findViewById(R.id.row_widget_bg_allow);
         if (allow != null) allow.setOnClickListener(v -> BgAllow.show(a));
         View reset = settingsFragment.findViewById(R.id.btn_widget_bg_reset);
         if (reset != null) reset.setOnClickListener(v -> {
             WidgetBg.clear(a, true);
+            com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(a);
+            gc.style = com.ecut.campus.data.WidgetStyle.STYLE_PAPER_LIGHT;
+            WidgetPrefs.saveGlobal(a, gc);
             clearPreviewBitmap();
             ClassWidget.updateAll(a.getApplicationContext());
             renderWidgetBg();
@@ -761,6 +776,13 @@ final class SettingsTab {
                 WidgetBg.pick(a); // 已经有图时再点也能换一张
             } else if (WidgetBg.active(a)) {
                 WidgetBg.clear(a, false);
+                com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(a);
+                if (gc.style == com.ecut.campus.data.WidgetStyle.STYLE_PHOTO) {
+                    gc.style = Prefs.theme(a) == G.THEME_GLASS
+                            ? com.ecut.campus.data.WidgetStyle.STYLE_GLASS
+                            : com.ecut.campus.data.WidgetStyle.STYLE_PAPER_LIGHT;
+                    WidgetPrefs.saveGlobal(a, gc);
+                }
                 clearPreviewBitmap();
                 ClassWidget.updateAll(a.getApplicationContext());
                 renderWidgetBg();
@@ -772,7 +794,13 @@ final class SettingsTab {
         TextView mtv = settingsFragment.findViewById(R.id.tv_widget_mask);
         if (mtv != null) mtv.setText(mask + "%");
         TextView sub = settingsFragment.findViewById(R.id.tv_widget_bg_sub);
-        if (sub != null) sub.setText(img ? "自选图片 · 遮罩 " + mask + "%" : "默认纸色，随深浅色切换");
+        if (sub != null) {
+            com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(a);
+            sub.setText(img && gc.style == com.ecut.campus.data.WidgetStyle.STYLE_PHOTO
+                    ? "自定义壁纸 · 遮罩 " + mask + "%"
+                    : ("统一风格：" + com.ecut.campus.data.WidgetStyle.styleName(gc.style)
+                    + (gc.style == com.ecut.campus.data.WidgetStyle.STYLE_TRANSPARENT ? "" : " · 不透明度 " + gc.bgOpacity + "%")));
+        }
         renderWidgetPreview(mask);
         TextView hint = settingsFragment.findViewById(R.id.tv_widget_bg_hint);
         if (hint != null && img) {
@@ -789,8 +817,9 @@ final class SettingsTab {
         TextView pinSub = settingsFragment.findViewById(R.id.tv_widget_pin_sub);
         if (pinSub != null) {
             int n = ClassWidget.placedCount(a);
-            pinSub.setText(n > 0 ? "已添加 " + n + " 个 · 今日 / 整周 / 倒计时 / 进度条 / 考试"
-                    : "今日课程 · 4×4 周课表 · 倒计时 · 进度条 · 考试倒计时");
+            pinSub.setText(n > 0
+                    ? "已添加 " + n + " 个 · 14 款组件实时预览、6 种外观与独立配置"
+                    : "智能卡 · 作业 · 空教室 · 明日 · 考试 · 学期进度 · 工具箱 · 时间轴 · 天气");
         }
         TextView allowSub = settingsFragment.findViewById(R.id.tv_widget_bg_allow_sub);
         if (allowSub != null) allowSub.setText(BgAllow.status(a));
@@ -802,7 +831,12 @@ final class SettingsTab {
         android.content.Context app = a.getApplicationContext();
         Bg.io(() -> {
             boolean ok = WidgetBg.importFrom(app, uri);
-            if (ok) ClassWidget.updateAll(app);
+            if (ok) {
+                com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(app);
+                gc.style = com.ecut.campus.data.WidgetStyle.STYLE_PHOTO;
+                WidgetPrefs.saveGlobal(app, gc);
+                ClassWidget.updateAll(app);
+            }
             return ok;
         }, ok -> {
             if (a.isFinishing() || a.isDestroyed()) return;

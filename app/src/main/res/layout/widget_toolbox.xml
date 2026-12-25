@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- #08 校园快捷工具箱：4×1 显示 4 项横排，4×2 自动切换为 2×3 网格 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/wtb_bg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/w_card" />
+
+    <!-- 4×1 横排模式（4 个快捷入口） -->
+    <LinearLayout
+        android:id="@+id/wtb_row_mode"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="6dp">
+
+        <LinearLayout android:id="@+id/wtb_r0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/wtb_r0_g" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="▦" android:textColor="@color/w_ink" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wtb_r0_t" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="1" android:text="课表" android:textColor="@color/w_sub" android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/wtb_r1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/wtb_r1_g" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="⌂" android:textColor="@color/w_ink" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wtb_r1_t" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="1" android:text="空教室" android:textColor="@color/w_sub" android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/wtb_r2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/wtb_r2_g" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="◫" android:textColor="@color/w_ink" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wtb_r2_t" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="1" android:text="成绩" android:textColor="@color/w_sub" android:textSize="11sp" />
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/wtb_r3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center" android:orientation="vertical">
+            <TextView android:id="@+id/wtb_r3_g" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="◷" android:textColor="@color/w_ink" android:textSize="17sp" android:textStyle="bold" />
+            <TextView android:id="@+id/wtb_r3_t" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:ellipsize="end" android:maxLines="1" android:text="考试" android:textColor="@color/w_sub" android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 4×2 网格模式（6 个快捷入口，3 行 2 列） -->
+    <LinearLayout
+        android:id="@+id/wtb_grid_mode"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:visibility="gone">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+            <LinearLayout android:id="@+id/wtb_g0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g0_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="▦" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g0_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="今日课表" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/wtb_g1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g1_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="⌂" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g1_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="查询空教室" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+            <LinearLayout android:id="@+id/wtb_g2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g2_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="◫" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g2_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="查询成绩" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/wtb_g3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g3_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="◷" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g3_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="考试安排" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+            <LinearLayout android:id="@+id/wtb_g4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g4_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="☑" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g4_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="作业待办" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/wtb_g5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="10dp">
+                <TextView android:id="@+id/wtb_g5_g" android:layout_width="22dp" android:layout_height="wrap_content" android:fontFamily="monospace" android:gravity="center" android:text="▤" android:textColor="@color/w_ink" android:textSize="15sp" />
+                <TextView android:id="@+id/wtb_g5_t" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:ellipsize="end" android:maxLines="1" android:text="培养方案" android:textColor="@color/w_ink" android:textSize="13sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

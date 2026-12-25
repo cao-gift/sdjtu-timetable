@@ -12,5 +12,14 @@
     <string name="widget_countdown_desc">2×2 下一节课倒计时：大号等宽倒计时、课名与教室</string>
     <string name="widget_progress_desc">4×1 今日进度条：一眼看清今天上了几节课与下一节</string>
     <string name="widget_exam_countdown_desc">2×2 考试倒计时：大号等宽倒计时、考场与座位号，拉宽可预告下一场</string>
+    <string name="widget_smart_desc">4×2 智能校园信息卡：自动在考试、上课、课间、空闲、明日首节与作业提醒间切换</string>
+    <string name="widget_todo_desc">4×2 作业待办清单：逾期置顶、桌面直接勾选完成并支持短时间撤销</string>
+    <string name="widget_tomorrow_desc">4×2 明日课表：睡前预览明日课程与考试，自动提示早八与跨楼</string>
+    <string name="widget_free_room_desc">4×2 当前空闲教室：短时有效实时查询，优先显示连续空闲最久的教室</string>
+    <string name="widget_exam_list_desc">4×2 近期考试安排：列表展示未来 3–5 场考试时间、考场与倒计时</string>
+    <string name="widget_term_progress_desc">2×2 环形 / 4×1 刻度学期进度：支持切换学期、本周、今日、课时、放假与毕业 6 种模式</string>
+    <string name="widget_toolbox_desc">4×1 / 4×2 校园快捷工具箱：自定义直达课表、空教室、成绩、考试、作业与培养方案</string>
+    <string name="widget_timeline_desc">4×4 课程时间轴：完整展现今日课程、课间午休与考试进度</string>
+    <string name="widget_weather_travel_desc">4×2 校园天气与出行：结合下节课时间提示课前/下课带伞、换楼与跨校区</string>
     <string name="widget_preview_title">今日周二，还有 <font color="#FF4A1C">2</font> 门课要上</string>
 </resources>

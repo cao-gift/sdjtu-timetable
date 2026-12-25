@@ -236,6 +236,68 @@ public final class ScheduleSettings {
         return fromJson(new JSONObject(json));
     }
 
+    /**
+     * 严格校验作息配置（用于全量备份恢复）：
+     * 拒绝将非法首节时间、非法总节数或非数组 sections 静默回退为默认 08:30 作息。
+     */
+    public static ScheduleSettings fromJsonStrict(String json) throws JSONException {
+        return fromJsonStrict(new JSONObject(json));
+    }
+
+    public static ScheduleSettings fromJsonStrict(JSONObject o) throws JSONException {
+        if (o == null) throw new JSONException("上课时间配置为空");
+        int ver = o.optInt("schemaVersion", 0);
+        if (ver > SCHEMA_VERSION) {
+            throw new JSONException("作息配置版本 " + ver + " 高于当前支持版本 " + SCHEMA_VERSION);
+        }
+        Object firstObj = o.opt("firstClassStart");
+        if (!(firstObj instanceof String) || parseHm((String) firstObj) < 0) {
+            throw new JSONException("上课时间首节开始时间无效");
+        }
+        Object countObj = o.opt("sectionCount");
+        if (!(countObj instanceof Number)) {
+            throw new JSONException("上课时间缺少有效的总节数");
+        }
+        int sc = ((Number) countObj).intValue();
+        if (sc < MIN_SECTIONS || sc > MAX_SECTIONS) {
+            throw new JSONException("上课时间总节数超出范围：" + sc);
+        }
+        if (!o.has("sections") || o.isNull("sections")) {
+            throw new JSONException("上课时间缺少节次明细列表");
+        }
+        JSONArray arr = o.optJSONArray("sections");
+        if (arr == null || arr.length() == 0) {
+            throw new JSONException("上课时间节次明细不是有效数组");
+        }
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject so = arr.optJSONObject(i);
+            if (so == null) {
+                throw new JSONException("第 " + (i + 1) + " 条节次配置格式损坏");
+            }
+            if (so.has("section")) {
+                Object numObj = so.opt("section");
+                if (!(numObj instanceof Number)) {
+                    throw new JSONException("第 " + (i + 1) + " 条节次编号无效");
+                }
+                int num = ((Number) numObj).intValue();
+                if (num < 1 || num > MAX_SECTIONS) {
+                    throw new JSONException("节次编号超出范围：" + num);
+                }
+            }
+            Object durObj = so.opt("durationMinutes");
+            Object brkObj = so.opt("breakAfterMinutes");
+            if (!(durObj instanceof Number) || !(brkObj instanceof Number)) {
+                throw new JSONException("第 " + (i + 1) + " 条节次缺少时长或课间分钟数");
+            }
+            int dur = ((Number) durObj).intValue();
+            int brk = ((Number) brkObj).intValue();
+            if (dur < 1 || dur > 300 || brk < 0 || brk > 600) {
+                throw new JSONException("第 " + (i + 1) + " 条节次时长或课间分钟数超出合理范围");
+            }
+        }
+        return fromJson(o);
+    }
+
     public static ScheduleSettings fromJson(JSONObject o) throws JSONException {
         int ver = o == null ? 0 : o.optInt("schemaVersion", 0);
         if (ver > SCHEMA_VERSION) {

@@ -35,6 +35,10 @@ public final class TimetableStore {
     private static final String TAG = "TimetableStore";
     private static final String FILE_NAME = "timetable.json";
     private static final String TMP_NAME = "timetable.json.tmp";
+    private static final String BAK_NAME = "timetable.json.bak";
+    public static final String LAST_GOOD_FILE = "timetable_last_good.json";
+    private static final String LAST_GOOD_TMP = "timetable_last_good.json.tmp";
+    private static final String LAST_GOOD_BAK = "timetable_last_good.json.bak";
 
     private TimetableStore() {}
 
@@ -94,10 +98,33 @@ public final class TimetableStore {
         return new File(ctx.getFilesDir(), FILE_NAME).exists();
     }
 
+    /** 保存同步前完整课表快照，由课表存储模块统一管理生命周期（清空数据时一并删除）。 */
+    public static boolean saveLastGoodSnapshot(Context ctx, Timetable t) {
+        if (ctx == null || t == null) return false;
+        File snap = new File(ctx.getApplicationContext().getFilesDir(), LAST_GOOD_FILE);
+        try {
+            byte[] bytes = t.toJson().toString().getBytes(StandardCharsets.UTF_8);
+            return ArchiveQuarantine.replaceFileSafely(snap, bytes, null, ArchiveQuarantine.DEFAULT_OPS);
+        } catch (Throwable e) {
+            Log.w(TAG, "保存历史课表快照失败", e);
+            return false;
+        }
+    }
+
+    /** 清理同步历史课表快照及其临时/备份副本（纯 File 版本，便于 JVM 单测）。 */
+    public static void clearLastGoodSnapshotInDir(File dir) {
+        if (dir == null) return;
+        new File(dir, LAST_GOOD_FILE).delete();
+        new File(dir, LAST_GOOD_TMP).delete();
+        new File(dir, LAST_GOOD_BAK).delete();
+    }
+
     public static void clear(Context ctx) {
-        File dir = ctx.getFilesDir();
+        File dir = ctx.getApplicationContext().getFilesDir();
         new File(dir, FILE_NAME).delete();
         new File(dir, TMP_NAME).delete();
+        new File(dir, BAK_NAME).delete();
+        clearLastGoodSnapshotInDir(dir);
         SemesterArchive.clear(ctx);
     }
 
@@ -197,7 +224,7 @@ public final class TimetableStore {
         return t.toJson().toString(2);
     }
 
-    /** 从 JSON 字符串导入。校验必须包含 courses 数组，防止误选无关 JSON 清空课表；版本过高时抛 JSONException */
+    /** 从 JSON 字符串导入。严格校验课程名称、时段、星期、节次、周次与身份键，拒绝空课程对象覆盖原课表。 */
     public static Timetable importJson(String json) throws JSONException {
         if (json == null || json.trim().isEmpty()) {
             throw new JSONException("课表文件内容为空");
@@ -206,7 +233,74 @@ public final class TimetableStore {
         if (!root.has("courses") || root.optJSONArray("courses") == null) {
             throw new JSONException("不是有效的课表备份文件（缺少 courses 课程列表）");
         }
-        return Timetable.fromJson(root);
+        org.json.JSONArray ca = root.optJSONArray("courses");
+        java.util.Set<String> seenKeys = new java.util.HashSet<>();
+        for (int i = 0; i < ca.length(); i++) {
+            org.json.JSONObject co = ca.optJSONObject(i);
+            if (co == null) {
+                throw new JSONException("第 " + (i + 1) + " 门课程数据格式无效");
+            }
+            String name = co.optString("name", "").trim();
+            if (name.isEmpty()) {
+                throw new JSONException("第 " + (i + 1) + " 门课程缺少有效课程名称");
+            }
+            org.json.JSONArray sa = co.optJSONArray("sessions");
+            if (sa == null || sa.length() == 0) {
+                throw new JSONException("课程「" + name + "」缺少有效上课时段");
+            }
+            for (int j = 0; j < sa.length(); j++) {
+                org.json.JSONObject so = sa.optJSONObject(j);
+                if (so == null) {
+                    throw new JSONException("课程「" + name + "」第 " + (j + 1) + " 个时段格式无效");
+                }
+                int day = so.optInt("dayOfWeek", 0);
+                if (day < 1 || day > 7) {
+                    throw new JSONException("课程「" + name + "」星期超出范围（" + day + "）");
+                }
+                int startSec = so.optInt("startSection", 0);
+                int endSec = so.optInt("endSection", startSec);
+                if (startSec < 1 || endSec < startSec || endSec > 16) {
+                    throw new JSONException("课程「" + name + "」节次范围非法（第" + startSec + "-" + endSec + "节）");
+                }
+                org.json.JSONArray wa = so.optJSONArray("weeks");
+                String weeksRaw = so.optString("weeksRaw", "").trim();
+                boolean hasValidWeeks = false;
+                if (wa != null && wa.length() > 0) {
+                    for (int k = 0; k < wa.length(); k++) {
+                        int w = wa.optInt(k, -1);
+                        if (w < 1 || w > WeekRange.MAX_WEEK) {
+                            throw new JSONException("课程「" + name + "」周次超出合法范围（第" + w + "周）");
+                        }
+                    }
+                    hasValidWeeks = true;
+                } else if (!weeksRaw.isEmpty()) {
+                    WeekRange.Parsed parsed = WeekRange.parse(weeksRaw);
+                    if (!parsed.ok()) {
+                        throw new JSONException("课程「" + name + "」周次无法解析：" + weeksRaw);
+                    }
+                    hasValidWeeks = true;
+                }
+                if (!hasValidWeeks) {
+                    throw new JSONException("课程「" + name + "」缺少有效上课周次");
+                }
+            }
+        }
+
+        Timetable t = Timetable.fromJson(root);
+        for (int i = 0; i < t.courses.size(); i++) {
+            Timetable.Course c = t.courses.get(i);
+            c.name = c.name == null ? "" : c.name.trim();
+            if (c.key == null || c.key.trim().isEmpty()) {
+                c.key = "import_" + CourseColorAssigner.normalizeName(c.name) + "_" + i;
+            }
+            if (!seenKeys.add(c.key)) {
+                String base = c.key;
+                int suffix = 2;
+                while (!seenKeys.add(base + "_" + suffix)) suffix++;
+                c.key = base + "_" + suffix;
+            }
+        }
+        return t;
     }
 
     // ---------- 内部 ----------

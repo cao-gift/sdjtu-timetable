@@ -7,7 +7,7 @@
 **An unofficial Android timetable app dedicated to Shandong Jiaotong University (SDJTU)**
 Sign in once via WebVPN for instant offline access to timetables, grades, empty rooms, curriculum plans, and exams.
 
-[![Version](https://img.shields.io/badge/Version-v1.7.5_(87)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
+[![Version](https://img.shields.io/badge/Version-v1.8.0_(89)-1B1B1F?style=flat-square)](https://github.com/cao-gift/sdjtu-timetable/releases)
 [![Android](https://img.shields.io/badge/Android-10+-2F5D3A?style=flat-square)](https://lvlv.freeblock.cn)
 [![License](https://img.shields.io/badge/License-GPL--3.0-555450?style=flat-square)](LICENSE)
 [![Website](https://img.shields.io/badge/Mirror-lvlv.freeblock.cn-FF4A1C?style=flat-square)](https://lvlv.freeblock.cn)
@@ -73,7 +73,7 @@ Locked directly to SDJTU Unified Portal (`wwebvpn.sdjtu.edu.cn`) so all five aca
 
 - **Tactile Timetable**: Full week on one screen; drag the top-left week numeral like a precision dial; ongoing classes fill with time and upcoming classes display a 15-minute countdown; long-press empty cells to draw a class directly.
 - **Smart Location Simplifier & SDJTU Defaults**: Automatically extracts frequent campus/building prefixes for one-tap hiding with live preview (details & exports retain raw locations); pre-calibrated to SDJTU bell times (`08:30–11:45`, `13:30–16:45`, `19:00–20:35`) and 2026–2027 Term 1 (`2026-08-24`), with one-tap week calibration and statutory holiday make-up handling.
-- **Widgets & Reminders**: Five Gauge widgets — Today's Classes (2×2 to wide), 4×4/4×3 Full-Week Timetable Grid, Next-Class Countdown, Exam Countdown (2×2/4×2), and Day Progress — with an embedded 1:1 live preview and precision ruler dial for background opacity; next-reminder preview right inside settings; rain alerts via Open-Meteo using built-in SDJTU campus coordinates (zero location permission); global Homework & Todo timeline with a 7-day Week Load overview, full-screen pinch-to-zoom photo attachments, and undoable deletion.
+- **14 Gauge Widgets & Unified Appearance Center**: Six unified widget styles (Paper Light / Paper Dark / Frosted Glass / Cream Pastel / Minimal Transparent / Custom Wallpaper) with per-instance overrides and live preview across 14 widgets — Smart Campus Card, Today's Classes (with tomorrow toggle & exam merge), Tomorrow's Schedule, Full-Week Timetable Grid, Full-Day Course Timeline, Homework & Todo List (with 60s undo), Live Free Rooms (short-lived snapshot & favorites), Upcoming Exams List, Exam Countdown, Next-Class Countdown, Day Progress, Term Progress Gauge (6 modes), Campus Quick Toolbox, and Campus Weather & Travel; rain alerts via edge-accelerated Open-Meteo for SDJTU's three campuses (zero location permission); global Homework & Todo timeline with a 7-day Week Load overview, full-screen pinch-to-zoom photo attachments, and undoable deletion.
 - **Utilities, Poster Export & Classmate Free-Time**: Built-in GPA target simulator (precision dial + one-tap import of current-term courses), per-class tuition cost, and full-term Absence Overview dashboard; export crisp 1080px Paper & Ink timetable posters (with optional QR code), pick any subset of friends to compute shared free slots, and tap any cell to inspect details.
 - **Dual Themes & Local Ownership**: Frosted Glass (default) and Paper & Ink with circular reveal switching, Spring physics animations, TalkBack accessibility, direct Android calendar sync, and ZIP local backup/restore carrying todo photos with 3-column diff confirmation and automatic rollback.
 
@@ -104,7 +104,7 @@ Derived from [augustlies/tangli](https://github.com/augustlies/tangli) under **G
 
 ```bash
 ./gradlew assembleDebug        # Build debug APK
-./gradlew testReleaseUnitTest  # Run JVM unit tests
+./gradlew testDebugUnitTest    # Run JVM unit tests
 ```
 
 ---

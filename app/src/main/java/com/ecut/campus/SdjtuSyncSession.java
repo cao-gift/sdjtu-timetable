@@ -22,6 +22,8 @@ final class SdjtuSyncSession {
     interface Listener {
         void ready();
         void fail(String message, boolean loginRequired);
+        default boolean isSuperseded() { return false; }
+        default void onSuperseded() {}
     }
 
     private final WebView web;
@@ -91,6 +93,11 @@ final class SdjtuSyncSession {
 
     boolean current() {
         if (stopped) return false;
+        if (listener.isSuperseded()) {
+            stop();
+            listener.onSuperseded();
+            return false;
+        }
         if (autoLogin.credentialsChanged()) {
             listener.fail("保存的门户账号已更改，请重新同步", false);
             return false;
@@ -349,6 +356,12 @@ final class SdjtuSyncSession {
     }
 
     private void requireLogin(String message) {
+        // 若已有更晚发起的同步成功刷新了会话，绝不允许旧请求污染登录态或触发自动登录暂停（#142）
+        if (listener.isSuperseded()) {
+            stop();
+            listener.onSuperseded();
+            return;
+        }
         if (autoLogin.attempted()) autoLogin.pause();
         Prefs.setPortalSession(context, false);
         Prefs.setSessionExpired(context, true);

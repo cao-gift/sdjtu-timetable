@@ -246,6 +246,17 @@ public class MainActivity extends AppCompatActivity {
             if ("timetable".equals(value) || "today".equals(value)) {
                 showTab(TAB_TIMETABLE);
                 if ("today".equals(value)) jumpToWeek(actualCurrentWeek());
+            } else if ("tomorrow".equals(value)) {
+                showTab(TAB_TIMETABLE);
+                String todayYmd = ClassPlans.ymd(System.currentTimeMillis());
+                String startYmd = WeekMath.normalizeToMonday(Prefs.semesterStartDate(this));
+                int tmrWeek = com.ecut.campus.data.WidgetToolbox.tomorrowTargetWeek(
+                        startYmd, todayYmd, actualCurrentWeek(), Prefs.totalWeeks(this));
+                jumpToWeek(tmrWeek);
+                String tmrYmd = com.ecut.campus.data.Dates.addDays(todayYmd, 1);
+                String wd = com.ecut.campus.data.Dates.cnDay(com.ecut.campus.data.Dates.dayOfWeek(tmrYmd));
+                GaugeNotice.show(this, "明日课表 · " + com.ecut.campus.data.Dates.md(tmrYmd)
+                        + " " + wd + "（第 " + tmrWeek + " 周）");
             } else if ("settings".equals(value)) {
                 showTab(TAB_SETTINGS);
             } else if ("grades".equals(value)) {
@@ -649,34 +660,64 @@ public class MainActivity extends AppCompatActivity {
         if (campusFragment == null || timetableView == null) return;
         TextView bar = campusFragment.findViewById(R.id.tv_overflow_exams);
         if (bar == null) return;
-        java.util.List<com.ecut.campus.data.ExamCountdown.Entry> overflow =
+        java.util.List<com.ecut.campus.data.ExamCountdown.Entry> overflowExams =
                 Prefs.examInTimetable(this) ? timetableView.overflowExamsForWeek(week) : java.util.Collections.emptyList();
-        if (overflow.isEmpty()) {
+        java.util.List<com.ecut.campus.data.TimetableLayout.DisplayBlock> overflowCourses =
+                timetableView.overflowCustomCoursesForWeek(week);
+        int total = overflowExams.size() + overflowCourses.size();
+        if (total == 0) {
             bar.setVisibility(View.GONE);
             bar.setOnClickListener(null);
             return;
         }
-        String first = overflow.get(0).name;
-        String label = overflow.size() == 1
-                ? "● 本周另有 1 场网格外考试：" + first + "（点此查看）"
-                : "● 本周另有 " + overflow.size() + " 场网格外考试（" + first + " 等 · 点此查看）";
+        String label;
+        if (!overflowExams.isEmpty() && overflowCourses.isEmpty()) {
+            String first = overflowExams.get(0).name;
+            label = overflowExams.size() == 1
+                    ? "● 本周另有 1 场网格外考试：" + first + "（点此查看）"
+                    : "● 本周另有 " + overflowExams.size() + " 场网格外考试（" + first + " 等 · 点此查看）";
+        } else if (overflowExams.isEmpty()) {
+            com.ecut.campus.data.TimetableLayout.DisplayBlock first = overflowCourses.get(0);
+            String tStr = first.displaySession.timeStart + "–" + first.displaySession.timeEnd;
+            label = overflowCourses.size() == 1
+                    ? "● 本周另有 1 门非标准时段课程：" + first.course.name + " " + tStr + "（点此查看）"
+                    : "● 本周另有 " + overflowCourses.size() + " 门非标准时段课程（" + first.course.name + " 等 · 点此查看）";
+        } else {
+            label = "● 本周另有 " + overflowExams.size() + " 场考试与 " + overflowCourses.size() + " 门网格外课程（点此查看）";
+        }
         bar.setText(label);
         bar.setVisibility(View.VISIBLE);
         bar.setOnClickListener(v -> {
             StringBuilder sb = new StringBuilder();
             long now = System.currentTimeMillis();
-            for (int i = 0; i < overflow.size(); i++) {
-                com.ecut.campus.data.ExamCountdown.Entry ex = overflow.get(i);
-                if (i > 0) sb.append("\n\n");
-                sb.append(ex.name).append("（").append(com.ecut.campus.data.ExamCountdown.countdownLabel(ex, now)).append("）");
+            for (int i = 0; i < overflowExams.size(); i++) {
+                com.ecut.campus.data.ExamCountdown.Entry ex = overflowExams.get(i);
+                if (sb.length() > 0) sb.append("\n\n");
+                sb.append("[考试] ").append(ex.name)
+                        .append("（").append(com.ecut.campus.data.ExamCountdown.countdownLabel(ex, now)).append("）");
                 if (!ex.timeRaw.isEmpty()) sb.append("\n时间：").append(ex.timeRaw);
                 sb.append("\n考场：").append(ex.room.isEmpty() ? "考场待定" : ex.room);
                 if (!ex.seat.isEmpty()) sb.append(" · 座位 ").append(ex.seat);
             }
-            GaugeDialog.info(MainActivity.this, "EXAM · 网格外考试", "第 " + week + " 周其他考试",
-                    sb.toString(),
-                    "查看全部考试", () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class)),
-                    "关闭");
+            for (int i = 0; i < overflowCourses.size(); i++) {
+                com.ecut.campus.data.TimetableLayout.DisplayBlock b = overflowCourses.get(i);
+                if (sb.length() > 0) sb.append("\n\n");
+                sb.append("[课程] ").append(b.course.name)
+                        .append("\n时间：").append(com.ecut.campus.data.Dates.cnDay(b.displaySession.dayOfWeek))
+                        .append(" ").append(b.displaySession.timeStart).append("–").append(b.displaySession.timeEnd);
+                if (b.displaySession.location != null && !b.displaySession.location.isEmpty()) {
+                    sb.append("\n地点：").append(b.displaySession.location);
+                }
+            }
+            String primaryLabel = overflowCourses.size() == 1 && overflowExams.isEmpty()
+                    ? "编辑课程" : (!overflowExams.isEmpty() ? "查看全部考试" : "知道了");
+            Runnable primaryAct = overflowCourses.size() == 1 && overflowExams.isEmpty()
+                    ? () -> openCourseEditor(overflowCourses.get(0).course, overflowCourses.get(0).primarySession)
+                    : (!overflowExams.isEmpty()
+                            ? () -> startActivity(new Intent(MainActivity.this, SdjtuExamActivity.class))
+                            : null);
+            GaugeDialog.info(MainActivity.this, "EXTRA · 网格外安排", "第 " + week + " 周其他安排",
+                    sb.toString(), primaryLabel, primaryAct, "关闭");
         });
     }
 
@@ -787,10 +828,10 @@ public class MainActivity extends AppCompatActivity {
                         ? CampusSyncClient.Kind.TIMETABLE : CampusSyncClient.Kind.GRADES, false);
             }
         } else if (requestCode == TimetableFiles.REQ_IMPORT_JSON && resultCode == Activity.RESULT_OK && data != null) {
-            if (TimetableFiles.importFrom(this, data.getData())) {
+            TimetableFiles.importFrom(this, data.getData(), () -> {
                 refreshTimetableTab();
                 refreshSettingsTab();
-            }
+            });
         } else if (requestCode == AppBackupManager.REQ_RESTORE && resultCode == Activity.RESULT_OK && data != null) {
             AppBackupManager.handleRestoreUri(this, data.getData(), () -> {
                 refreshTimetableTab();
@@ -850,6 +891,10 @@ public class MainActivity extends AppCompatActivity {
             PrivacyConsent.showFirstLaunchIfNeeded(this, this::onPrivacyAccepted);
         } else if (!justCreated) {
             Updater.autoCheck(this, this::refreshUpdateBadges);
+            // 用户从系统设置重新开启通知权限或单个通知渠道返回后，立刻恢复提醒排程
+            ClassReminder.reschedule(this);
+            ExamReminder.reschedule(this);
+            TodoReminder.reschedule(this);
         }
         // onCreate 刚刷新过一遍，冷启动不重复读盘重绘
         if (justCreated && !dayChanged) return;

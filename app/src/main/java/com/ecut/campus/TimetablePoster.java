@@ -65,17 +65,26 @@ final class TimetablePoster {
     static final class Block {
         final Timetable.Course course;
         final int day, start, end;
+        final int clippedSections;
+        final boolean customTime;
         final String location, teacher, tag;
 
         Block(Timetable.Course course, int day, int start, int end, String location, String teacher) {
-            this(course, day, start, end, location, teacher, "");
+            this(course, day, start, end, 0, false, location, teacher, "");
         }
 
         Block(Timetable.Course course, int day, int start, int end, String location, String teacher, String tag) {
+            this(course, day, start, end, 0, false, location, teacher, tag);
+        }
+
+        Block(Timetable.Course course, int day, int start, int end, int clippedSections,
+              boolean customTime, String location, String teacher, String tag) {
             this.course = course;
             this.day = day;
             this.start = start;
             this.end = end;
+            this.clippedSections = Math.max(0, clippedSections);
+            this.customTime = customTime;
             this.location = location;
             this.teacher = teacher;
             this.tag = tag == null ? "" : tag;
@@ -85,22 +94,30 @@ final class TimetablePoster {
     /** 合并同天同课同教室相邻连堂时段（默认叠加停调课，不把超出 maxSections 的晚课压进末节）。 */
     static List<Block> collectBlocks(Timetable t, int week, int displayDays, int maxSections,
                                      List<String> hiddenPhrases) {
-        return collectBlocks(t, "", week, displayDays, maxSections, hiddenPhrases, null);
+        return collectBlocks(t, "", week, displayDays, maxSections, null, hiddenPhrases, null);
+    }
+
+    static List<Block> collectBlocks(Timetable t, String semesterStart, int week, int displayDays,
+                                     int maxSections, List<String> hiddenPhrases, int[] outOverflow) {
+        return collectBlocks(t, semesterStart, week, displayDays, maxSections, null, hiddenPhrases, outOverflow);
     }
 
     /**
      * 收集指定周的有效展示课块：
      * - week > 0 时应用 WeekOverlay（剔除已停课/放假/已调走，加入补课/调入）；
-     * - 起始节次超出 maxSections 的晚课不压进末节，计数写入 outOverflow[0] 供界面提示「另有 N 节晚课」。
+     * - 自定义时间课程按真实起止时间映射，超出作息表的非标准时段不沿用失效原节次，计入 outOverflow[0]；
+     * - 仅课程编号、课名、颜色、教师、教室、调课标签全部一致的普通相邻节次才允许连堂合并。
      */
     static List<Block> collectBlocks(Timetable t, String semesterStart, int week, int displayDays,
-                                     int maxSections, List<String> hiddenPhrases, int[] outOverflow) {
+                                     int maxSections, @Nullable ScheduleSettings schedule,
+                                     List<String> hiddenPhrases, int[] outOverflow) {
         List<Block> raw = new ArrayList<>();
         int overflow = 0;
         if (t == null || t.courses == null) {
             if (outOverflow != null && outOverflow.length > 0) outOverflow[0] = 0;
             return raw;
         }
+        ScheduleSettings sched = schedule != null ? schedule : ScheduleSettings.createDefault();
         com.ecut.campus.data.WeekOverlay ov = week > 0
                 ? com.ecut.campus.data.WeekOverlay.build(t, semesterStart == null ? "" : semesterStart, week)
                 : com.ecut.campus.data.WeekOverlay.empty(0);
@@ -110,30 +127,14 @@ final class TimetablePoster {
             for (Timetable.Session s : c.sessions) {
                 if (s.dayOfWeek < 1 || s.dayOfWeek > displayDays) continue;
                 if (week > 0 && (!s.isActive(week) || ov.cancelled.containsKey(s))) continue;
-                if (s.startSection > maxSections) {
-                    overflow++;
-                    continue;
-                }
-                int st = Math.max(1, s.startSection);
-                int ed = Math.max(st, Math.min(maxSections, s.endSection));
-                String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
-                String teacher = week > 0 ? s.teacherFor(week, c.teacher).trim() : (c.teacher == null ? "" : c.teacher.trim());
-                raw.add(new Block(c, s.dayOfWeek, st, ed, loc, teacher, ""));
+                overflow += addSessionBlock(raw, c, s, week, maxSections, sched, hiddenPhrases, "");
             }
         }
         if (week > 0) {
             for (com.ecut.campus.data.WeekOverlay.Extra ex : ov.extras) {
                 Timetable.Session s = ex.session;
                 if (s.dayOfWeek < 1 || s.dayOfWeek > displayDays) continue;
-                if (s.startSection > maxSections) {
-                    overflow++;
-                    continue;
-                }
-                int st = Math.max(1, s.startSection);
-                int ed = Math.max(st, Math.min(maxSections, s.endSection));
-                String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
-                String teacher = s.teacherFor(week, ex.course.teacher).trim();
-                raw.add(new Block(ex.course, s.dayOfWeek, st, ed, loc, teacher, ex.label));
+                overflow += addSessionBlock(raw, ex.course, s, week, maxSections, sched, hiddenPhrases, ex.label);
             }
         }
         if (outOverflow != null && outOverflow.length > 0) outOverflow[0] = overflow;
@@ -145,23 +146,81 @@ final class TimetablePoster {
         List<Block> merged = new ArrayList<>();
         for (Block cur : raw) {
             boolean combined = false;
-            for (int i = merged.size() - 1; i >= 0; i--) {
-                Block prev = merged.get(i);
-                if (prev.day == cur.day
-                        && prev.end + 1 == cur.start
-                        && prev.end != 4 && prev.end != 8
-                        && TextUtils.equals(prev.tag, cur.tag)
-                        && TextUtils.equals(prev.course.name, cur.course.name)
-                        && TextUtils.equals(prev.location, cur.location)) {
-                    merged.set(i, new Block(prev.course, prev.day, prev.start, cur.end,
-                            prev.location, prev.teacher, prev.tag));
-                    combined = true;
-                    break;
+            if (!cur.customTime) {
+                for (int i = merged.size() - 1; i >= 0; i--) {
+                    Block prev = merged.get(i);
+                    if (!prev.customTime
+                            && prev.day == cur.day
+                            && prev.end + 1 == cur.start
+                            && prev.end != 4 && prev.end != 8
+                            && sameCourseForMerge(prev.course, cur.course)
+                            && TextUtils.equals(prev.teacher, cur.teacher)
+                            && TextUtils.equals(prev.tag, cur.tag)
+                            && TextUtils.equals(prev.location, cur.location)) {
+                        merged.set(i, new Block(prev.course, prev.day, prev.start, cur.end,
+                                Math.max(prev.clippedSections, cur.clippedSections),
+                                false, prev.location, prev.teacher, prev.tag));
+                        combined = true;
+                        break;
+                    }
                 }
             }
             if (!combined) merged.add(cur);
         }
         return merged;
+    }
+
+    private static int addSessionBlock(List<Block> raw, Timetable.Course c, Timetable.Session s,
+                                       int week, int maxSections, ScheduleSettings sched,
+                                       List<String> hiddenPhrases, String tag) {
+        int rawStart;
+        int rawEnd;
+        if (s.hasCustomTime()) {
+            if (com.ecut.campus.data.TimetableLayout.isCustomOutsideSchedule(s, sched)) {
+                return 1; // 完全超出标准作息的非标准时段课，不错误绘入原选节次
+            }
+            int a = Timetable.Session.minutesOf(s.timeStart);
+            int b = Timetable.Session.minutesOf(s.timeEnd);
+            int first = Integer.MAX_VALUE, last = -1;
+            int total = sched.sectionCount();
+            for (int sec = 1; sec <= total; sec++) {
+                if (sched.endMinutes(sec) > a && sched.startMinutes(sec) < b) {
+                    first = Math.min(first, sec);
+                    last = Math.max(last, sec);
+                }
+            }
+            if (first > last) return 1;
+            rawStart = first;
+            rawEnd = last;
+        } else {
+            rawStart = s.startSection;
+            rawEnd = s.endSection;
+        }
+        if (rawStart > maxSections) {
+            return 1;
+        }
+        int st = Math.max(1, rawStart);
+        int clipped = Math.max(0, rawEnd - maxSections);
+        int ed = Math.max(st, Math.min(maxSections, rawEnd));
+        String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
+        String teacher = week > 0 ? s.teacherFor(week, c.teacher).trim() : (c.teacher == null ? "" : c.teacher.trim());
+        raw.add(new Block(c, s.dayOfWeek, st, ed, clipped, s.hasCustomTime(), loc, teacher, tag));
+        return clipped > 0 ? 1 : 0;
+    }
+
+    private static boolean sameCourseForMerge(Timetable.Course a, Timetable.Course b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        String na = a.name == null ? "" : a.name.trim();
+        String nb = b.name == null ? "" : b.name.trim();
+        if (na.isEmpty() || !na.equals(nb)) return false;
+        if (a.colorIndex != b.colorIndex) return false;
+        String ca = a.code == null ? "" : a.code.trim();
+        String cb = b.code == null ? "" : b.code.trim();
+        if (!ca.equals(cb)) return false;
+        String ka = a.key == null ? "" : a.key.trim();
+        String kb = b.key == null ? "" : b.key.trim();
+        return ka.isEmpty() || kb.isEmpty() || ka.equals(kb);
     }
 
     /** 渲染 1080px 宽的纸墨高清课表长图（week > 0 为指定周，week <= 0 为全学期概览）。 */
@@ -170,7 +229,7 @@ final class TimetablePoster {
         int days = displayDays == 5 ? 5 : 7;
         int sections = Math.max(8, sched.sectionCount());
         List<String> hidden = ClassroomLabel.parsePhrases(Prefs.hiddenLocationPhrases(c));
-        List<Block> blocks = collectBlocks(timetable, week, days, sections, hidden);
+        List<Block> blocks = collectBlocks(timetable, Prefs.semesterStartDate(c), week, days, sections, sched, hidden, null);
 
         final int W = 1080;
         final int padX = 48;

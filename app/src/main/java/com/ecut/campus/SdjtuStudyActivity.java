@@ -334,8 +334,34 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                     choiceData = result;
                     syncedAt = completedAt;
                     selectedPeriodFilter = "";
+                    // 重新校验旧目标连空时段：若新查询结果无法覆盖该范围则自动取消，避免残留无效过滤导致结果全空
+                    if (targetStartSec > 0 && targetEndSec >= targetStartSec
+                            && !SdjtuStudyFormat.periodsCoverRange(result, targetStartSec, targetEndSec)) {
+                        targetStartSec = 0;
+                        targetEndSec = 0;
+                    }
                     notice = "";
                     rememberRoomPlaceFrom(result.optJSONObject("roomConditions"));
+                    // 仅当本次查询的周次与星期恰好为「今天」时才更新桌面空教室小组件缓存，防止查明天/下周污染今日组件（#133）
+                    int todayWk = actualCurrentWeek();
+                    int todayDow = WeekMath.todayDayOfWeek();
+                    int resWk = result.optInt("week", 0);
+                    int resDow = result.optInt("day", 0);
+                    JSONObject reqCond = request.optJSONObject("roomConditions");
+                    if (resWk <= 0 && reqCond != null) {
+                        try { resWk = Integer.parseInt(reqCond.optString("week", "0").trim()); } catch (Exception ignored) {}
+                    }
+                    if (resDow <= 0 && reqCond != null) {
+                        try { resDow = Integer.parseInt(reqCond.optString("day", "0").trim()); } catch (Exception ignored) {}
+                    }
+                    if (resWk == todayWk && resDow == todayDow) {
+                        com.ecut.campus.data.Timetable activeTt = com.ecut.campus.data.TimetableStore.load(SdjtuStudyActivity.this);
+                        String semId = activeTt != null && activeTt.semester != null && activeTt.semester.id != null
+                                ? activeTt.semester.id : "";
+                        FreeRoomWidgetStore.save(SdjtuStudyActivity.this, result, completedAt,
+                                ClassPlans.ymd(completedAt), resWk, resDow, semId, FreeRoomWidgetStore.currentEpoch());
+                        ClassWidget.updateAll(SdjtuStudyActivity.this);
+                    }
                     JSONArray list = result.optJSONArray("rooms");
                     int total = list == null ? 0 : list.length();
                     int freeCount = 0;

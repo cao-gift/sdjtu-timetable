@@ -59,17 +59,53 @@ public final class CampusSyncClient {
         void onSuccess(int count);
         void onFailure(String message);
         default void onLoginRequired(String message) { onFailure(message); }
+        /** 当本次同步因更晚发起的同步已完成或本地数据已被重置而失效时触发，供界面解除加载态并刷新本地数据（#131）。 */
+        default void onSuperseded() {}
     }
 
     private static final String TAG = "CampusSync";
     private static final long SDJTU_NAVIGATION_TIMEOUT_MS = 65_000L;
     private static final long DATA_TIMEOUT_MS = 25_000L;
-    /** 清空本地数据或切换账号时递增，拦截所有在途直连/WebView 响应写回。 */
+    /** 清空本地数据、恢复备份或导入课表时递增，拦截所有在途直连/WebView 响应写回。 */
     private static final java.util.concurrent.atomic.AtomicLong DATA_EPOCH =
             new java.util.concurrent.atomic.AtomicLong(0);
+    /** 全局单调递增同步请求序号：保证同一数据范围下较早发起的慢请求绝不能覆盖较晚已提交的结果。 */
+    private static final java.util.concurrent.atomic.AtomicLong REQUEST_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private static final java.util.Map<String, Long> LAST_COMMITTED_SEQ =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** 最近一次确认门户会话有效的同步序号：防止乱序迟到的旧失败响应把新会话标成已过期（#142）。 */
+    private static volatile long LAST_SESSION_VALID_SEQ = 0L;
+    private static final Object COMMIT_LOCK = new Object();
 
     public static void invalidateInFlightSyncs() {
         DATA_EPOCH.incrementAndGet();
+        FreeRoomWidgetStore.invalidate();
+        long mark = REQUEST_SEQ.incrementAndGet();
+        synchronized (COMMIT_LOCK) {
+            LAST_COMMITTED_SEQ.clear();
+            LAST_COMMITTED_SEQ.put("__GLOBAL__", mark);
+            if (mark > LAST_SESSION_VALID_SEQ) LAST_SESSION_VALID_SEQ = mark;
+        }
+    }
+
+    /** 纯判定逻辑（便于单测）：请求是否已被更晚成功的同步、凭据变更或数据重置取代（#142）。 */
+    static boolean isSupersededByNewerSession(long reqSeq, long lastValidSeq,
+                                              long reqCredGen, long curCredGen,
+                                              long reqEpoch, long curEpoch) {
+        return reqSeq < lastValidSeq || reqCredGen != curCredGen || reqEpoch != curEpoch;
+    }
+
+    private void markSessionValidLocked() {
+        if (requestSeq > LAST_SESSION_VALID_SEQ) {
+            LAST_SESSION_VALID_SEQ = requestSeq;
+        }
+    }
+
+    private boolean isSessionSuperseded() {
+        return isSupersededByNewerSession(requestSeq, LAST_SESSION_VALID_SEQ,
+                startCredGeneration, SdjtuCredentials.generation(appContext),
+                startDataEpoch, DATA_EPOCH.get());
     }
 
     private final Context appContext;
@@ -83,6 +119,7 @@ public final class CampusSyncClient {
     private final boolean backgroundMode;
     private final long startCredGeneration;
     private final long startDataEpoch;
+    private final long requestSeq;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private final SyncTiming timing = new SyncTiming(android.os.SystemClock.elapsedRealtime());
@@ -92,6 +129,7 @@ public final class CampusSyncClient {
     private boolean webViewStarted;
     private boolean finished;
     private boolean dataRequested;
+    private boolean updatedActiveTimetable;
 
     private final Runnable timeout = () -> fail("同步超时，请确认统一门户登录仍有效");
 
@@ -109,6 +147,16 @@ public final class CampusSyncClient {
         this.backgroundMode = notifyTimetableDiff;
         this.startCredGeneration = SdjtuCredentials.generation(this.appContext);
         this.startDataEpoch = DATA_EPOCH.get();
+        this.requestSeq = REQUEST_SEQ.incrementAndGet();
+    }
+
+    private boolean isScopeSuperseded(String scope) {
+        synchronized (COMMIT_LOCK) {
+            long globalMark = LAST_COMMITTED_SEQ.getOrDefault("__GLOBAL__", 0L);
+            if (requestSeq < globalMark) return true;
+            long scopeMark = LAST_COMMITTED_SEQ.getOrDefault(scope, 0L);
+            return requestSeq < scopeMark;
+        }
     }
 
     private boolean isStale() {
@@ -278,7 +326,10 @@ public final class CampusSyncClient {
         handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, DATA_TIMEOUT_MS);
         SdjtuDirectGrades.fetchAsync(appContext, academicBase, directCancelled, outcome -> {
-            if (isStale()) { cancel(); return; }
+            if (isStale() || isSessionSuperseded()) {
+                finishSuperseded("忽略已过期的直连成绩响应 seq=" + requestSeq);
+                return;
+            }
             dlog("GRADE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
             switch (outcome.status) {
                 case SUCCESS:
@@ -292,6 +343,10 @@ public final class CampusSyncClient {
                     fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步", false);
                     return;
                 case EXPIRED:
+                    if (isSessionSuperseded()) {
+                        finishSuperseded("忽略乱序迟到的登录失效响应 seq=" + requestSeq);
+                        return;
+                    }
                     Prefs.setPortalSession(appContext, false);
                     Prefs.setSessionExpired(appContext, true);
                     if (WebShellActivity.needsManualLoginFirst(appContext)) {
@@ -312,7 +367,10 @@ public final class CampusSyncClient {
         boolean needStartProbe = (targetXnm == null || targetXnm.isEmpty());
         SdjtuDirectTimetable.fetchAsync(appContext, academicBase,
                 targetXnm, targetXqm, needStartProbe, directCancelled, outcome -> {
-                    if (isStale()) { cancel(); return; }
+                    if (isStale() || isSessionSuperseded()) {
+                        finishSuperseded("忽略已过期的直连课表响应 seq=" + requestSeq);
+                        return;
+                    }
                     dlog("TIMETABLE_DIRECT(pre): " + outcome.status + " " + outcome.detail);
                     switch (outcome.status) {
                         case SUCCESS:
@@ -320,6 +378,10 @@ public final class CampusSyncClient {
                             handleDirectTimetable(outcome);
                             return;
                         case EXPIRED:
+                            if (isSessionSuperseded()) {
+                                finishSuperseded("忽略乱序迟到的课表登录失效响应 seq=" + requestSeq);
+                                return;
+                            }
                             Prefs.setPortalSession(appContext, false);
                             Prefs.setSessionExpired(appContext, true);
                             if (WebShellActivity.needsManualLoginFirst(appContext)) {
@@ -375,6 +437,12 @@ public final class CampusSyncClient {
                     @Override public void ready() { requestData(); }
                     @Override public void fail(String message, boolean loginRequired) {
                         CampusSyncClient.this.fail(message, loginRequired);
+                    }
+                    @Override public boolean isSuperseded() {
+                        return CampusSyncClient.this.isSessionSuperseded();
+                    }
+                    @Override public void onSuperseded() {
+                        finishSuperseded("WebView 同步已被更新的成功请求取代 seq=" + requestSeq);
                     }
                 });
         configure();
@@ -469,63 +537,88 @@ public final class CampusSyncClient {
     }
 
     private void saveTimetable(QiangzhiSource.Result result, QiangzhiSource.SyncTarget target) {
-        if (isStale()) { cancel(); return; }
+        if (isStale()) { finishSuperseded("丢弃过期课表同步响应（epoch/凭据已变更） seq=" + requestSeq); return; }
         if (target == null || target.action == QiangzhiSource.SyncTarget.Action.SKIP
                 || target.semesterId.isEmpty()) {
             fail(target != null && !target.skipReason.isEmpty() ? target.skipReason : "课表学期无效，已跳过保存");
             return;
         }
+        String scope = "TIMETABLE:" + target.semesterId;
         Timetable merged;
-        if (target.action == QiangzhiSource.SyncTarget.Action.SAVE_ARCHIVE) {
-            // 历史学期：合并进归档里该学期的既有数据，不动当前学期。
-            Timetable existing = SemesterArchive.loadSemester(appContext, target.semesterId);
-            merged = TimetableStore.merge(
-                    existing != null ? existing : new Timetable(), result.timetable);
-            if (!SemesterArchive.saveSemester(appContext, merged, false)) {
-                fail("历史课表写入归档失败");
+        synchronized (COMMIT_LOCK) {
+            if (isStale() || isScopeSuperseded(scope)) {
+                finishSuperseded("丢弃过期课表同步响应 seq=" + requestSeq + " scope=" + scope);
                 return;
             }
-        } else {
-            Timetable currentActive = TimetableStore.load(appContext);
-            String currentActiveId = currentActive != null && currentActive.semester != null
-                    && currentActive.semester.id != null ? currentActive.semester.id : "";
-            // 后台自动检查不擅自切走用户手动停留的自建/历史学期，只静默更新目标归档
-            boolean keepActivePointer = backgroundMode
-                    && !currentActiveId.isEmpty()
-                    && !currentActiveId.equals(target.semesterId);
-            Timetable before = target.semesterId.equals(currentActiveId)
-                    ? currentActive : SemesterArchive.loadSemester(appContext, target.semesterId);
-            if (before == null) before = new Timetable();
+            updatedActiveTimetable = false;
+            if (target.action == QiangzhiSource.SyncTarget.Action.SAVE_ARCHIVE) {
+                // 历史学期：合并进归档里该学期的既有数据，不动当前学期及其同步时间。
+                Timetable existing = SemesterArchive.loadSemester(appContext, target.semesterId);
+                merged = TimetableStore.merge(
+                        existing != null ? existing : new Timetable(), result.timetable);
+                if (!SemesterArchive.saveSemester(appContext, merged, false)) {
+                    fail("历史课表写入归档失败");
+                    return;
+                }
+            } else {
+                Timetable currentActive = TimetableStore.load(appContext);
+                String currentActiveId = currentActive != null && currentActive.semester != null
+                        && currentActive.semester.id != null ? currentActive.semester.id : "";
+                // 后台自动检查不擅自切走用户手动停留的自建/历史学期，只静默更新目标归档
+                boolean keepActivePointer = backgroundMode
+                        && !currentActiveId.isEmpty()
+                        && !currentActiveId.equals(target.semesterId);
+                Timetable before = target.semesterId.equals(currentActiveId)
+                        ? currentActive : SemesterArchive.loadSemester(appContext, target.semesterId);
+                if (before == null) before = new Timetable();
 
-            int oldJwCount = countJwCourses(before);
-            int newJwCount = countJwCourses(result.timetable);
-            if (oldJwCount >= 2 && newJwCount > 0 && newJwCount * 2 <= oldJwCount
-                    && (backgroundMode || result.failedWeekExpr > 0 || !result.warnings.isEmpty())) {
-                DiagLog.log(appContext, "sync", "课表记录骤减(" + oldJwCount + "→" + newJwCount
-                        + ")且存在异常/后台模式，已保留原课表");
-                fail("返回的课表记录异常偏少，已保留原课表，请重试或手动核对");
-                return;
-            }
+                int oldJwCount = countJwCourses(before);
+                int newJwCount = countJwCourses(result.timetable);
+                boolean bgDropBlocked = backgroundMode && oldJwCount >= 2 && newJwCount < oldJwCount
+                        && (newJwCount * 3 <= oldJwCount * 2 || result.failedWeekExpr > 0 || !result.warnings.isEmpty());
+                boolean fgSevereDropBlocked = !backgroundMode && oldJwCount >= 3 && newJwCount > 0
+                        && newJwCount * 2 <= oldJwCount;
+                if (bgDropBlocked || fgSevereDropBlocked) {
+                    DiagLog.log(appContext, "sync", "课表记录异常减少(" + oldJwCount + "→" + newJwCount
+                            + ", bg=" + backgroundMode + ")，已保留原课表");
+                    fail("返回的课表记录异常偏少（" + oldJwCount + "→" + newJwCount + " 门），已保留原课表，请核对后重试");
+                    return;
+                }
 
-            merged = TimetableStore.merge(before, result.timetable);
-            lastTimetableDiff = SyncDiff.summarize(before, merged);
-            if (!SemesterArchive.saveSemester(appContext, merged, !keepActivePointer)) {
-                fail("课表写入本地失败");
-                return;
-            }
-            if (!keepActivePointer && notifyTimetableDiff) {
-                if (lastTimetableDiff != null && !lastTimetableDiff.isEmpty()) {
+                // 课程数减少前先保留最近一次完整课表快照，由 TimetableStore 统一管理生命周期（#140）
+                if (oldJwCount > 0 && newJwCount < oldJwCount) {
+                    TimetableStore.saveLastGoodSnapshot(appContext, before);
+                }
+
+                merged = TimetableStore.merge(before, result.timetable);
+                lastTimetableDiff = SyncDiff.summarize(before, merged);
+                if (!SemesterArchive.saveSemester(appContext, merged, !keepActivePointer)) {
+                    fail("课表写入本地失败");
+                    return;
+                }
+                updatedActiveTimetable = !keepActivePointer;
+                // 独立判断是否发送调课通知：即使当前正在浏览历史学期（keepActivePointer=true），
+                // 后台更新了本学期归档并检测到变动，也必须发送调课通知，不能永久漏发（#143）。
+                if (notifyTimetableDiff && lastTimetableDiff != null && !lastTimetableDiff.isEmpty()) {
                     Notify.scheduleChanged(appContext, lastTimetableDiff);
                 }
-                CalendarSyncManager.syncIfEnabledAsync(appContext);
-                ClassReminder.reschedule(appContext);
-                ClassWidget.updateAll(appContext);
+                if (updatedActiveTimetable && notifyTimetableDiff) {
+                    CalendarSyncManager.syncIfEnabledAsync(appContext);
+                    ClassReminder.reschedule(appContext);
+                    ClassWidget.updateAll(appContext);
+                }
             }
+            LAST_COMMITTED_SEQ.put(scope, requestSeq);
+            markSessionValidLocked();
         }
         SemesterArchive.unifyColors(appContext);
-        Prefs.setLastSyncTime(appContext, now());
+        long nowTs = System.currentTimeMillis();
+        Prefs.setSemesterSyncedAt(appContext, target.semesterId, nowTs);
+        if (updatedActiveTimetable) {
+            Prefs.setLastSyncTime(appContext, now());
+        }
         dlog("Timetable saved: " + merged.courses.size()
-                + " courses (" + result.rawRecords + " records)");
+                + " courses (" + result.rawRecords + " records, activeUpdated=" + updatedActiveTimetable + ")");
         Prefs.setPortalSession(appContext, true);
         finishSuccess(merged.courses.size());
     }
@@ -561,6 +654,9 @@ public final class CampusSyncClient {
                 case NO_PERMISSION:
                     fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步", false);
                     return;
+                case PARTIAL:
+                    fail("成绩记录异常或超出上限，已保留上次完整成绩，请稍后重试", false);
+                    return;
                 default:
                     handler.removeCallbacks(timeout);
                     handler.postDelayed(timeout, DATA_TIMEOUT_MS);
@@ -588,7 +684,13 @@ public final class CampusSyncClient {
                 captureParseSnapshotThenFail("没找到成绩表，可能需要重新登录教务系统", true, html);
                 return;
             }
-            Grades parsed = QiangzhiGrades.parseHtml(html);
+            QiangzhiGrades.ParseResult pr = QiangzhiGrades.parseHtmlDetailed(html);
+            if (pr.truncated) {
+                dlog("GRADE_TRUNCATED: >" + QiangzhiGrades.MAX_ROWS);
+                fail("成绩记录超出单次解析上限（" + QiangzhiGrades.MAX_ROWS + " 条），已保留上次完整成绩", false);
+                return;
+            }
+            Grades parsed = pr.grades;
             dlog("GRADE_ROWS(qiangzhi): " + html.length() + " chars, courses="
                     + parsed.totalCourseCount() + ", semesters=" + parsed.semesters.size());
             if (parsed.totalCourseCount() <= 0) {
@@ -610,36 +712,61 @@ public final class CampusSyncClient {
     }
 
     private void saveGrades(Grades parsed) {
-        if (isStale()) { cancel(); return; }
-        // 教务成绩是全量权威数据。先算出增量差异，必须等写盘成功后再更新未读键与发通知。
-        parsed.updatedAt = new SimpleDateFormat(
-                "yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date());
-        parsed.recomputeAll();
-        boolean wasDemo = Prefs.isGradesDemo(appContext);
-        java.util.List<Grades.CourseGrade> fresh = java.util.Collections.emptyList();
-        java.util.List<String> newKeys = java.util.Collections.emptyList();
-        try {
-            if (!wasDemo) {
-                Grades before = GradesStore.load(appContext);
-                fresh = com.ecut.campus.data.GradeDiff.newGrades(before, parsed);
+        if (isStale()) { finishSuperseded("丢弃过期成绩同步响应（epoch/凭据已变更） seq=" + requestSeq); return; }
+        String scope = "GRADES";
+        synchronized (COMMIT_LOCK) {
+            if (isStale() || isScopeSuperseded(scope)) {
+                finishSuperseded("丢弃过期成绩同步响应 seq=" + requestSeq);
+                return;
+            }
+            // 教务成绩是全量权威数据。先算出增量差异，必须等写盘成功后再更新未读键与发通知。
+            parsed.updatedAt = new SimpleDateFormat(
+                    "yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date());
+            parsed.recomputeAll();
+            boolean wasDemo = Prefs.isGradesDemo(appContext);
+            java.util.List<Grades.CourseGrade> fresh = java.util.Collections.emptyList();
+            java.util.List<String> newKeys = java.util.Collections.emptyList();
+            try {
+                if (!wasDemo) {
+                    Grades before = GradesStore.load(appContext);
+                    fresh = com.ecut.campus.data.GradeDiff.newGrades(before, parsed);
+                    if (!fresh.isEmpty()) {
+                        newKeys = com.ecut.campus.data.GradeDiff.newKeys(before, parsed);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "grade diff failed", e);
+            }
+            if (!GradesStore.save(appContext, parsed)) {
+                fail("成绩写入本地失败");
+                return;
+            }
+            LAST_COMMITTED_SEQ.put(scope, requestSeq);
+            markSessionValidLocked();
+            if (wasDemo) {
+                Prefs.setNewGradeKeys(appContext, java.util.Collections.emptySet());
+                Notify.cancelNewGrades(appContext);
+            } else {
+                // 先迁移旧版未读键（M1 / sem|M1 → sem|M1|examType），再清除真正被教务撤回的无效键（#130）
+                java.util.Set<String> oldKeys = Prefs.newGradeKeys(appContext);
+                java.util.Set<String> migrated = com.ecut.campus.data.GradeDiff.migrateAndPruneUnreadKeys(oldKeys, parsed);
+                boolean changed = !migrated.equals(oldKeys);
                 if (!fresh.isEmpty()) {
-                    newKeys = com.ecut.campus.data.GradeDiff.newKeys(before, parsed);
+                    migrated.addAll(newKeys);
+                    Prefs.setNewGradeKeys(appContext, migrated);
+                    Notify.newGrades(appContext, fresh);
+                } else if (changed) {
+                    Prefs.setNewGradeKeys(appContext, migrated);
+                    if (migrated.isEmpty()) {
+                        Notify.cancelNewGrades(appContext);
+                    } else if (migrated.size() < oldKeys.size()) {
+                        // 部分成绩被撤回但仍有其他未读成绩：静默更新通知内容，不取消剩余未读提醒（#148）
+                        java.util.List<Grades.CourseGrade> remaining =
+                                com.ecut.campus.data.GradeDiff.coursesForKeys(parsed, migrated);
+                        Notify.updateUnreadGradesSilently(appContext, remaining);
+                    }
                 }
             }
-        } catch (Exception e) {
-            Log.w(TAG, "grade diff failed", e);
-        }
-        if (!GradesStore.save(appContext, parsed)) {
-            fail("成绩写入本地失败");
-            return;
-        }
-        if (wasDemo) {
-            Prefs.setNewGradeKeys(appContext, java.util.Collections.emptySet());
-        } else if (!fresh.isEmpty()) {
-            java.util.Set<String> keys = Prefs.newGradeKeys(appContext);
-            keys.addAll(newKeys);
-            Prefs.setNewGradeKeys(appContext, keys);
-            Notify.newGrades(appContext, fresh);
         }
         Prefs.setGradesDemo(appContext, false);
         Prefs.setLastSyncTime(appContext, now());
@@ -651,6 +778,9 @@ public final class CampusSyncClient {
 
     private void finishSuccess(int count) {
         if (finished) return;
+        synchronized (COMMIT_LOCK) {
+            markSessionValidLocked();
+        }
         if (sdjtu != null) sdjtu.success();
         finished = true;
         Prefs.setSessionExpired(appContext, false);
@@ -658,7 +788,9 @@ public final class CampusSyncClient {
         timing.mark("data", nowMs);
         DiagLog.log(appContext, "sync", kind.label + " 成功: " + count
                 + " · " + timing.formatSummary(nowMs));
-        if (kind == Kind.TIMETABLE) Prefs.setTimetableSyncedAt(appContext, System.currentTimeMillis());
+        if (kind == Kind.TIMETABLE && updatedActiveTimetable) {
+            Prefs.setTimetableSyncedAt(appContext, System.currentTimeMillis());
+        }
         if (kind == Kind.GRADES) Prefs.setGradesSyncedAt(appContext, System.currentTimeMillis());
         cleanup();
         callback.onSuccess(count);
@@ -696,6 +828,11 @@ public final class CampusSyncClient {
 
     private void fail(String message, boolean loginRequired) {
         if (finished) return;
+        // 若更晚的同步已成功刷新会话，或凭据/数据代次已变更，绝不允许旧失败请求污染登录状态或弹重登引导（#142）
+        if (isSessionSuperseded() || isStale()) {
+            finishSuperseded("忽略已被更新请求取代的失败响应 seq=" + requestSeq + " msg=" + message);
+            return;
+        }
         finished = true;
         Log.w(TAG, kind.label + " failed: " + message);
         DiagLog.log(appContext, "sync", kind.label + " 失败: " + message
@@ -732,6 +869,15 @@ public final class CampusSyncClient {
         if (finished) return;
         finished = true;
         cleanup();
+    }
+
+    /** 请求已被更新的同步替代或本地已重置：释放资源并通知调用方解除加载态（#131）。 */
+    private void finishSuperseded(String reason) {
+        if (finished) return;
+        finished = true;
+        dlog(reason);
+        cleanup();
+        handler.post(callback::onSuperseded);
     }
 
     private static String now() {

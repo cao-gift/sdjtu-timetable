@@ -822,12 +822,12 @@
 
                     <TextView
                         style="@style/G.RowTitle"
-                        android:text="添加桌面组件" />
+                        android:text="桌面小组件中心" />
 
                     <TextView
                         android:id="@+id/tv_widget_pin_sub"
                         style="@style/G.RowSub"
-                        android:text="今日课程 · 2×2 倒计时 · 4×1 进度条" />
+                        android:text="8 款小组件实时预览 · 6 种外观 · 独立配置" />
                 </LinearLayout>
 
                 <TextView

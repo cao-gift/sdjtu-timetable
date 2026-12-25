@@ -168,7 +168,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     syncedAt = now;
                     message = "";
                     ExamReminder.reschedule(SdjtuExamActivity.this);
-                    CalendarSyncManager.syncIfEnabledAsync(getApplicationContext());
+                    CalendarSyncManager.syncExamsIfEnabledAsync(getApplicationContext());
                     ClassWidget.updateAll(getApplicationContext());
                     GaugeNotice.show(SdjtuExamActivity.this, count > 0 ? "考试安排已更新：" + count + " 场" : "考试安排同步完毕：本学期暂无考试");
                 } else message = "已取得本次考试安排，保存到手机失败。";

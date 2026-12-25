@@ -17,22 +17,51 @@ public final class WidgetExam {
         public final String detail;
         public final String secondary;
         public final boolean urgent;
+        public final int totalUpcoming;
+        public final int currentIndex;
+        public final boolean finishedAll;
 
         public Snapshot(String badge, String readout, String title, String detail,
                         String secondary, boolean urgent) {
+            this(badge, readout, title, detail, secondary, urgent, 0, 0, false);
+        }
+
+        public Snapshot(String badge, String readout, String title, String detail,
+                        String secondary, boolean urgent, int totalUpcoming, int currentIndex,
+                        boolean finishedAll) {
             this.badge = badge == null ? "" : badge;
             this.readout = readout == null ? "" : readout;
             this.title = title == null ? "" : title;
             this.detail = detail == null ? "" : detail;
             this.secondary = secondary == null ? "" : secondary;
             this.urgent = urgent;
+            this.totalUpcoming = Math.max(0, totalUpcoming);
+            this.currentIndex = Math.max(0, currentIndex);
+            this.finishedAll = finishedAll;
         }
     }
 
     public static Snapshot build(List<ExamCountdown.Entry> entries, long nowMs) {
+        return build(entries, nowMs, 0L, 0, false);
+    }
+
+    /** 区分「尚未同步考试」与「已同步但本学期暂无考试（0 场）」。 */
+    public static Snapshot build(List<ExamCountdown.Entry> entries, long nowMs, long syncedAtMs) {
+        return build(entries, nowMs, syncedAtMs, 0, false);
+    }
+
+    /**
+     * 升级版：支持多场考试切换（selectedIndex 越界自动取模）、座位号隐藏、剩余考试数量与全部考完状态。
+     */
+    public static Snapshot build(List<ExamCountdown.Entry> entries, long nowMs, long syncedAtMs,
+                                 int selectedIndex, boolean hideSeat) {
         if (entries == null || entries.isEmpty()) {
+            if (syncedAtMs > 0L) {
+                return new Snapshot("EXAM · 考试倒计时", "0 场", "本学期暂无考试",
+                        SyncTimeFormat.formatLabel(syncedAtMs, nowMs), "", false, 0, 0, false);
+            }
             return new Snapshot("EXAM · 考试倒计时", "暂无", "未同步考试安排",
-                    "点击打开考试页同步", "", false);
+                    "点击打开考试页同步", "", false, 0, 0, false);
         }
         List<ExamCountdown.Entry> sorted = ExamCountdown.sortTimeline(entries, nowMs);
         List<ExamCountdown.Entry> upcoming = new ArrayList<>();
@@ -42,44 +71,50 @@ public final class WidgetExam {
             }
         }
         if (upcoming.isEmpty()) {
-            // 检查是否还有待公布的考试
             for (ExamCountdown.Entry e : sorted) {
                 if (e != null && !e.hasDate()) {
                     return new Snapshot("EXAM · 考试倒计时", "待公布", e.name,
-                            "考试时间尚未公布 · 点击刷新", "", false);
+                            "考试时间尚未公布 · 点击刷新", "", false, 0, 0, false);
                 }
             }
-            return new Snapshot("EXAM · 考试倒计时", "已考完", "本学期考试已结束",
-                    "共 " + sorted.size() + " 场考试 · 辛苦了", "", false);
+            return new Snapshot("EXAM · 考试已结束", "已考完", "本学期考试已全部结束",
+                    "共 " + sorted.size() + " 场考试 · 辛苦了", "", false, 0, 0, true);
         }
 
-        ExamCountdown.Entry first = upcoming.get(0);
-        String badge = upcoming.size() > 1
-                ? "EXAM · 还有 " + upcoming.size() + " 场"
-                : "EXAM · 最近考试";
-        String cd = ExamCountdown.countdownLabel(first, nowMs);
+        int n = upcoming.size();
+        int idx = ((selectedIndex % n) + n) % n;
+        ExamCountdown.Entry cur = upcoming.get(idx);
+        String badge;
+        if (n <= 1) {
+            badge = "EXAM · 最近考试";
+        } else if (idx == 0) {
+            badge = "EXAM · 还有 " + n + " 场";
+        } else {
+            badge = "EXAM · 第 " + (idx + 1) + "/" + n + " 场";
+        }
+        String cd = ExamCountdown.countdownLabel(cur, nowMs);
         String readout = compactReadout(cd);
         boolean urgent = "进行中".equals(cd) || "今天".equals(cd) || "明天".equals(cd)
                 || cd.contains("分") || cd.contains("小时")
-                || (first.startMillis - nowMs <= 3L * ExamCountdown.ONE_DAY_MS);
+                || (cur.startMillis - nowMs <= 3L * ExamCountdown.ONE_DAY_MS);
 
         StringBuilder det = new StringBuilder();
-        if (!first.timeRaw.isEmpty()) det.append(shortTime(first));
-        if (!first.room.isEmpty()) {
+        if (!cur.timeRaw.isEmpty()) det.append(shortTime(cur));
+        if (!cur.room.isEmpty()) {
             if (det.length() > 0) det.append(" · ");
-            det.append(first.room);
+            det.append(cur.room);
         }
-        if (!first.seat.isEmpty()) {
+        if (!hideSeat && !cur.seat.isEmpty()) {
             if (det.length() > 0) det.append(" · ");
-            det.append("座").append(first.seat);
+            det.append("座").append(cur.seat);
         }
 
         String secondary = "";
-        if (upcoming.size() >= 2) {
-            ExamCountdown.Entry next2 = upcoming.get(1);
+        if (n >= 2) {
+            ExamCountdown.Entry next2 = upcoming.get((idx + 1) % n);
             secondary = "下场：" + next2.name + "（" + ExamCountdown.countdownLabel(next2, nowMs) + "）";
         }
-        return new Snapshot(badge, readout, first.name, det.toString(), secondary, urgent);
+        return new Snapshot(badge, readout, cur.name, det.toString(), secondary, urgent, n, idx, false);
     }
 
     private static String compactReadout(String cd) {

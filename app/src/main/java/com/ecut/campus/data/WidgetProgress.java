@@ -29,6 +29,14 @@ public final class WidgetProgress {
         public int countdownMin = -1;
         public int completedCount = 0;
         public int totalCount = 0;
+        /** 今日剩余未结束课程数量。 */
+        public int remainingCount = 0;
+        /** 今日最后一节课结束时间（如 "17:45"），无课时为空。 */
+        public String dayEndTime = "";
+        /** 距离出发提示（如 "建议 10:05 出发" / "该出发了"），非即将上课时为空。 */
+        public String departHint = "";
+        /** 换教室/跨教学楼提示（如 "需换楼" / "换教室"），相同时为空。 */
+        public String roomChangeHint = "";
     }
 
     private WidgetProgress() {}
@@ -53,8 +61,44 @@ public final class WidgetProgress {
                                  String ymd,
                                  String startDate,
                                  Holidays.BreakInfo holidayBreak) {
+        return buildEnhanced(today, tomorrow, nowMin, examHint, todoHint,
+                semesterState, ymd, startDate, holidayBreak, 10);
+    }
+
+    /**
+     * 升级版计算模型：补充剩余课时、今日结束时间、距离出发时间与跨教学楼提示。
+     */
+    public static Snapshot buildEnhanced(List<DayPlan.Item> today,
+                                         List<DayPlan.Item> tomorrow,
+                                         int nowMin,
+                                         String examHint,
+                                         String todoHint,
+                                         int semesterState,
+                                         String ymd,
+                                         String startDate,
+                                         Holidays.BreakInfo holidayBreak,
+                                         int remindLeadMin) {
         Snapshot s = new Snapshot();
         String safeTodo = todoHint == null ? "" : todoHint.trim();
+
+        if (semesterState == WidgetDay.NO_TIMETABLE) {
+            s.mode = MODE_EMPTY;
+            s.badge = "TIMETABLE · 尚未导入";
+            s.title = "点击导入课表";
+            s.detail = "打开驴驴课表同步教务或添加课程";
+            s.primaryReadout = "—";
+            s.ratioLabel = "0/0";
+            return s;
+        }
+        if (semesterState == WidgetDay.NO_START) {
+            s.mode = MODE_EMPTY;
+            s.badge = "SETUP · 开学日期";
+            s.title = "点击设置开学日期";
+            s.detail = "校准第 1 周周一后即可显示今日课表";
+            s.primaryReadout = "—";
+            s.ratioLabel = "0/0";
+            return s;
+        }
 
         if (semesterState == WidgetDay.BEFORE && Dates.valid(startDate) && Dates.valid(ymd)) {
             int days = (int) Math.max(1L, Dates.epochDay(startDate) - Dates.epochDay(ymd));
@@ -91,12 +135,16 @@ public final class WidgetProgress {
         s.totalCount = total;
 
         int done = 0;
+        int latestEnd = -1;
+        DayPlan.Item prevDone = null;
         DayPlan.Item live = null;
         DayPlan.Item next = null;
         if (today != null) {
             for (DayPlan.Item it : today) {
+                if (it.endMin > latestEnd) latestEnd = it.endMin;
                 if (it.endMin <= nowMin) {
                     done++;
+                    prevDone = it;
                 } else if (it.startMin <= nowMin) {
                     if (live == null) live = it;
                 } else {
@@ -105,13 +153,23 @@ public final class WidgetProgress {
             }
         }
         s.completedCount = done;
+        s.remainingCount = Math.max(0, total - done);
+        if (latestEnd > 0) {
+            s.dayEndTime = Timetable.Session.formatHm(latestEnd);
+        }
 
         if (live != null) {
             s.mode = MODE_LIVE;
-            s.badge = "NOW · 正在上课";
+            s.badge = "NOW · 下课倒计时";
             s.title = live.name;
             String endHm = Timetable.Session.formatHm(live.endMin);
-            s.detail = live.location.isEmpty() ? endHm + " 下课" : live.location + " · " + endHm + " 下课";
+            String chg = next != null ? WidgetStyle.roomChangeHint(live.location, next.location) : "";
+            s.roomChangeHint = chg;
+            StringBuilder det = new StringBuilder();
+            if (!live.location.isEmpty()) det.append(live.location).append(" · ");
+            det.append(endHm).append(" 下课");
+            if (!chg.isEmpty()) det.append(" · 下节").append(chg);
+            s.detail = det.toString();
             int rem = Math.max(1, live.endMin - nowMin);
             s.primaryReadout = rem + "分";
             s.countdownMin = live.endMin;
@@ -128,7 +186,15 @@ public final class WidgetProgress {
             s.badge = "NEXT · 下一节";
             s.title = next.name;
             String startHm = Timetable.Session.formatHm(next.startMin);
-            s.detail = next.location.isEmpty() ? startHm + " 上课" : startHm + " · " + next.location;
+            String chg = prevDone != null ? WidgetStyle.roomChangeHint(prevDone.location, next.location) : "";
+            s.roomChangeHint = chg;
+            s.departHint = WidgetSmartCard.buildDepartHint(next.startMin, nowMin, remindLeadMin);
+            StringBuilder det = new StringBuilder();
+            det.append(startHm);
+            if (!next.location.isEmpty()) det.append(" · ").append(next.location);
+            if (!chg.isEmpty()) det.append(" · ").append(chg);
+            if (!s.departHint.isEmpty()) det.append(" · ").append(s.departHint);
+            s.detail = det.toString();
             int diff = next.startMin - nowMin;
             if (diff <= 180) {
                 s.countdownMin = next.startMin;

@@ -140,29 +140,37 @@ public final class AppBackup {
      */
     public static void validateBeforeRestore(JSONObject root) throws JSONException {
         if (root == null) throw new JSONException("备份内容为空");
-        if (root.has("timetableArchive") && !root.isNull("timetableArchive")) {
+        if (root.has("timetableArchive")) {
+            if (root.isNull("timetableArchive")) throw new JSONException("课表归档字段为空或损坏");
             JSONObject arch = root.optJSONObject("timetableArchive");
             if (arch == null) throw new JSONException("课表归档格式损坏");
             validateArchiveObject(arch);
         }
-        if (root.has("schedule") && !root.isNull("schedule")) {
+        if (root.has("schedule")) {
+            if (root.isNull("schedule")) throw new JSONException("上课时间配置字段为空或损坏");
             JSONObject sched = root.optJSONObject("schedule");
             if (sched == null) throw new JSONException("上课时间配置格式损坏");
-            ScheduleSettings parsed = ScheduleSettings.fromJson(sched.toString());
+            ScheduleSettings parsed = ScheduleSettings.fromJsonStrict(sched);
             if (parsed == null || parsed.sectionCount() <= 0) {
                 throw new JSONException("上课时间节次配置无效");
             }
         }
-        if (root.has("todos") && !root.isNull("todos")) {
+        if (root.has("todos")) {
+            if (root.isNull("todos")) throw new JSONException("作业待办字段为空或损坏");
             JSONObject todos = root.optJSONObject("todos");
             if (todos == null) throw new JSONException("作业待办格式损坏");
-            if (todos.has("items") && !todos.isNull("items")) {
-                JSONArray items = todos.optJSONArray("items");
-                if (items == null) throw new JSONException("作业待办列表不是数组");
-                for (int i = 0; i < items.length(); i++) {
-                    if (items.optJSONObject(i) == null) {
-                        throw new JSONException("第 " + (i + 1) + " 条作业待办格式无效");
-                    }
+            if (!todos.has("items") || todos.isNull("items")) {
+                throw new JSONException("作业待办缺少有效的 items 列表");
+            }
+            JSONArray items = todos.optJSONArray("items");
+            if (items == null) throw new JSONException("作业待办列表不是数组");
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) {
+                    throw new JSONException("第 " + (i + 1) + " 条作业待办格式无效");
+                }
+                if (item.optString("title", "").trim().isEmpty()) {
+                    throw new JSONException("第 " + (i + 1) + " 条作业待办缺少标题，拒绝静默覆盖");
                 }
             }
             CourseTodo.fromJson(todos);
@@ -172,27 +180,65 @@ public final class AppBackup {
         }
     }
 
-    /** 校验多学期课表归档对象：若存在 timetables，每一份学期必须可被 Timetable.fromJson 读取且 activeId 有效。 */
-    public static void validateArchiveObject(JSONObject arch) throws JSONException {
-        if (arch == null) throw new JSONException("课表归档为空");
-        if (arch.has("timetables") && !arch.isNull("timetables")) {
-            JSONArray tts = arch.optJSONArray("timetables");
-            if (tts == null) throw new JSONException("课表学期列表不是数组");
-            Set<String> ids = new LinkedHashSet<>();
-            for (int i = 0; i < tts.length(); i++) {
-                JSONObject item = tts.optJSONObject(i);
-                if (item == null) throw new JSONException("第 " + (i + 1) + " 份学期课表格式无效");
-                Timetable parsed = Timetable.fromJson(item);
-                if (parsed.semester != null && parsed.semester.id != null && !parsed.semester.id.isEmpty()) {
-                    ids.add(parsed.semester.id);
-                }
+    /** 校验完整备份包（除 JSON 结构外，ZIP 备份还会核对全部被引用的作业附图是否真实存在）。 */
+    public static void validateBundleBeforeRestore(Bundle bundle) throws JSONException {
+        if (bundle == null || bundle.json == null) throw new JSONException("备份内容为空");
+        validateBeforeRestore(bundle.json);
+        if (bundle.zipArchive && bundle.json.has("todos") && !bundle.json.isNull("todos")) {
+            Set<String> refs = referencedPhotoNames(bundle.json.optJSONObject("todos"));
+            List<String> missing = new ArrayList<>();
+            for (String ref : refs) {
+                byte[] data = bundle.todoPhotos.get(ref);
+                if (data == null || data.length == 0) missing.add(ref);
             }
-            String active = arch.optString("active", "").trim();
-            if (active.isEmpty()) active = arch.optString("activeSemesterId", "").trim();
-            if (!active.isEmpty() && tts.length() > 0 && !ids.contains(active)) {
-                throw new JSONException("课表归档中找不到活动学期 " + active);
+            if (!missing.isEmpty()) {
+                throw new JSONException("备份压缩包缺少 " + missing.size() + " 张被引用的作业附图（如 " + missing.get(0) + "）");
             }
         }
+    }
+
+    /** 校验多学期课表归档对象：每一份学期必须严格可读、学期 ID 唯一且 activeId 有效。 */
+    public static void validateArchiveObject(JSONObject arch) throws JSONException {
+        if (arch == null) throw new JSONException("课表归档为空");
+        if (!arch.has("timetables") || arch.isNull("timetables")) {
+            throw new JSONException("课表归档缺少 timetables 列表");
+        }
+        JSONArray tts = arch.optJSONArray("timetables");
+        if (tts == null) throw new JSONException("课表学期列表不是数组");
+        Set<String> ids = new LinkedHashSet<>();
+        for (int i = 0; i < tts.length(); i++) {
+            JSONObject item = tts.optJSONObject(i);
+            if (item == null) throw new JSONException("第 " + (i + 1) + " 份学期课表格式无效");
+            Timetable parsed = Timetable.fromJsonStrict(item);
+            String semId = (parsed.semester != null && parsed.semester.id != null)
+                    ? parsed.semester.id.trim() : "";
+            if (semId.isEmpty() && tts.length() > 1) {
+                throw new JSONException("课表归档第 " + (i + 1) + " 份学期缺少学期 ID");
+            }
+            if (!semId.isEmpty() && !ids.add(semId)) {
+                throw new JSONException("课表归档存在重复的学期 ID：" + semId);
+            }
+        }
+        String active = arch.optString("active", "").trim();
+        if (active.isEmpty()) active = arch.optString("activeSemesterId", "").trim();
+        if (!active.isEmpty() && tts.length() > 0 && !ids.contains(active)) {
+            throw new JSONException("课表归档中找不到活动学期 " + active);
+        }
+    }
+
+    /** 生成精确到毫秒且不覆盖已有文件的唯一备份文件名。 */
+    public static String uniqueBackupFileName(File dir, long nowMs) {
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US)
+                .format(new java.util.Date(nowMs));
+        String base = "lvlv_backup_" + stamp;
+        if (dir == null) return base + ".zip";
+        File candidate = new File(dir, base + ".zip");
+        int seq = 1;
+        while (candidate.exists()) {
+            candidate = new File(dir, base + "_" + seq + ".zip");
+            seq++;
+        }
+        return candidate.getName();
     }
 
     /** 提取 todos JSON 中所有合法被引用的作业附图文件名（自动去重并过滤路径穿越字符）。 */
@@ -341,14 +387,19 @@ public final class AppBackup {
             int[] sc = countSemestersAndCourses(arch);
             String locStr = loc.semesters + " 学期 · " + loc.courses + " 门";
             String bakStr = sc[0] + " 学期 · " + sc[1] + " 门";
-            rows.add(new CompareRow("课表", locStr, bakStr, ""));
+            String archNote = sc[1] < loc.courses
+                    ? ("恢复后将减少 " + (loc.courses - sc[1]) + " 门课程") : "";
+            rows.add(new CompareRow("课表", locStr, bakStr, archNote));
         }
 
         JSONObject todos = root.optJSONObject("todos");
         if (todos != null) {
             JSONArray arr = todos.optJSONArray("items");
             int bakTodos = arr == null ? 0 : arr.length();
-            rows.add(new CompareRow("作业待办", loc.todos + " 条", bakTodos + " 条", ""));
+            String todoNote = (bakTodos == 0 && loc.todos > 0)
+                    ? ("备份待办为空，恢复将清空本机现有的 " + loc.todos + " 条待办")
+                    : (bakTodos < loc.todos ? ("恢复后将减少 " + (loc.todos - bakTodos) + " 条待办") : "");
+            rows.add(new CompareRow("作业待办", loc.todos + " 条", bakTodos + " 条", todoNote));
 
             Set<String> refPhotos = referencedPhotoNames(todos);
             int bakPhotos = backup.todoPhotos.size();

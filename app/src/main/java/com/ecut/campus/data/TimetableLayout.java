@@ -22,13 +22,55 @@ public final class TimetableLayout {
         public final Timetable.Course course;
         public final Timetable.Session displaySession;
         public final Timetable.Session primarySession;
+        public final List<Timetable.Session> mergedSessions;
 
         public DisplayBlock(Timetable.Course course, Timetable.Session displaySession,
                             Timetable.Session primarySession) {
+            this(course, displaySession, primarySession,
+                    primarySession == null ? new ArrayList<>() : java.util.Collections.singletonList(primarySession));
+        }
+
+        public DisplayBlock(Timetable.Course course, Timetable.Session displaySession,
+                            Timetable.Session primarySession, List<Timetable.Session> mergedSessions) {
             this.course = course;
             this.displaySession = displaySession;
             this.primarySession = primarySession;
+            this.mergedSessions = mergedSessions == null ? new ArrayList<>() : new ArrayList<>(mergedSessions);
         }
+    }
+
+    /** 构造与课表渲染、详情一致的无障碍读屏描述（正确反映自定义时间与分周教师）。 */
+    public static String describeBlockForAccessibility(Timetable.Course course, Timetable.Session session,
+                                                       int currentWeek, String label,
+                                                       boolean active, int clusterSize) {
+        if (course == null || session == null) return "课程";
+        StringBuilder sb = new StringBuilder();
+        if (label != null && !label.isEmpty()) sb.append(label).append("，");
+        sb.append(course.name == null ? "" : course.name);
+        if (session.dayOfWeek >= 1 && session.dayOfWeek <= 7) {
+            sb.append("，").append(Dates.cnDay(session.dayOfWeek));
+        }
+        if (session.hasCustomTime()) {
+            sb.append("，").append(session.timeStart).append("至").append(session.timeEnd);
+        } else if (session.startSection > 0) {
+            sb.append("，第").append(session.startSection);
+            if (session.endSection > session.startSection) {
+                sb.append("至").append(session.endSection);
+            }
+            sb.append("节");
+        }
+        if (session.location != null && !session.location.isEmpty()) {
+            sb.append("，").append(session.location);
+        }
+        String effTeacher = session.teacherFor(currentWeek, course.teacher).trim();
+        if (!effTeacher.isEmpty()) {
+            sb.append("，授课教师").append(effTeacher);
+        }
+        if (clusterSize > 1) {
+            sb.append("，时间冲突共 ").append(clusterSize).append(" 项");
+        }
+        if (!active) sb.append("，非本周课程");
+        return sb.length() == 0 ? "课程" : sb.toString();
     }
 
     /**
@@ -67,8 +109,10 @@ public final class TimetableLayout {
                 out.add(item);
             } else {
                 Timetable.Session merged = copySessionForDisplay(target.displaySession, cur.endSection);
+                List<Timetable.Session> allSrc = new ArrayList<>(target.mergedSessions);
+                allSrc.addAll(item.mergedSessions);
                 int idx = out.indexOf(target);
-                out.set(idx, new DisplayBlock(target.course, merged, target.primarySession));
+                out.set(idx, new DisplayBlock(target.course, merged, target.primarySession, allSrc));
             }
         }
         return out;
@@ -111,9 +155,74 @@ public final class TimetableLayout {
         return schedule == null ? ScheduleSettings.DEFAULT_SECTION_COUNT : schedule.sectionCount();
     }
 
+    /** 计算时段真实分钟区间 [startMin, endMin]（供精确冲突判定与拖拽占用检查，不引入视觉最小高度膨胀）。 */
+    public static int[] actualMinutes(Timetable.Session s, ScheduleSettings schedule) {
+        if (s == null) return new int[]{0, 0};
+        if (s.hasCustomTime()) {
+            int a = Timetable.Session.minutesOf(s.timeStart);
+            int b = Timetable.Session.minutesOf(s.timeEnd);
+            if (a >= 0 && b > a) return new int[]{a, b};
+        }
+        ScheduleSettings sched = schedule == null ? ScheduleSettings.createDefault() : schedule;
+        int total = sched.sectionCount();
+        int st = Math.max(1, Math.min(total, s.startSection));
+        int en = Math.max(st, Math.min(total, s.endSection));
+        return new int[]{sched.startMinutes(st), sched.endMinutes(en)};
+    }
+
+    /** 两个时段在真实时间上是否存在严格交集（结束等于下一门开始不构成冲突）。 */
+    public static boolean timesOverlap(Timetable.Session a, Timetable.Session b, ScheduleSettings schedule) {
+        int[] ma = actualMinutes(a, schedule);
+        int[] mb = actualMinutes(b, schedule);
+        return ma[0] < mb[1] && mb[0] < ma[1];
+    }
+
+    /** 判断自定义时间课程是否完全落在作息表有效节次之外（早于首节、纯午晚休间或晚于末节）。 */
+    public static boolean isCustomOutsideSchedule(Timetable.Session s, ScheduleSettings schedule) {
+        if (s == null || !s.hasCustomTime()) return false;
+        ScheduleSettings sched = schedule == null ? ScheduleSettings.createDefault() : schedule;
+        int total = sched.sectionCount();
+        int a = Timetable.Session.minutesOf(s.timeStart);
+        int b = Timetable.Session.minutesOf(s.timeEnd);
+        if (a < 0 || b <= a) return false;
+        for (int sec = 1; sec <= total; sec++) {
+            if (sched.endMinutes(sec) > a && sched.startMinutes(sec) < b) return false;
+        }
+        return true;
+    }
+
+    /** 判断某天第 sec 节是否被任意有效课程（含仅占局部时间的短自定义课）占用。 */
+    public static boolean isSectionOccupied(int day, int sec, List<Timetable.Session> activeSessions,
+                                            ScheduleSettings schedule) {
+        if (activeSessions == null || activeSessions.isEmpty()) return false;
+        ScheduleSettings sched = schedule == null ? ScheduleSettings.createDefault() : schedule;
+        int clamped = Math.max(1, Math.min(sched.sectionCount(), sec));
+        int sStart = sched.startMinutes(clamped);
+        int sEnd = sched.endMinutes(clamped);
+        for (Timetable.Session s : activeSessions) {
+            if (s == null || s.dayOfWeek != day) continue;
+            int[] m = actualMinutes(s, sched);
+            if (m[0] < sEnd && m[1] > sStart) return true;
+        }
+        return false;
+    }
+
+    /** 真实未膨胀的网格位置 [startPos, endPos]（单位：节）。 */
+    public static float[] rawPosition(Timetable.Session s, ScheduleSettings schedule) {
+        int total = totalSections(schedule);
+        if (s.hasCustomTime()) {
+            float a = minutesToPos(Timetable.Session.minutesOf(s.timeStart), schedule);
+            float b = minutesToPos(Timetable.Session.minutesOf(s.timeEnd), schedule);
+            return new float[]{a, b};
+        }
+        int st = Math.max(1, Math.min(total, s.startSection));
+        int en = Math.max(st, Math.min(total, s.endSection));
+        return new float[]{st - 1, en};
+    }
+
     /**
-     * 时段在网格里的起止位置，单位「节」（第 1 节顶部为 0）。
-     * 普通课按真实节次；自定义时间按作息表换算。
+     * 时段在网格里的视觉起止位置，单位「节」（第 1 节顶部为 0）。
+     * 普通课按真实节次；自定义时间按作息表换算并保证最小可读高度。
      */
     public static float[] position(Timetable.Session s, ScheduleSettings schedule) {
         int total = totalSections(schedule);
@@ -126,6 +235,101 @@ public final class TimetableLayout {
         int st = Math.max(1, Math.min(total, s.startSection));
         int en = Math.max(st, Math.min(total, s.endSection));
         return new float[]{st - 1, en};
+    }
+
+    /**
+     * 计算考试在课表网格中的对齐起止位置（单位：节，整格对齐）。
+     * 考试时间常与常规上课节次存在 15 分钟偏移（如 10:30–12:00 对应 3–4 节 10:15–11:45，
+     * 15:30–17:00 对应 7–8 节 15:15–16:45）。按节次实质重叠对齐整格后，四场标准考试高度一致、
+     * 网格整齐，同时卡片内仍保留真实考试起止时刻；完全落在午休/晚间作息外时返回 null（归入网格外考试条）。
+     */
+    public static float[] examGridPosition(int startMin, int endMin, ScheduleSettings schedule) {
+        if (startMin < 0 || endMin <= startMin) return null;
+        ScheduleSettings sched = schedule == null ? ScheduleSettings.createDefault() : schedule;
+        int total = sched.sectionCount();
+        if (total <= 0) return null;
+
+        int[] overlaps = new int[total + 1];
+        int firstSub = -1, lastSub = -1;
+        int bestSec = -1, maxOv = 0;
+        for (int sec = 1; sec <= total; sec++) {
+            int st = sched.startMinutes(sec);
+            int en = sched.endMinutes(sec);
+            int dur = Math.max(1, en - st);
+            int ov = Math.max(0, Math.min(endMin, en) - Math.max(startMin, st));
+            overlaps[sec] = ov;
+            if (ov > maxOv) {
+                maxOv = ov;
+                bestSec = sec;
+            }
+            if (ov >= dur * 0.4f) {
+                if (firstSub < 0) firstSub = sec;
+                lastSub = sec;
+            }
+        }
+
+        int firstSec;
+        int lastSec;
+        if (firstSub > 0) {
+            firstSec = firstSub;
+            lastSec = lastSub;
+        } else if (bestSec > 0 && maxOv >= 15) {
+            firstSec = bestSec;
+            lastSec = bestSec;
+        } else {
+            return null;
+        }
+
+        // 标准时长考试（≥70 分钟）在自定义作息下若跨两节但其中一节落在课间边缘（≥15 分钟重叠），自动补齐成完整大节
+        int examDur = endMin - startMin;
+        if (firstSec == lastSec && examDur >= 70) {
+            if (firstSec % 2 == 0 && firstSec > 1 && overlaps[firstSec - 1] >= 15) {
+                firstSec = firstSec - 1;
+            } else if (firstSec % 2 == 1 && firstSec < total && overlaps[firstSec + 1] >= 15) {
+                lastSec = firstSec + 1;
+            }
+        }
+        return new float[]{firstSec - 1, lastSec};
+    }
+
+    /** 4×4 周课表小组件周次导航状态（纯 Java 可测，修复 #137 翻周偏移与越界累积）。 */
+    public static final class WeekNavState {
+        public final int clampedOffset;
+        public final int minOffset;
+        public final int maxOffset;
+        public final boolean showOpening;
+        public final int displayWeek;
+        public final boolean canPrev;
+        public final boolean canNext;
+
+        public WeekNavState(int clampedOffset, int minOffset, int maxOffset,
+                            boolean showOpening, int displayWeek, boolean canPrev, boolean canNext) {
+            this.clampedOffset = clampedOffset;
+            this.minOffset = minOffset;
+            this.maxOffset = maxOffset;
+            this.showOpening = showOpening;
+            this.displayWeek = displayWeek;
+            this.canPrev = canPrev;
+            this.canNext = canNext;
+        }
+    }
+
+    /**
+     * 计算周课表组件合法的周次导航状态：
+     * - 开学前（preTerm=true）：offset=0 显示距开学页，点一次 ›（offset=1）直接进入第 1 周（而非第 2 周）；
+     * - 开学后（preTerm=false）：displayWeek = baseWeek + offset，严格钳制在 [1, maxWeek]，
+     *   在第 1 周连点 ‹ 不会累积负偏移，在末周连点 › 不会越界。
+     */
+    public static WeekNavState resolveWeekNavigation(int baseWeek, boolean preTerm, int rawOffset, int maxWeek) {
+        int safeMax = Math.max(1, maxWeek);
+        int safeBase = Math.max(1, Math.min(safeMax, baseWeek));
+        int minOffset = preTerm ? 0 : (1 - safeBase);
+        int maxOffset = preTerm ? safeMax : (safeMax - safeBase);
+        int clamped = Math.max(minOffset, Math.min(maxOffset, rawOffset));
+        boolean showOpening = preTerm && clamped == 0;
+        int displayWeek = preTerm ? Math.max(1, clamped) : Math.max(1, Math.min(safeMax, safeBase + clamped));
+        return new WeekNavState(clamped, minOffset, maxOffset, showOpening, displayWeek,
+                clamped > minOffset, clamped < maxOffset);
     }
 
     /** 某个时刻落在网格的哪里：节内按比例，课间落在相邻边界上（供课块起止对齐）。 */
@@ -250,32 +454,41 @@ public final class TimetableLayout {
 
         List<Timetable.Session> sorted = new ArrayList<>(list);
         sorted.sort((x, y) -> {
-            float[] px = position(x, schedule);
-            float[] py = position(y, schedule);
-            int cmp = Float.compare(px[0], py[0]);
-            return cmp != 0 ? cmp : Float.compare(py[1], px[1]);
+            int[] mx = actualMinutes(x, schedule);
+            int[] my = actualMinutes(y, schedule);
+            int cmp = Integer.compare(mx[0], my[0]);
+            return cmp != 0 ? cmp : Integer.compare(my[1], mx[1]);
         });
 
+        // 严格按真实时间区间分簇：结束时间 <= 下一门开始时间绝不误判为时间冲突
         List<List<Timetable.Session>> clusters = new ArrayList<>();
         List<Timetable.Session> curCluster = new ArrayList<>();
-        float curEnd = -1f;
+        int curEndMin = Integer.MIN_VALUE;
         for (Timetable.Session s : sorted) {
-            float[] p = position(s, schedule);
-            if (!curCluster.isEmpty() && p[0] >= curEnd - 0.01f) {
+            int[] m = actualMinutes(s, schedule);
+            if (!curCluster.isEmpty() && m[0] >= curEndMin) {
                 clusters.add(curCluster);
                 curCluster = new ArrayList<>();
-                curEnd = -1f;
+                curEndMin = Integer.MIN_VALUE;
             }
             curCluster.add(s);
-            curEnd = Math.max(curEnd, p[1]);
+            curEndMin = Math.max(curEndMin, m[1]);
         }
         if (!curCluster.isEmpty()) clusters.add(curCluster);
 
         int nextClusterId = 1;
-        for (List<Timetable.Session> cl : clusters) {
+        for (int ci = 0; ci < clusters.size(); ci++) {
+            List<Timetable.Session> cl = clusters.get(ci);
             if (cl.size() == 1) {
                 Timetable.Session s = cl.get(0);
                 float[] p = position(s, schedule);
+                // 相邻非冲突短课不因视觉最小高度膨胀而侵入下一门课的视觉起点
+                if (ci + 1 < clusters.size()) {
+                    float nextRawStart = rawPosition(clusters.get(ci + 1).get(0), schedule)[0];
+                    if (nextRawStart > p[0] && p[1] > nextRawStart) {
+                        p[1] = nextRawStart;
+                    }
+                }
                 out.put(s, new OverlapCard(p[0], p[1], p[0], p[1], 0, 1, 0));
                 drawOrder.add(s);
                 continue;
@@ -367,11 +580,9 @@ public final class TimetableLayout {
     }
 
     public static boolean overlapsActive(Timetable.Session s, List<Timetable.Session> active, ScheduleSettings schedule) {
-        float[] pos = position(s, schedule);
         for (Timetable.Session a : active) {
             if (a == s) continue;
-            float[] p = position(a, schedule);
-            if (p[0] < pos[1] - 0.01f && pos[0] < p[1] - 0.01f) return true;
+            if (timesOverlap(s, a, schedule)) return true;
         }
         return false;
     }

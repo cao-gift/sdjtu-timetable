@@ -281,6 +281,46 @@ public final class CourseTodo {
         return "剩 " + days + " 天（" + Dates.md(item.dueDate) + "）";
     }
 
+    /** 判断待办在 nowMs 时刻是否处于应提醒时间窗口（截止前一天 20:00 至截止日后 2 天内），避免延期后旧闹钟提前通知。 */
+    public static boolean isDueForReminderAt(Item item, long nowMs) {
+        if (item == null || item.done) return false;
+        long dueDay = parseDueDayStart(item.dueDate);
+        if (dueDay < 0) return false;
+        long eveBefore = dueDay - 4L * 60 * 60 * 1000; // 前一天 20:00
+        if (nowMs < eveBefore - 60_000L) return false; // 尚未进入任何提醒窗口（例如作业已延期）
+        int days = daysUntilDue(item, nowMs);
+        return days >= -2;
+    }
+
+    public static String triggerKey(DeadlineTrigger t) {
+        if (t == null || t.item == null) return "";
+        return t.fireAtMillis + "|" + t.item.id;
+    }
+
+    /** 扫描补发窗口 (windowStartMs, nowMs] 内全部未送达的待办提醒；若无则返回下一次未来提醒。 */
+    public List<DeadlineTrigger> pendingRemindersInWindow(
+            long windowStartMs, long nowMs, java.util.Set<String> deliveredKeys) {
+        List<DeadlineTrigger> dueNow = new ArrayList<>();
+        for (Item it : items) {
+            if (it == null || it.done) continue;
+            long dueDay = parseDueDayStart(it.dueDate);
+            if (dueDay < 0) continue;
+            long[] fires = {dueDay - 4L * 60 * 60 * 1000, dueDay + 8L * 60 * 60 * 1000 + 30L * 60 * 1000};
+            String[] labels = {"明天截止", "今天截止"};
+            for (int k = 0; k < fires.length; k++) {
+                long fireAt = fires[k];
+                if (fireAt > windowStartMs && fireAt <= nowMs) {
+                    DeadlineTrigger t = new DeadlineTrigger(it, fireAt, labels[k]);
+                    if (deliveredKeys == null || !deliveredKeys.contains(triggerKey(t))) {
+                        dueNow.add(t);
+                    }
+                }
+            }
+        }
+        if (!dueNow.isEmpty()) return dueNow;
+        return nextDeadlineReminders(nowMs);
+    }
+
     /** 找出下一次应触发的作业截止提醒（首条；截止前一天 20:00 与截止当天 08:30）。 */
     public DeadlineTrigger nextDeadlineReminder(long nowMs) {
         List<DeadlineTrigger> batch = nextDeadlineReminders(nowMs);

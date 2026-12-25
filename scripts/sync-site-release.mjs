@@ -25,8 +25,8 @@ function parseArgs(argv) {
 function readGradleMeta() {
   const gradlePath = path.join(rootDir, 'app', 'build.gradle');
   const text = fs.readFileSync(gradlePath, 'utf8');
-  const codeMatch = text.match(/versionCode\s+(\d+)/);
-  const nameMatch = text.match(/versionName\s+"([^"]+)"/);
+  const codeMatch = text.match(/versionCode\s*=?\s*(\d+)/);
+  const nameMatch = text.match(/versionName\s*=?\s*"([^"]+)"/);
   return {
     versionCode: codeMatch ? Number(codeMatch[1]) : 0,
     versionName: nameMatch ? nameMatch[1] : '',

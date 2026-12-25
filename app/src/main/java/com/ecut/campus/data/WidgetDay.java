@@ -19,9 +19,12 @@ public final class WidgetDay {
         public String name = "";
         /** 「10:00 - 11:40  3-518」（没教室就只有时间） */
         public String line = "";
-        /** 右上角小字：「进行中」「明天」「+2」或空 */
+        /** 右上角小字：「进行中」「明天」「+2」「考试」「2待办」或空 */
         public String tag = "";
         public boolean ongoing;
+        public boolean isExam;
+        public int todoCount;
+        public boolean todoUrgent;
         public int colorIndex;
         /** 雨级：0=不下雨，1=小雨，2=中雨，3=大雨 */
         public int rainLevel;
@@ -42,6 +45,8 @@ public final class WidgetDay {
         public String note = "";
         /** 放不下、没显示出来的课数 */
         public int more;
+        /** 当前视角是否为手动切换的「明天」模式。 */
+        public boolean viewingTomorrow;
     }
 
     /** 今天还没下课的课（正在上 + 还没开始），保持原顺序。 */
@@ -111,6 +116,370 @@ public final class WidgetDay {
                                         Holidays.BreakInfo holidayBreak, String todoHint) {
         return buildInternal(state, ymd, week, start, today, tomorrow, nowMin, cap, level,
                 holidayBreak, todoHint == null ? "" : todoHint.trim(), true);
+    }
+
+    /**
+     * 升级版「今日课程」构建器：
+     * 支持手动切换今天/明天（dayOffset=0/1）、课程待办角标、当日考试融合、连续课程换教室/跨楼提示与显示开关。
+     */
+    public static Card buildEnhanced(int state, String todayYmd, int todayWeek, String start,
+                                     List<DayPlan.Item> today, List<DayPlan.Item> tomorrow,
+                                     int nowMin, int cap, int level,
+                                     Holidays.BreakInfo holidayBreak, String todoHint,
+                                     int dayOffset,
+                                     List<ExamCountdown.Entry> allExams,
+                                     java.util.Map<String, Integer> pendingTodosByCourse,
+                                     java.util.Set<String> urgentTodoCourses,
+                                     WidgetStyle.Config cfg) {
+        WidgetStyle.Config style = cfg != null ? cfg : new WidgetStyle.Config();
+        boolean showTomorrow = (dayOffset == 1);
+        if (state != OK) {
+            return buildWithContext(state, todayYmd, todayWeek, start, today, tomorrow,
+                    nowMin, cap, level, holidayBreak, todoHint);
+        }
+
+        String targetYmd = showTomorrow ? Dates.addDays(todayYmd, 1) : todayYmd;
+        int targetWeek = Dates.valid(start) && Dates.valid(targetYmd)
+                ? Dates.weekOf(start, targetYmd) : todayWeek;
+
+        // 收集当日考试（开启考试融合时）
+        List<ExamCountdown.Entry> dayExams = new ArrayList<>();
+        if (style.showExams && allExams != null && Dates.valid(targetYmd)) {
+            for (ExamCountdown.Entry ex : allExams) {
+                if (ex == null || !targetYmd.equals(ex.date)) continue;
+                if (!showTomorrow && style.hideFinished && ex.hasExactStart() && ex.endMin > 0 && ex.endMin <= nowMin) {
+                    continue;
+                }
+                dayExams.add(ex);
+            }
+        }
+
+        if (showTomorrow) {
+            return buildTomorrowTab(targetYmd, targetWeek, tomorrow, dayExams, todoHint, cap, level,
+                    pendingTodosByCourse, urgentTodoCourses, style);
+        }
+
+        // 今天模式：先筛选未结束（或保留全部）
+        List<DayPlan.Item> baseCourses = new ArrayList<>();
+        int remainingCourses = 0;
+        if (today != null) {
+            for (DayPlan.Item it : today) {
+                if (it.endMin > nowMin) remainingCourses++;
+                if (!style.hideFinished || it.endMin > nowMin) baseCourses.add(it);
+            }
+        }
+        int remainingExams = 0;
+        for (ExamCountdown.Entry ex : dayExams) {
+            if (!isExamFinished(ex, nowMin)) remainingExams++;
+        }
+        int remainingTotal = remainingCourses + remainingExams;
+
+        // 今天既没有课也没有考试（或开启了隐藏已结束且全部上完）时：
+        // 统一走增强版自动预告明天逻辑，合并明日考试并严格遵守 showRoom/showCourseCode/showTeacher/hideSeat（#149/#150）。
+        if (baseCourses.isEmpty() && dayExams.isEmpty()) {
+            String safeTodo = style.showTodos && todoHint != null ? todoHint.trim() : "";
+            if (holidayBreak != null && (today == null || today.isEmpty())) {
+                return buildInternal(state, todayYmd, todayWeek, start, today, tomorrow,
+                        nowMin, cap, level, holidayBreak, safeTodo, true);
+            }
+            return buildTodayDoneCard(todayYmd, todayWeek, today, tomorrow, allExams,
+                    safeTodo, cap, level, pendingTodosByCourse, urgentTodoCourses, style);
+        }
+
+        Card c = new Card();
+        String wd = Dates.cnDay(Dates.dayOfWeek(todayYmd));
+        c.sub = dot(todayYmd) + " / 第" + Math.max(1, todayWeek) + "周";
+        if (style.showTodos && todoHint != null && !todoHint.trim().isEmpty() && level == WIDE) {
+            c.sub = c.sub + " · " + todoHint.trim();
+        }
+        if (remainingTotal == 0) {
+            // 关闭「隐藏已结束课程」后，列表中仍展示已结束课程，但标题绝不能误统计为“还有 N 门课要上”（#153）
+            c.title = level == NARROW
+                    ? (wd.isEmpty() ? "已上完" : wd + " · 已上完")
+                    : "今日课程已全部结束";
+            c.numStart = 0;
+            c.numEnd = 0;
+        } else {
+            String head = level == NARROW
+                    ? (wd.isEmpty() ? "" : wd + " · ") + "还有 "
+                    : "今日" + wd + "，还有 ";
+            String n = String.valueOf(remainingTotal);
+            String unit = remainingExams == 0 ? (level == NARROW ? " 门" : " 门课要上")
+                    : (level == NARROW ? " 项" : " 项安排");
+            c.title = head + n + unit;
+            c.numStart = head.length();
+            c.numEnd = head.length() + n.length();
+        }
+
+        cap = Math.max(1, cap);
+        if (level == NARROW) cap = Math.min(cap, 2);
+
+        // 融合课程与考试并按开始时间排序
+        List<Chip> merged = mergeCoursesAndExams(baseCourses, dayExams, nowMin, level, false,
+                style, pendingTodosByCourse, urgentTodoCourses);
+        int shown = Math.min(cap, merged.size());
+        c.more = merged.size() - shown;
+        for (int i = 0; i < shown; i++) c.chips.add(merged.get(i));
+        if (c.more > 0 && !c.chips.isEmpty()) {
+            Chip last = c.chips.get(c.chips.size() - 1);
+            last.tag = last.tag.isEmpty() ? "+" + c.more : last.tag + " · +" + c.more;
+        }
+        return c;
+    }
+
+    private static boolean isExamFinished(ExamCountdown.Entry ex, int nowMin) {
+        if (ex == null || !ex.hasExactStart()) return false;
+        return ex.endMin > 0 && ex.endMin <= nowMin;
+    }
+
+    private static Card buildTodayDoneCard(String todayYmd, int todayWeek,
+                                           List<DayPlan.Item> today,
+                                           List<DayPlan.Item> tomorrow,
+                                           List<ExamCountdown.Entry> allExams,
+                                           String todoHint, int cap, int level,
+                                           java.util.Map<String, Integer> pendingTodosByCourse,
+                                           java.util.Set<String> urgentTodoCourses,
+                                           WidgetStyle.Config style) {
+        Card c = new Card();
+        c.sub = dot(todayYmd) + " / 第" + Math.max(1, todayWeek) + "周";
+        boolean hadToday = today != null && !today.isEmpty();
+        c.title = hadToday ? "今天的课上完了" : "今天没课";
+        if (!todoHint.isEmpty() && level == WIDE) {
+            c.sub = c.sub + " · " + todoHint;
+        }
+        if (!style.autoTomorrowEvening) {
+            c.note = hadToday ? "今日课程已全部结束，点击右上角可看明日课表"
+                    : "今天无课，点击右上角可看明日课表";
+            return c;
+        }
+
+        String tomorrowYmd = Dates.valid(todayYmd) ? Dates.addDays(todayYmd, 1) : "";
+        List<ExamCountdown.Entry> tomorrowExams = new ArrayList<>();
+        if (style.showExams && allExams != null && Dates.valid(tomorrowYmd)) {
+            for (ExamCountdown.Entry ex : allExams) {
+                if (ex != null && tomorrowYmd.equals(ex.date)) {
+                    tomorrowExams.add(ex);
+                }
+            }
+        }
+        List<DayPlan.Item> tmrCourses = tomorrow == null ? java.util.Collections.emptyList() : tomorrow;
+        if (tmrCourses.isEmpty() && tomorrowExams.isEmpty()) {
+            c.note = todoHint.isEmpty() ? "明天也没课，好好休息" : todoHint;
+            return c;
+        }
+
+        if (!tomorrowExams.isEmpty()) {
+            c.sub = "明天有 " + tomorrowExams.size() + " 场考试 · " + dot(todayYmd);
+        }
+        cap = Math.max(1, cap);
+        if (level == NARROW) cap = Math.min(cap, 2);
+        List<Chip> merged = mergeCoursesAndExams(tmrCourses, tomorrowExams, -1, level, true,
+                style, pendingTodosByCourse, urgentTodoCourses);
+        int shown = Math.min(cap, merged.size());
+        c.more = merged.size() - shown;
+        for (int i = 0; i < shown; i++) {
+            Chip ch = merged.get(i);
+            ch.tag = ch.tag.isEmpty() ? "明天" : ("明天 · " + ch.tag);
+            c.chips.add(ch);
+        }
+        if (c.more > 0 && !c.chips.isEmpty()) {
+            Chip last = c.chips.get(c.chips.size() - 1);
+            last.tag = last.tag + " · +" + c.more;
+        }
+        return c;
+    }
+
+    private static Card buildTomorrowTab(String tomorrowYmd, int tomorrowWeek,
+                                         List<DayPlan.Item> tomorrow,
+                                         List<ExamCountdown.Entry> tomorrowExams,
+                                         String todoHint, int cap, int level,
+                                         java.util.Map<String, Integer> pendingTodosByCourse,
+                                         java.util.Set<String> urgentTodoCourses,
+                                         WidgetStyle.Config style) {
+        Card c = new Card();
+        c.viewingTomorrow = true;
+        String wd = Dates.cnDay(Dates.dayOfWeek(tomorrowYmd));
+        c.sub = "明天 " + dot(tomorrowYmd) + (tomorrowWeek >= 1 ? (" / 第" + tomorrowWeek + "周") : "");
+        if (style.showTodos && todoHint != null && !todoHint.trim().isEmpty() && level == WIDE) {
+            c.sub = c.sub + " · " + todoHint.trim();
+        }
+        int total = (tomorrow == null ? 0 : tomorrow.size()) + (tomorrowExams == null ? 0 : tomorrowExams.size());
+        if (total == 0) {
+            c.title = "明天" + wd + "没课";
+            c.note = "明天没有课程或考试安排，好好休息";
+            return c;
+        }
+        String head = level == NARROW ? ("明天" + wd + " · ") : ("明天" + wd + "，共 ");
+        String n = String.valueOf(total);
+        c.title = head + n + (tomorrowExams != null && !tomorrowExams.isEmpty() ? " 项安排" : " 门课");
+        c.numStart = head.length();
+        c.numEnd = head.length() + n.length();
+
+        cap = Math.max(1, cap);
+        if (level == NARROW) cap = Math.min(cap, 2);
+        List<Chip> merged = mergeCoursesAndExams(
+                tomorrow == null ? java.util.Collections.emptyList() : tomorrow,
+                tomorrowExams == null ? java.util.Collections.emptyList() : tomorrowExams,
+                -1, level, true, style, pendingTodosByCourse, urgentTodoCourses);
+        int shown = Math.min(cap, merged.size());
+        c.more = merged.size() - shown;
+        for (int i = 0; i < shown; i++) c.chips.add(merged.get(i));
+        if (c.more > 0 && !c.chips.isEmpty()) {
+            Chip last = c.chips.get(c.chips.size() - 1);
+            last.tag = last.tag.isEmpty() ? "+" + c.more : last.tag + " · +" + c.more;
+        }
+        return c;
+    }
+
+    private static List<Chip> mergeCoursesAndExams(List<DayPlan.Item> courses,
+                                                   List<ExamCountdown.Entry> exams,
+                                                   int nowMin, int level, boolean isTomorrow,
+                                                   WidgetStyle.Config style,
+                                                   java.util.Map<String, Integer> pendingTodosByCourse,
+                                                   java.util.Set<String> urgentTodoCourses) {
+        final class EntryBox {
+            final int startMin;
+            final boolean exam;
+            final DayPlan.Item course;
+            final ExamCountdown.Entry examEntry;
+            EntryBox(int s, DayPlan.Item c) { startMin = s; exam = false; course = c; examEntry = null; }
+            EntryBox(int s, ExamCountdown.Entry e) { startMin = s; exam = true; course = null; examEntry = e; }
+        }
+        List<EntryBox> boxes = new ArrayList<>();
+        for (DayPlan.Item it : courses) boxes.add(new EntryBox(it.startMin, it));
+        for (ExamCountdown.Entry ex : exams) boxes.add(new EntryBox(ex.startMin >= 0 ? ex.startMin : 0, ex));
+        boxes.sort((a, b) -> {
+            if (a.startMin != b.startMin) return Integer.compare(a.startMin, b.startMin);
+            if (a.exam != b.exam) return a.exam ? -1 : 1;
+            return 0;
+        });
+
+        List<Chip> out = new ArrayList<>();
+        boolean soonDone = false;
+        String prevLoc = "";
+        int prevEnd = -1;
+        for (EntryBox box : boxes) {
+            if (box.exam) {
+                ExamCountdown.Entry ex = box.examEntry;
+                Chip ch = new Chip();
+                ch.isExam = true;
+                ch.name = ex.name;
+                ch.tag = "考试";
+                StringBuilder line = new StringBuilder();
+                if (ex.hasClock()) {
+                    line.append(Timetable.Session.formatHm(ex.startMin)).append(" - ")
+                            .append(Timetable.Session.formatHm(ex.endMin));
+                } else if (ex.hasExactStart()) {
+                    line.append(Timetable.Session.formatHm(ex.startMin)).append(" 开考 · 结束待定");
+                } else {
+                    line.append("时间待定");
+                }
+                if (level == WIDE && style.showRoom && ex.room != null && !ex.room.isEmpty()) {
+                    line.append("  ").append(ex.room);
+                }
+                if (level == WIDE && !style.hideSeat && ex.seat != null && !ex.seat.isEmpty()) {
+                    line.append(" 座").append(ex.seat);
+                }
+                ch.line = line.toString();
+                if (!isTomorrow && ex.hasExactStart()) {
+                    if (isExamFinished(ex, nowMin)) {
+                        ch.tag = "已结束";
+                    } else if (ex.startMin <= nowMin && (ex.endMin < 0 || nowMin < ex.endMin)) {
+                        ch.ongoing = true;
+                        ch.tag = ex.endEstimated ? "已开考" : "考试中";
+                        if (ex.hasClock() && ex.endMin > nowMin) {
+                            ch.cdKind = Chip.CD_LEFT;
+                            ch.cdMin = ex.endMin;
+                        }
+                    } else if (!soonDone && ex.startMin > nowMin && ex.startMin - nowMin <= SOON_MIN) {
+                        soonDone = true;
+                        ch.cdKind = Chip.CD_SOON;
+                        ch.cdMin = ex.startMin;
+                    }
+                }
+                prevLoc = ex.room == null ? "" : ex.room;
+                prevEnd = ex.hasClock() ? ex.endMin : -1;
+                out.add(ch);
+            } else {
+                DayPlan.Item it = box.course;
+                Chip ch = buildStyledChip(it, level, style);
+                if (!isTomorrow) {
+                    ch.ongoing = it.startMin <= nowMin && nowMin < it.endMin;
+                    if (it.endMin <= nowMin) {
+                        ch.tag = "已结束";
+                    } else if (ch.ongoing) {
+                        ch.tag = level == NARROW ? "" : "进行中";
+                        ch.cdKind = Chip.CD_LEFT;
+                        ch.cdMin = it.endMin;
+                    } else if (!soonDone && it.startMin > nowMin) {
+                        soonDone = true;
+                        if (it.startMin - nowMin <= SOON_MIN) {
+                            ch.cdKind = Chip.CD_SOON;
+                            ch.cdMin = it.startMin;
+                        }
+                    }
+                    if (level == NARROW && ch.cdKind != Chip.CD_NONE) ch.line = "";
+                } else if (!it.tag.isEmpty()) {
+                    ch.tag = it.tag;
+                }
+
+                // 连续两节课（间隔 ≤ 60 分钟）换教室/跨楼提示
+                if (prevEnd > 0 && it.startMin >= prevEnd && (it.startMin - prevEnd) <= 60) {
+                    String chg = WidgetStyle.roomChangeHint(prevLoc, it.location);
+                    if (!chg.isEmpty() && level == WIDE) {
+                        ch.line = ch.line.isEmpty() ? chg : (ch.line + " · " + chg);
+                    }
+                }
+
+                // 课程待办角标
+                attachTodoBadge(ch, it.name, style, pendingTodosByCourse, urgentTodoCourses);
+
+                prevLoc = it.location == null ? "" : it.location;
+                prevEnd = it.endMin;
+                out.add(ch);
+            }
+        }
+        return out;
+    }
+
+    private static Chip buildStyledChip(DayPlan.Item it, int level, WidgetStyle.Config style) {
+        Chip ch = new Chip();
+        ch.name = (style.showCourseCode && it.courseCode != null && !it.courseCode.isEmpty())
+                ? (it.name + " [" + it.courseCode + "]") : it.name;
+        ch.colorIndex = it.colorIndex;
+        ch.rainLevel = it.rainLevel;
+        StringBuilder sb = new StringBuilder(timeRange(it));
+        if (level == WIDE && style.showRoom && it.location != null && !it.location.isEmpty()) {
+            sb.append("  ").append(it.location);
+        }
+        if (level == WIDE && style.showTeacher && it.teacher != null && !it.teacher.isEmpty()) {
+            sb.append(" · ").append(it.teacher);
+        }
+        ch.line = sb.toString();
+        return ch;
+    }
+
+    private static void attachTodoBadge(Chip ch, String courseName, WidgetStyle.Config style,
+                                        java.util.Map<String, Integer> pendingTodosByCourse,
+                                        java.util.Set<String> urgentTodoCourses) {
+        if (!style.showTodos || pendingTodosByCourse == null || courseName == null || courseName.isEmpty()) return;
+        String key = CourseTodo.normalizeCourseKey(courseName);
+        Integer cnt = pendingTodosByCourse.get(key);
+        if (cnt == null || cnt <= 0) return;
+        ch.todoCount = cnt;
+        ch.todoUrgent = urgentTodoCourses != null && urgentTodoCourses.contains(key);
+        String badge = ch.todoUrgent ? ("!" + cnt + "待办") : (cnt + "待办");
+        ch.tag = ch.tag.isEmpty() ? badge : (ch.tag + " · " + badge);
+    }
+
+    private static void enrichCourseChips(List<Chip> chips, List<DayPlan.Item> source,
+                                          WidgetStyle.Config style,
+                                          java.util.Map<String, Integer> pendingTodosByCourse,
+                                          java.util.Set<String> urgentTodoCourses) {
+        if (chips == null || source == null) return;
+        for (int i = 0; i < chips.size() && i < source.size(); i++) {
+            attachTodoBadge(chips.get(i), source.get(i).name, style, pendingTodosByCourse, urgentTodoCourses);
+        }
     }
 
     private static Card buildInternal(int state, String ymd, int week, String start,

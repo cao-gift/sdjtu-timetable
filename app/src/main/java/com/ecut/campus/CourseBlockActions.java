@@ -110,8 +110,20 @@ final class CourseBlockActions {
         int padH = Math.round(18 * d);
         root.setPadding(padH, Math.round(4 * d), padH, Math.round(12 * d));
 
+        int examCount = 0;
+        for (TimetableView.ConflictItem ci : items) if (ci.exam != null) examCount++;
+        boolean allSameCourseSlots = examCount == 0 && items.size() > 1 && allSameCourse(items);
+
         TextView hint = new TextView(a);
-        hint.setText("该时段共有 " + items.size() + " 门课程（如重修或跨班选课），点选可查看完整地点或单独调整本周安排：");
+        if (examCount > 0 && examCount < items.size()) {
+            hint.setText("该时段共有 " + examCount + " 场考试与 " + (items.size() - examCount) + " 门课程冲突，点选可分别查看详情或编辑：");
+        } else if (examCount > 1) {
+            hint.setText("该时段共有 " + examCount + " 场考试重叠，点选可查看每场考试的考场与座位信息：");
+        } else if (allSameCourseSlots) {
+            hint.setText("该连堂课由 " + items.size() + " 个独立时段合并显示，请先选择要操作的目标时段：");
+        } else {
+            hint.setText("该时段共有 " + items.size() + " 门课程（如重修或跨班选课），点选可查看完整地点或单独调整本周安排：");
+        }
         hint.setTextSize(12.5f);
         hint.setTextColor(G.SUB);
         hint.setPadding(0, 0, 0, Math.round(10 * d));
@@ -120,6 +132,13 @@ final class CourseBlockActions {
         final Dialog[] holder = new Dialog[1];
         for (int i = 0; i < items.size(); i++) {
             TimetableView.ConflictItem ci = items.get(i);
+            if (ci.exam != null) {
+                View examCard = buildConflictExamCard(a, d, ci, holder);
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) cardLp.topMargin = Math.round(10 * d);
+                root.addView(examCard, cardLp);
+                continue;
+            }
             Timetable.Course c = ci.course;
             Timetable.Session ds = ci.displaySession;
             Timetable.Session ps = ci.primarySession != null ? ci.primarySession : ds;
@@ -241,9 +260,110 @@ final class CourseBlockActions {
             root.addView(card, cardLp);
         }
 
+        String sheetTitle = examCount > 0 ? "时间冲突 · 共 " + items.size() + " 项"
+                : (allSameCourseSlots ? "选择目标时段" : "冲突课程对比");
         holder[0] = GaugeDialog.sheet(a,
                 "CONFLICT · 第 " + String.format(Locale.US, "%02d", week) + " 周" + Dates.cnDay(day),
-                "冲突课程对比", null, root, null, null, "关闭", null, null);
+                sheetTitle, null, root, null, null, "关闭", null, null);
+    }
+
+    private static boolean allSameCourse(java.util.List<TimetableView.ConflictItem> items) {
+        Timetable.Course first = items.get(0).course;
+        if (first == null) return false;
+        for (int i = 1; i < items.size(); i++) {
+            if (items.get(i).course != first) return false;
+        }
+        return true;
+    }
+
+    private static View buildConflictExamCard(Activity a, float d, TimetableView.ConflictItem ci, Dialog[] holder) {
+        com.ecut.campus.data.ExamCountdown.Entry ex = ci.exam;
+        int barColor = G.alarm();
+
+        LinearLayout card = new LinearLayout(a);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius((G.GLASS ? 14f : 6f) * d);
+        bg.setColor(G.CHIP);
+        bg.setStroke(Math.max(1, Math.round(d)), G.alpha(barColor, 0x55));
+        card.setBackground(bg);
+
+        View colorBar = new View(a);
+        GradientDrawable barBg = new GradientDrawable();
+        float rLeft = (G.GLASS ? 14f : 6f) * d;
+        barBg.setCornerRadii(new float[]{rLeft, rLeft, 0, 0, 0, 0, rLeft, rLeft});
+        barBg.setColor(barColor);
+        colorBar.setBackground(barBg);
+        card.addView(colorBar, new LinearLayout.LayoutParams(Math.round(4 * d), -1));
+
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int cp = Math.round(12 * d);
+        body.setPadding(cp, Math.round(10 * d), cp, Math.round(10 * d));
+
+        LinearLayout titleRow = new LinearLayout(a);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView nameTv = new TextView(a);
+        nameTv.setText("[考试] " + ex.name);
+        nameTv.setTextSize(15f);
+        nameTv.setTypeface(Typeface.DEFAULT_BOLD);
+        nameTv.setTextColor(G.INK);
+        titleRow.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView secPill = new TextView(a);
+        String timeText = ci.displaySession.hasCustomTime()
+                ? ci.displaySession.timeStart + "–" + ci.displaySession.timeEnd
+                : com.ecut.campus.data.ExamCountdown.countdownLabel(ex, System.currentTimeMillis());
+        secPill.setText(timeText);
+        secPill.setTextSize(11f);
+        secPill.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        secPill.setTextColor(barColor);
+        secPill.setPadding(Math.round(8 * d), Math.round(3 * d), Math.round(8 * d), Math.round(3 * d));
+        GradientDrawable spBg = new GradientDrawable();
+        spBg.setCornerRadius((G.GLASS ? 10f : 4f) * d);
+        spBg.setColor(G.alpha(barColor, G.NIGHT ? 0x28 : 0x16));
+        secPill.setBackground(spBg);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(-2, -2);
+        spLp.setMarginStart(Math.round(8 * d));
+        titleRow.addView(secPill, spLp);
+        body.addView(titleRow);
+
+        StringBuilder meta = new StringBuilder();
+        meta.append(com.ecut.campus.data.ExamCountdown.countdownLabel(ex, System.currentTimeMillis()));
+        if (!ex.room.isEmpty()) meta.append("  ·  考场 ").append(ex.room);
+        if (!ex.seat.isEmpty()) meta.append("  ·  座 ").append(ex.seat);
+        if (!ex.invigilator.isEmpty()) meta.append("\n监考：").append(ex.invigilator);
+        TextView metaTv = new TextView(a);
+        metaTv.setText(meta.toString());
+        metaTv.setTextSize(12.5f);
+        metaTv.setTextColor(G.SUB);
+        metaTv.setPadding(0, Math.round(4 * d), 0, 0);
+        body.addView(metaTv);
+
+        LinearLayout actions = new LinearLayout(a);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        actions.setPadding(0, Math.round(8 * d), 0, 0);
+        Runnable openExamDetail = () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            String cd = com.ecut.campus.data.ExamCountdown.countdownLabel(ex, System.currentTimeMillis());
+            StringBuilder msg = new StringBuilder();
+            msg.append("倒计时：").append(cd);
+            if (!ex.timeRaw.isEmpty()) msg.append("\n时间：").append(ex.timeRaw);
+            msg.append("\n考场：").append(ex.room.isEmpty() ? "考场待定" : ex.room);
+            if (!ex.seat.isEmpty()) msg.append("\n座位号：").append(ex.seat);
+            if (!ex.invigilator.isEmpty()) msg.append("\n监考老师：").append(ex.invigilator);
+            GaugeDialog.info(a, "EXAM · 考试安排", ex.name, msg.toString(),
+                    "全部考试", () -> a.startActivity(new android.content.Intent(a, SdjtuExamActivity.class)),
+                    "关闭");
+        };
+        actions.addView(conflictActionChip(a, "查看考试", true, v -> openExamDetail.run()));
+        body.addView(actions);
+        card.setOnClickListener(v -> openExamDetail.run());
+        card.addView(body, new LinearLayout.LayoutParams(0, -2, 1f));
+        return card;
     }
 
     private static TextView conflictActionChip(Activity a, String text, boolean primary, View.OnClickListener onClick) {

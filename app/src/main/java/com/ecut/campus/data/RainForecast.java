@@ -142,10 +142,12 @@ public final class RainForecast {
     private static final class HourSlot {
         final int prob;
         final double mm;
+        final double tempC; // Double.NaN 表示未提供温度
 
-        HourSlot(int prob, double mm) {
+        HourSlot(int prob, double mm, double tempC) {
             this.prob = prob;
             this.mm = mm;
+            this.tempC = tempC;
         }
     }
 
@@ -217,7 +219,7 @@ public final class RainForecast {
     public static String url(double latitude, double longitude) {
         return String.format(Locale.US,
                 "https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f"
-                        + "&hourly=precipitation_probability,precipitation&forecast_days=7&timezone=Asia/Shanghai",
+                        + "&hourly=precipitation_probability,precipitation,temperature_2m&forecast_days=7&timezone=Asia/Shanghai",
                 latitude, longitude);
     }
 
@@ -306,6 +308,7 @@ public final class RainForecast {
             if (times == null || times.length() == 0) return null;
             JSONArray probs = hourly.optJSONArray("precipitation_probability");
             JSONArray precs = hourly.optJSONArray("precipitation");
+            JSONArray temps = hourly.optJSONArray("temperature_2m");
 
             RainForecast rf = new RainForecast(fetchedAt);
             int n = times.length();
@@ -323,12 +326,13 @@ public final class RainForecast {
                 if (hour < 0 || hour > 23) continue;
                 int prob = probs != null && !probs.isNull(i) ? probs.optInt(i, 0) : 0;
                 double mm = precs != null && !precs.isNull(i) ? precs.optDouble(i, 0.0) : 0.0;
+                double temp = temps != null && !temps.isNull(i) ? temps.optDouble(i, Double.NaN) : Double.NaN;
                 HourSlot[] slots = rf.days.get(ymd);
                 if (slots == null) {
                     slots = new HourSlot[24];
                     rf.days.put(ymd, slots);
                 }
-                slots[hour] = new HourSlot(Math.max(0, Math.min(100, prob)), Math.max(0.0, mm));
+                slots[hour] = new HourSlot(Math.max(0, Math.min(100, prob)), Math.max(0.0, mm), temp);
             }
             return rf.days.isEmpty() ? null : rf;
         } catch (Exception e) {
@@ -365,5 +369,15 @@ public final class RainForecast {
         if (!anySlot) return Hit.NONE_HIT;
         int combined = Math.max(maxLv, levelOf(maxProb, maxMm));
         return combined <= NONE ? new Hit(NONE, maxProb, maxMm) : new Hit(combined, maxProb, maxMm);
+    }
+
+    /** 查询指定日期和小时的气温（°C）；缓存过期或数据源未返回温度时返回 null。 */
+    public Double temperatureAt(String ymd, int hour, long now) {
+        if (isExpired(now) || ymd == null || !Dates.valid(ymd) || hour < 0 || hour > 23) return null;
+        HourSlot[] slots = days.get(ymd);
+        if (slots == null) return null;
+        HourSlot s = slots[hour];
+        if (s != null && !Double.isNaN(s.tempC)) return s.tempC;
+        return null;
     }
 }

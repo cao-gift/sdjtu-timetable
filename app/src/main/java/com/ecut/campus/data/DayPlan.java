@@ -14,6 +14,8 @@ public final class DayPlan {
 
     public static final class Item {
         public String name = "";
+        public String courseCode = "";
+        public String teacher = "";
         public String location = "";
         public int startMin, endMin;
         /** 「3-4节」或空（自定义时间的安排） */
@@ -64,6 +66,8 @@ public final class DayPlan {
     private static Item item(Timetable.Course c, Timetable.Session s, int[] secStart, int[] secEnd) {
         Item it = new Item();
         it.name = c.name == null ? "" : c.name;
+        it.courseCode = c.code == null ? "" : c.code.trim();
+        it.teacher = c.teacher == null ? "" : c.teacher.trim();
         it.location = s.location == null ? "" : s.location.trim();
         it.colorIndex = c.colorIndex;
         if (s.hasCustomTime()) {

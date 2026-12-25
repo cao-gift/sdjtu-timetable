@@ -11,27 +11,55 @@ public final class SyncDiff {
 
     private SyncDiff() {}
 
-    /** 一句话一行；没变化或第一次同步返回空串。 */
+    /** 一句话一行；没变化或第一次同步返回空串。能识别仅更换任课教师而不误报新增+取消。 */
     public static String summarize(Timetable before, Timetable after) {
         if (before == null || after == null) return "";
         Map<String, Timetable.Course> old = byIdentity(before), now = byIdentity(after);
         if (old.isEmpty()) return "";
         Map<String, Integer> nameCounts = countNames(old, now);
         List<String> lines = new ArrayList<>();
-        List<String> added = new ArrayList<>(), removed = new ArrayList<>();
-        for (Map.Entry<String, Timetable.Course> e : now.entrySet()) {
-            if (!old.containsKey(e.getKey())) added.add(displayName(e.getValue(), nameCounts));
-        }
-        for (Map.Entry<String, Timetable.Course> e : old.entrySet()) {
-            if (!now.containsKey(e.getKey())) removed.add(displayName(e.getValue(), nameCounts));
-        }
-        if (!added.isEmpty()) lines.add("新增：" + String.join("、", added));
-        if (!removed.isEmpty()) lines.add("教务已取消：" + String.join("、", removed));
+
+        // 1. 先找出完全按身份匹配的配对，再对剩余未匹配项按「课号+课名」或「课名+时段」唯一配对识别换老师
+        List<Timetable.Course[]> matchedPairs = new ArrayList<>();
+        Map<String, Timetable.Course> unmatchedOld = new LinkedHashMap<>();
+        Map<String, Timetable.Course> unmatchedNow = new LinkedHashMap<>();
         for (Map.Entry<String, Timetable.Course> e : now.entrySet()) {
             Timetable.Course o = old.get(e.getKey());
-            if (o == null) continue;
-            Timetable.Course c = e.getValue();
+            if (o != null) {
+                matchedPairs.add(new Timetable.Course[]{o, e.getValue()});
+            } else {
+                unmatchedNow.put(e.getKey(), e.getValue());
+            }
+        }
+        for (Map.Entry<String, Timetable.Course> e : old.entrySet()) {
+            if (!now.containsKey(e.getKey())) {
+                unmatchedOld.put(e.getKey(), e.getValue());
+            }
+        }
+
+        // 唯一匹配换老师（先按 code+name 唯一候选，再按 name+slots 唯一候选）
+        if (!unmatchedOld.isEmpty() && !unmatchedNow.isEmpty()) {
+            pairUniqueByKey(unmatchedOld, unmatchedNow, matchedPairs, true);
+            pairUniqueByKey(unmatchedOld, unmatchedNow, matchedPairs, false);
+        }
+
+        List<String> added = new ArrayList<>(), removed = new ArrayList<>();
+        for (Timetable.Course c : unmatchedNow.values()) added.add(displayName(c, nameCounts));
+        for (Timetable.Course c : unmatchedOld.values()) removed.add(displayName(c, nameCounts));
+        if (!added.isEmpty()) lines.add("新增：" + String.join("、", added));
+        if (!removed.isEmpty()) lines.add("教务已取消：" + String.join("、", removed));
+
+        for (Timetable.Course[] pair : matchedPairs) {
+            Timetable.Course o = pair[0];
+            Timetable.Course c = pair[1];
             String label = displayName(c, nameCounts);
+
+            String oldTeacher = o.teacher == null ? "" : o.teacher.trim();
+            String newTeacher = c.teacher == null ? "" : c.teacher.trim();
+            if (!oldTeacher.equals(newTeacher)) {
+                lines.add(label + " 任课教师：" + (oldTeacher.isEmpty() ? "未指定" : oldTeacher)
+                        + " → " + (newTeacher.isEmpty() ? "未指定" : newTeacher));
+            }
 
             String oldSlots = slots(o), newSlots = slots(c);
             String oldBound = boundSlots(o), newBound = boundSlots(c);
@@ -49,6 +77,43 @@ public final class SyncDiff {
             }
         }
         return String.join("\n", lines);
+    }
+
+    private static void pairUniqueByKey(Map<String, Timetable.Course> unmatchedOld,
+                                        Map<String, Timetable.Course> unmatchedNow,
+                                        List<Timetable.Course[]> matchedPairs,
+                                        boolean byCode) {
+        Map<String, List<String>> oldBuckets = new LinkedHashMap<>();
+        Map<String, List<String>> nowBuckets = new LinkedHashMap<>();
+        for (Map.Entry<String, Timetable.Course> e : unmatchedOld.entrySet()) {
+            String k = secondaryMatchKey(e.getValue(), byCode);
+            if (!k.isEmpty()) oldBuckets.computeIfAbsent(k, x -> new ArrayList<>()).add(e.getKey());
+        }
+        for (Map.Entry<String, Timetable.Course> e : unmatchedNow.entrySet()) {
+            String k = secondaryMatchKey(e.getValue(), byCode);
+            if (!k.isEmpty()) nowBuckets.computeIfAbsent(k, x -> new ArrayList<>()).add(e.getKey());
+        }
+        for (Map.Entry<String, List<String>> e : oldBuckets.entrySet()) {
+            List<String> oIds = e.getValue();
+            List<String> nIds = nowBuckets.get(e.getKey());
+            if (oIds.size() == 1 && nIds != null && nIds.size() == 1) {
+                Timetable.Course o = unmatchedOld.remove(oIds.get(0));
+                Timetable.Course n = unmatchedNow.remove(nIds.get(0));
+                if (o != null && n != null) {
+                    matchedPairs.add(new Timetable.Course[]{o, n});
+                }
+            }
+        }
+    }
+
+    private static String secondaryMatchKey(Timetable.Course c, boolean byCode) {
+        String name = c.name == null ? "" : c.name.trim();
+        String code = c.code == null ? "" : c.code.trim();
+        if (byCode) {
+            return code.isEmpty() ? "" : ("CODE:" + code + "|" + name);
+        }
+        String s = slots(c);
+        return (name.isEmpty() || s.isEmpty()) ? "" : ("SLOT:" + name + "|" + s);
     }
 
     /** 变动条目数（按非空行计）。 */

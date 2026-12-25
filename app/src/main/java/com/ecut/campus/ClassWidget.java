@@ -62,6 +62,7 @@ public final class ClassWidget extends AppWidgetProvider {
     static final int INK_ON_DARK = 0xFFF4F3EE, SUB_ON_DARK = 0xFFE2E0D8, ACCENT_ON_DARK = 0xFFFF8A5E;
 
     static final String ACTION_PINNED = "com.ecut.campus.WIDGET_PINNED";
+    static final String ACTION_TOGGLE_DAY = "com.ecut.campus.WIDGET_TOGGLE_DAY";
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -82,13 +83,25 @@ public final class ClassWidget extends AppWidgetProvider {
     }
 
     @Override
+    public void onDeleted(Context c, int[] appWidgetIds) {
+        WidgetPrefs.clearInstances(c, appWidgetIds);
+    }
+
+    @Override
     public void onReceive(Context c, Intent intent) {
         super.onReceive(c, intent);
-        if (ACTION_TICK.equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_TICK.equals(action)) {
             Prefs.markWidgetBgRefresh(c);
             updateAll(c);
-        }
-        else if (ACTION_PINNED.equals(intent.getAction())) {
+        } else if (ACTION_TOGGLE_DAY.equals(action)) {
+            int wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                WidgetPrefs.toggleClassDayOffset(c, wid, ClassPlans.ymd(System.currentTimeMillis()));
+                AppWidgetManager m = AppWidgetManager.getInstance(c);
+                if (m != null) render(c, m, new int[]{wid});
+            }
+        } else if (ACTION_PINNED.equals(action)) {
             // 添加卡片还开着就由它显示「已添加」，否则弹个 toast
             if (!PinWidgetActivity.onPinned())
                 GaugeNotice.show(c, "已放到桌面");
@@ -110,7 +123,7 @@ public final class ClassWidget extends AppWidgetProvider {
         }
     }
 
-    /** 桌面上放了几个小组件（今日课程 + 本周课表网格 + 下一节课倒计时 + 今日进度条 + 考试倒计时）。 */
+    /** 桌面上放了几个小组件（全部 14 类桌面小组件）。 */
     static int placedCount(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         if (m == null) return 0;
@@ -118,10 +131,19 @@ public final class ClassWidget extends AppWidgetProvider {
                 + ids(c, m, WeekGridWidget.class).length
                 + ids(c, m, CountdownWidget.class).length
                 + ids(c, m, DayProgressWidget.class).length
-                + ids(c, m, ExamCountdownWidget.class).length;
+                + ids(c, m, ExamCountdownWidget.class).length
+                + ids(c, m, SmartCampusWidget.class).length
+                + ids(c, m, TodoListWidget.class).length
+                + ids(c, m, TomorrowWidget.class).length
+                + ids(c, m, FreeRoomWidget.class).length
+                + ids(c, m, ExamListWidget.class).length
+                + ids(c, m, TermProgressWidget.class).length
+                + ids(c, m, ToolboxWidget.class).length
+                + ids(c, m, TimelineWidget.class).length
+                + ids(c, m, WeatherTravelWidget.class).length;
     }
 
-    /** 课表、作息、主题、背景变了也调一下；没放时什么都不做。 */
+    /** 课表、作息、主题、背景、待办、空教室或考试变了也调一下；没放时什么都不做。 */
     public static void updateAll(Context c) {
         // 课表/作息/开学日变了的地方都会调这里：通知栏常驻「下一节课」（开着的话）一起刷新
         NextClassNotice.update(c);
@@ -132,12 +154,35 @@ public final class ClassWidget extends AppWidgetProvider {
         int[] b = ids(c, m, CountdownWidget.class);
         int[] d = ids(c, m, DayProgressWidget.class);
         int[] e = ids(c, m, ExamCountdownWidget.class);
+        int[] s = ids(c, m, SmartCampusWidget.class);
+        int[] t = ids(c, m, TodoListWidget.class);
+        int[] tm = ids(c, m, TomorrowWidget.class);
+        int[] fr = ids(c, m, FreeRoomWidget.class);
+        int[] el = ids(c, m, ExamListWidget.class);
+        int[] tp = ids(c, m, TermProgressWidget.class);
+        int[] tb = ids(c, m, ToolboxWidget.class);
+        int[] tl = ids(c, m, TimelineWidget.class);
+        int[] wt = ids(c, m, WeatherTravelWidget.class);
         if (a.length > 0) render(c, m, a);
         if (w.length > 0) WeekGridWidget.render(c, m, w);
         if (b.length > 0) CountdownWidget.render(c, m, b);
         if (d.length > 0) DayProgressWidget.render(c, m, d);
         if (e.length > 0) ExamCountdownWidget.render(c, m, e);
-        if (a.length > 0 || w.length > 0 || b.length > 0 || d.length > 0 || e.length > 0) scheduleTick(c);
+        if (s.length > 0) SmartCampusWidget.render(c, m, s);
+        if (t.length > 0) TodoListWidget.render(c, m, t);
+        if (tm.length > 0) TomorrowWidget.render(c, m, tm);
+        if (fr.length > 0) FreeRoomWidget.render(c, m, fr);
+        if (el.length > 0) ExamListWidget.render(c, m, el);
+        if (tp.length > 0) TermProgressWidget.render(c, m, tp);
+        if (tb.length > 0) ToolboxWidget.render(c, m, tb);
+        if (tl.length > 0) TimelineWidget.render(c, m, tl);
+        if (wt.length > 0) WeatherTravelWidget.render(c, m, wt);
+        if (a.length > 0 || w.length > 0 || b.length > 0 || d.length > 0
+                || e.length > 0 || s.length > 0 || t.length > 0 || tm.length > 0
+                || fr.length > 0 || el.length > 0 || tp.length > 0 || tb.length > 0
+                || tl.length > 0 || wt.length > 0) {
+            scheduleTick(c);
+        }
     }
 
     /** 下一次上课/下课/上课前 60 分钟/近期考试边界（或明早 0:01）叫醒一次。正常未来边界不额外推迟 30 秒。 */
@@ -214,6 +259,10 @@ public final class ClassWidget extends AppWidgetProvider {
     }
 
     static WidgetDay.Card card(Context c, long now, int cap, int level) {
+        return cardForWidget(c, 0, now, cap, level);
+    }
+
+    static WidgetDay.Card cardForWidget(Context c, int appWidgetId, long now, int cap, int level) {
         String ymd = ClassPlans.ymd(now);
         int nowMin = ClassPlans.nowMinutes(now);
         ClassPlans.Ctx x = ClassPlans.load(c);
@@ -234,9 +283,15 @@ public final class ClassWidget extends AppWidgetProvider {
         }
         com.ecut.campus.data.Holidays.BreakInfo holidayBreak =
                 state == WidgetDay.OK ? com.ecut.campus.data.Holidays.activeBreak(x.t, ymd) : null;
-        String todoHint = TodoReminder.upcomingWidgetHint(c, now);
-        return WidgetDay.buildWithContext(state, ymd, week, x.start, today, tomorrow, nowMin, cap, level,
-                holidayBreak, todoHint);
+        com.ecut.campus.data.CourseTodo todoBook = CourseTodoStore.load(c);
+        String todoHint = todoBook.urgentWidgetHint(now, 2);
+        java.util.Map<String, Integer> pendingMap = todoBook.pendingCounts();
+        java.util.Set<String> urgentSet = todoBook.urgentCourseKeys(now);
+        List<com.ecut.campus.data.ExamCountdown.Entry> exams = ExamReminder.loadEntries(c);
+        com.ecut.campus.data.WidgetStyle.Config cfg = WidgetPrefs.loadFor(c, appWidgetId);
+        int dayOffset = WidgetPrefs.classDayOffset(c, appWidgetId, ymd);
+        return WidgetDay.buildEnhanced(state, ymd, week, x.start, today, tomorrow, nowMin, cap, level,
+                holidayBreak, todoHint, dayOffset, exams, pendingMap, urgentSet, cfg);
     }
 
     /** 下一次该刷新的时刻：最近的上课/下课/上课前 60 分钟/考试开考结束，没有就明早 0:01。 */
@@ -331,17 +386,15 @@ public final class ClassWidget extends AppWidgetProvider {
         return R.drawable.w_card;
     }
 
-    /** 一个小组件的整张 RemoteViews。photoLong > 0 时用自选背景图（长边像素上限）。 */
+    /** 一个小组件的整张 RemoteViews。photoLong > 0 时允许自定义壁纸（长边像素上限）。 */
     private static RemoteViews view(Context c, AppWidgetManager m, int id, WidgetDay.Card card, int cap, int level,
-                                    int theme, boolean night, int photoLong) {
+                                    int photoLong) {
         RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_classes);
-        WidgetBg.Look look = photoLong > 0
-                ? WidgetBg.compose(c, WidgetBg.sizeDp(m, id), night, Prefs.widgetMask(c), photoLong,
-                card.chips.isEmpty() ? null : WidgetBg.CHIPS_WIDE)
-                : null;
-        Palette pal = palette(c, theme, night, look);
-        int ca = chipAlpha(c, look, pal.itemTheme, night);
-        int itemTheme = pal.itemTheme, ink = pal.ink, sub = pal.sub, accent = pal.accent;
+        int[] dp = WidgetBg.sizeDp(m, id);
+        WidgetTheme.Resolved tr = WidgetTheme.resolve(c, id, dp, photoLong,
+                card.chips.isEmpty() ? null : WidgetBg.CHIPS_WIDE);
+        int itemTheme = tr.itemTheme, ink = tr.ink, sub = tr.sub, accent = tr.accent, ca = tr.chipAlpha;
+
         CharSequence title = card.title;
         if (card.numStart >= 0 && card.numEnd <= card.title.length()) {
             SpannableString sp = new SpannableString(card.title);
@@ -349,33 +402,39 @@ public final class ClassWidget extends AppWidgetProvider {
             title = sp;
         }
         v.setTextViewText(R.id.w_title, title);
-        // 拉成 2×2：标题已缩成「周二 · 还有 N 门」，字也小一号
-        v.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, level == WidgetDay.NARROW ? 16f : 18f);
+        float titleSp = level == WidgetDay.NARROW ? (tr.compact ? 14.5f : 16f) : (tr.compact ? 16.5f : 18f);
+        v.setTextViewTextSize(R.id.w_title, TypedValue.COMPLEX_UNIT_SP, titleSp);
         v.setTextViewText(R.id.w_sub, card.sub);
         v.setViewVisibility(R.id.w_sub, level == WidgetDay.NARROW ? View.GONE : View.VISIBLE);
         v.setTextViewText(R.id.w_note, card.note);
         v.setViewVisibility(R.id.w_note, card.chips.isEmpty() ? View.VISIBLE : View.GONE);
         v.setViewVisibility(R.id.w_list, card.chips.isEmpty() ? View.GONE : View.VISIBLE);
-        if (look != null) {
-            v.setImageViewBitmap(R.id.w_bg, look.bitmap);
-        } else {
-            v.setImageViewResource(R.id.w_bg, cardDrawable(c, theme, night));
-        }
-        if (pal.explicit) {
-            v.setTextColor(R.id.w_title, ink);
-            v.setTextColor(R.id.w_sub, sub);
-            v.setTextColor(R.id.w_note, sub);
-        }
-        // 列表：每个小组件一份（高度不同能放的条数不同），主题和背景版本也写进去，变了会换一份新的
+
+        // 右上角今天/明天手动切换按钮
+        v.setTextViewText(R.id.w_day_toggle, card.viewingTomorrow ? "‹ 今天" : "明天 ›");
+        v.setTextColor(R.id.w_day_toggle, card.viewingTomorrow ? accent : sub);
+        v.setViewVisibility(R.id.w_day_toggle, level == WidgetDay.NARROW ? View.GONE : View.VISIBLE);
+        Intent toggleIntent = new Intent(c, ClassWidget.class)
+                .setAction(ACTION_TOGGLE_DAY)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
+        PendingIntent togglePi = PendingIntent.getBroadcast(c, 7000 + (id & 0x7FF), toggleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        v.setOnClickPendingIntent(R.id.w_day_toggle, togglePi);
+
+        WidgetTheme.applyBackground(v, R.id.w_bg, tr);
+        v.setTextColor(R.id.w_title, ink);
+        v.setTextColor(R.id.w_sub, sub);
+        v.setTextColor(R.id.w_note, sub);
+
         Intent svc = new Intent(c, ClassWidgetService.class)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 .setData(Uri.parse("tangli-widget://classes/" + id + "?cap=" + cap + "&w=" + level + "&theme=" + itemTheme
-                        + "&v=" + BuildConfig.VERSION_CODE // 升级后换一份新列表，免得桌面用着旧连接
+                        + "&v=" + BuildConfig.VERSION_CODE
                         + "&r=" + RainWeather.widgetStamp(c)
-                        + (look != null ? "&bg=" + Prefs.widgetBgVer(c) + "&ca=" + ca : "")));
+                        + "&s=" + WidgetPrefs.version(c)
+                        + "&d=" + (card.viewingTomorrow ? 1 : 0)
+                        + "&bg=" + Prefs.widgetBgVer(c) + "&ca=" + ca));
         if (Build.VERSION.SDK_INT >= 31) {
-            // Android 12+：课程条直接装进小组件，不再让桌面去连列表服务。
-            // 有的桌面（如 vivo OriginOS）升级或进程被杀后连不上服务，只剩标题、下面一片空白。
             long builtAt = System.currentTimeMillis();
             RemoteViews.RemoteCollectionItems.Builder b = new RemoteViews.RemoteCollectionItems.Builder()
                     .setHasStableIds(false).setViewTypeCount(1);
@@ -387,7 +446,6 @@ public final class ClassWidget extends AppWidgetProvider {
             v.setRemoteAdapter(R.id.w_list, svc);
         }
         v.setPendingIntentTemplate(R.id.w_list, openTimetable(c, 73, true));
-        // 整张卡都能点：有的桌面（vivo 等）只认子视图上的点击，根布局上的不灵；列表只包住课程条，下面的空白交给卡片
         PendingIntent open = openTimetable(c, 72, false);
         v.setOnClickPendingIntent(android.R.id.background, open);
         v.setOnClickPendingIntent(R.id.w_content, open);
@@ -408,33 +466,28 @@ public final class ClassWidget extends AppWidgetProvider {
     static void render(Context c, AppWidgetManager m, int[] ids) {
         if (m == null || ids == null) return;
         long now = System.currentTimeMillis();
-        int theme = THEME_SYSTEM;
-        boolean night = false, photo = false;
-        try {
-            theme = theme(c);
-            night = isNight(c, theme);
-            // 自选背景图：每个小组件按自己的真实像素从存图裁切合成；失败就按默认纸色画
-            photo = WidgetBg.active(c);
-        } catch (Throwable ignored) {
-        }
         for (int id : ids) {
             boolean done = false;
             try {
                 int level = level(c, m, id);
                 int cap = capacity(c, m, id, level);
+                com.ecut.campus.data.WidgetStyle.Config cfg = WidgetPrefs.loadFor(c, id);
+                if (cfg.density == com.ecut.campus.data.WidgetStyle.DENSITY_COMPACT && level != WidgetDay.NARROW) {
+                    cap = Math.min(com.ecut.campus.data.RainForecast.WIDGET_MAX_CHIPS, cap + 1);
+                }
                 WidgetDay.Card card;
                 try {
-                    card = card(c, now, cap, level);
+                    card = cardForWidget(c, id, now, cap, level);
                 } catch (Exception e) {
                     card = new WidgetDay.Card();
                     card.title = "今日课程";
                     card.note = "打开驴驴课表看看";
                 }
-                // 位图太大被系统拒收（个别老系统）或 OOM 时先缩一半再试，再不行就不用图
-                int[] tries = photo ? new int[]{WidgetBg.FULL, 480, 0} : new int[]{0};
+                boolean usePhoto = cfg.style == com.ecut.campus.data.WidgetStyle.STYLE_PHOTO && WidgetBg.active(c);
+                int[] tries = usePhoto ? new int[]{WidgetBg.FULL, 480, 0} : new int[]{0};
                 for (int t = 0; t < tries.length && !done; t++) {
-                    try { // 位图每个小组件现解码、用完即弃
-                        m.updateAppWidget(id, view(c, m, id, card, cap, level, theme, night, tries[t]));
+                    try {
+                        m.updateAppWidget(id, view(c, m, id, card, cap, level, tries[t]));
                         done = true;
                     } catch (Throwable ignored) {
                     }

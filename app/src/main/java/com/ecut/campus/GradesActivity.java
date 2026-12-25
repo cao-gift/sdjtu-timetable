@@ -232,29 +232,41 @@ public class GradesActivity extends AppCompatActivity {
                 }).start();
     }
 
-    /** 本次打开时的新成绩完整键（学期|课程标识），避免跨学期同课号互相误清。 */
+    /** 本次打开时的新成绩完整键（学期|课程标识|考试性质），避免跨学期与正考/补考互相误清。 */
     private final java.util.Set<String> newIds = new java.util.HashSet<>();
 
     @Override
     protected void onResume() {
         super.onResume();
-        newIds.clear();
-        newIds.addAll(Prefs.newGradeKeys(this));
+        reloadNewIds();
         refresh();
     }
 
-    private boolean isNewGradeKey(String fullKey, String legacyCid) {
-        return newIds.contains(fullKey) || newIds.contains(legacyCid);
+    private void reloadNewIds() {
+        newIds.clear();
+        newIds.addAll(Prefs.newGradeKeys(this));
+    }
+
+    private boolean isNewGradeKey(String fullKey, String legacySemKey, String legacyCid) {
+        return newIds.contains(fullKey) || newIds.contains(legacySemKey) || newIds.contains(legacyCid);
     }
 
     /**
-     * 只把翻开过的那门（按 学期|课号 精确匹配）从「新成绩」里去掉；全部看完才收掉通知。
+     * 只把翻开过的那一条（按 学期|课号|考试性质 精确匹配）从「新成绩」里去掉；全部看完才收掉通知。
      */
-    private void markSeen(String fullKey, String legacyCid) {
+    private void markSeen(String fullKey, String legacySemKey, String legacyCid) {
+        newIds.remove(fullKey);
         java.util.List<String> keep = new java.util.ArrayList<>();
         for (String k : Prefs.newGradeKeys(this)) {
             if (k.equals(fullKey)) continue;
-            if (k.indexOf('|') < 0 && k.equals(legacyCid)) continue;
+            if (k.equals(legacySemKey)) {
+                newIds.remove(legacySemKey);
+                continue;
+            }
+            if (k.indexOf('|') < 0 && k.equals(legacyCid)) {
+                newIds.remove(legacyCid);
+                continue;
+            }
             keep.add(k);
         }
         Prefs.setNewGradeKeys(this, keep);
@@ -265,8 +277,23 @@ public class GradesActivity extends AppCompatActivity {
 
     private void refresh() {
         updateBanner();
+        reloadNewIds();
         currentGrades = GradesStore.load(this);
         currentGrades.recomputeAll();
+
+        // 在渲染胶囊与筛选列表之前先校验当前选中学期是否仍然存在，避免消失后闪现空页面
+        if (!"ALL".equals(selectedSemesterFilter)) {
+            boolean found = false;
+            for (Grades.SemesterGrades s : currentGrades.semesters) {
+                if (selectedSemesterFilter.equals(s.id)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                selectedSemesterFilter = "ALL";
+            }
+        }
 
         LinearLayout pillBox = findViewById(R.id.semester_pill_container);
         if (pillBox != null) {
@@ -443,8 +470,9 @@ public class GradesActivity extends AppCompatActivity {
 
             String cid = cg.code == null || cg.code.isEmpty() ? cg.name : cg.code;
             String semIdForKey = semOfCourse.get(cg);
-            String fullKey = (semIdForKey == null ? "" : semIdForKey) + "|" + cid;
-            boolean isNew = isNewGradeKey(fullKey, cid);
+            String fullKey = com.ecut.campus.data.GradeDiff.key(semIdForKey, cg);
+            String legacySemKey = com.ecut.campus.data.GradeDiff.legacyKey(semIdForKey, cg);
+            boolean isNew = isNewGradeKey(fullKey, legacySemKey, cid);
             String cleanName = displayCourseName(cg.name);
             if (isNew) {
                 android.text.SpannableString sp = new android.text.SpannableString("● " + cleanName);
@@ -465,9 +493,14 @@ public class GradesActivity extends AppCompatActivity {
             metaParts.add(creditText + " 学分");
             tvMeta.setText(android.text.TextUtils.join(" · ", metaParts));
 
-            double v = cg.scoreValue != null ? cg.scoreValue : (cg.isPassed ? 85.0 : 50.0);
-            boolean failed = !cg.isPassed || v < 60.0;
-            int ink = failed ? G.alarm() : G.INK;
+            Grades.DisplayStatus dispStatus = Grades.classifyStatus(cg);
+            boolean neutralStatus = dispStatus == Grades.DisplayStatus.DEFERRED
+                    || dispStatus == Grades.DisplayStatus.PENDING;
+            boolean failed = dispStatus == Grades.DisplayStatus.FAILED
+                    || dispStatus == Grades.DisplayStatus.ABSENT;
+            double v = cg.scoreValue != null ? cg.scoreValue
+                    : (neutralStatus ? 0.0 : (cg.isPassed ? 85.0 : 50.0));
+            int ink = neutralStatus ? G.SUB : (failed ? G.alarm() : G.INK);
             boolean covered = isNew && !revealed.contains(fullKey);
 
             String gpText = cg.gradePoint != null ? String.format(Locale.US, "%.2f", cg.gradePoint) : "";
@@ -481,7 +514,7 @@ public class GradesActivity extends AppCompatActivity {
                 extraTag = "";
             }
 
-            // 胶囊行绑定（未翻开的新成绩先遮蔽绩点/通过态，避免剧透）
+            // 胶囊行绑定（未翻开的新成绩先遮蔽绩点/通过态；缓考与待公布采用中性状态标签，不误标未通过）
             java.util.function.Consumer<Boolean> bindTags = isCovered -> {
                 if (h.tagRow == null) return;
                 List<String> texts = new ArrayList<>(3);
@@ -494,13 +527,20 @@ public class GradesActivity extends AppCompatActivity {
                     bgs.add(G.CHIP);
                     fgs.add(G.SUB);
                     monos.add(false);
+                } else if (neutralStatus) {
+                    texts.add(Grades.statusLabel(cg));
+                    bgs.add(G.CHIP);
+                    fgs.add(G.SUB);
+                    monos.add(false);
                 } else if (failed) {
-                    texts.add(gpText.isEmpty() ? "未通过" : "未通过 · 绩点 " + gpText);
+                    String stLbl = Grades.statusLabel(cg);
+                    texts.add(gpText.isEmpty() ? stLbl : stLbl + " · 绩点 " + gpText);
                     bgs.add(SdjtuStudyRoomsRenderer.warnChipBg());
                     fgs.add(SdjtuStudyRoomsRenderer.warnChipFg());
                     monos.add(!gpText.isEmpty());
                 } else {
-                    texts.add(gpText.isEmpty() ? "已通过" : "绩点 " + gpText);
+                    String passLbl = dispStatus == Grades.DisplayStatus.EXEMPT ? "免修" : "已通过";
+                    texts.add(gpText.isEmpty() ? passLbl : "绩点 " + gpText);
                     bgs.add(SdjtuStudyRoomsRenderer.freeChipBg());
                     fgs.add(SdjtuStudyRoomsRenderer.freeChipFg());
                     monos.add(!gpText.isEmpty());
@@ -558,10 +598,12 @@ public class GradesActivity extends AppCompatActivity {
                 row.setOnClickListener(rv -> {
                     if (revealed.contains(fullKey)) return;
                     revealed.add(fullKey);
-                    markSeen(fullKey, cid);
+                    markSeen(fullKey, legacySemKey, cid);
                     flipReveal(h, (View) tvScore.getParent(), showScore, bar, barW);
                 });
             } else {
+                row.setOnClickListener(null);
+                row.setClickable(false);
                 showScore.run();
                 lp.width = barW;
                 bar.setLayoutParams(lp);
@@ -704,6 +746,11 @@ public class GradesActivity extends AppCompatActivity {
                     public void onSuccess(int count) {
                         activeSync = null;
                         lastSyncError = "";
+                        // 同步带来的全新或变更未读键应重新保持遮挡待翻开（保留本次未变且已手动翻开的记录）
+                        for (String freshKey : Prefs.newGradeKeys(GradesActivity.this)) {
+                            revealed.remove(freshKey);
+                        }
+                        reloadNewIds();
                         refresh();
                         GaugeNotice.show(GradesActivity.this, "成绩已更新：" + count + " 门");
                     }
@@ -729,6 +776,14 @@ public class GradesActivity extends AppCompatActivity {
                         lastSyncError = message == null || message.isEmpty() ? "请稍后重试" : message;
                         refresh();
                         DiagLog.failDialog(GradesActivity.this, "成绩没同步成功", message);
+                    }
+
+                    @Override
+                    public void onSuperseded() {
+                        activeSync = null;
+                        lastSyncError = "";
+                        reloadNewIds();
+                        refresh();
                     }
                 });
         refresh();

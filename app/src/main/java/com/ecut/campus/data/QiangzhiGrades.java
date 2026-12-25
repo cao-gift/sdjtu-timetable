@@ -93,16 +93,60 @@ public final class QiangzhiGrades {
         return false;
     }
 
+    /** 统计单个成绩表格内实际有效的成绩数据行数（排除表头行与空行），用于拦截仅有表头的残缺分页。 */
+    public static int countDataRows(String tableHtml) {
+        if (tableHtml == null || tableHtml.isEmpty()) return 0;
+        Matcher tm = TABLE.matcher(tableHtml);
+        String body = tm.find() ? tm.group(1) : tableHtml;
+        int[] col = null;
+        int count = 0;
+        Matcher rm = TR.matcher(body);
+        while (rm.find()) {
+            List<String> cells = cells(rm.group(1));
+            if (cells.isEmpty()) continue;
+            if (col == null) {
+                col = header(cells);
+                continue;
+            }
+            String name = get(cells, col[C_NAME]);
+            if (name.isEmpty() || "课程名称".equals(name)) continue;
+            count++;
+        }
+        return count;
+    }
+
+    /** 成绩解析结果（含是否触及单次解析行数上限的截断标记）。 */
+    public static final class ParseResult {
+        public final Grades grades;
+        public final boolean truncated;
+        public final int parsedRows;
+
+        public ParseResult(Grades grades, boolean truncated, int parsedRows) {
+            this.grades = grades;
+            this.truncated = truncated;
+            this.parsedRows = parsedRows;
+        }
+    }
+
     /**
      * 当前页面有 #dataList 就直接用；否则同步 POST 查全部学期成绩。
      * 若教务返回分页成绩表，自动翻页合并，最多拉取 {@link #MAX_PAGES} 页，避免死循环。
-     * 只把成绩表格交回 Java；学校提示没权限时返回 __NOPERM__，没找到表返回 NOTABLE。
+     * 每一页均校验真实数据行数（拦截仅有表头的异常分页），只把成绩表格交回 Java。
      */
     public static String extractionJs() {
         return "(function(){" +
                 "try{" +
                 "var MAX_PAGES=" + MAX_PAGES + ";" +
                 "function pick(doc){var t=doc&&doc.getElementById('dataList');return t?t.outerHTML:'';}" +
+                "function countRows(doc){" +
+                "var t=doc&&doc.getElementById('dataList');if(!t)return 0;" +
+                "var trs=t.querySelectorAll('tr');var n=0;" +
+                "for(var i=0;i<trs.length;i++){" +
+                "var tds=trs[i].querySelectorAll('td');" +
+                "if(!tds||tds.length<2)continue;" +
+                "var txt=(trs[i].textContent||'').replace(/\\s+/g,'');" +
+                "if(!txt||txt.indexOf('课程名称')>=0||/暂无数据|没有符合条件/.test(txt))continue;" +
+                "n++;}return n;}" +
                 "function rawTotalPages(doc){" +
                 "if(!doc||!doc.body)return 1;" +
                 "var txt=doc.body.textContent||'';" +
@@ -129,6 +173,7 @@ public final class QiangzhiGrades {
                 "for(var pg=2;pg<=pages;pg++){" +
                 "try{var t2=postPage(url,pg);var d2=new DOMParser().parseFromString(t2,'text/html');" +
                 "var rp=pick(d2);if(!rp)return '__PARTIAL__:'+tables.length+'/'+pages+':empty_page_'+pg;" +
+                "if(countRows(d2)<=0)return '__PARTIAL__:'+tables.length+'/'+pages+':header_only_page_'+pg;" +
                 "if(seen[rp])return '__PARTIAL__:'+tables.length+'/'+pages+':dup_page_'+pg;" +
                 "seen[rp]=true;tables.push(rp);}catch(e){return '__PARTIAL__:'+tables.length+'/'+pages+':err_page_'+pg;}}" +
                 "return tables.join('\\n');}" +
@@ -141,8 +186,15 @@ public final class QiangzhiGrades {
 
     /** 解析一个或多个 #dataList 表格（支持分页合并与重复行去重）。永不抛异常；失败返回空 Grades。 */
     public static Grades parseHtml(String html) {
+        return parseHtmlDetailed(html).grades;
+    }
+
+    /** 解析成绩并上报是否触及 MAX_ROWS 截断上限，防止超长成绩单被静默截断覆盖。 */
+    public static ParseResult parseHtmlDetailed(String html) {
         Grades out = new Grades();
-        if (html == null || html.isEmpty()) return out;
+        boolean truncated = false;
+        int rowCount = 0;
+        if (html == null || html.isEmpty()) return new ParseResult(out, false, 0);
         try {
             List<String> tables = new ArrayList<>();
             Matcher tm = TABLE.matcher(html);
@@ -153,12 +205,11 @@ public final class QiangzhiGrades {
 
             Map<String, Grades.SemesterGrades> bySem = new LinkedHashMap<>();
             java.util.Set<String> seenRows = new java.util.HashSet<>();
-            int rowCount = 0;
 
             for (String table : tables) {
                 int[] col = null;
                 Matcher rm = TR.matcher(table);
-                while (rm.find() && rowCount < MAX_ROWS) {
+                while (rm.find()) {
                     List<String> cells = cells(rm.group(1));
                     if (cells.isEmpty()) continue;
                     if (col == null) {
@@ -184,6 +235,10 @@ public final class QiangzhiGrades {
                     }
                     String dedupeKey = semId + "|" + (code.isEmpty() ? name : code) + "|" + score + "|" + examType;
                     if (!seenRows.add(dedupeKey)) continue;
+                    if (rowCount >= MAX_ROWS) {
+                        truncated = true;
+                        break;
+                    }
                     rowCount++;
 
                     Grades.SemesterGrades sem = bySem.get(semId);
@@ -211,13 +266,14 @@ public final class QiangzhiGrades {
                     cg.isPassed = Grades.evaluatePassed(score, cg.scoreValue);
                     sem.courses.add(cg);
                 }
+                if (truncated) break;
             }
             out.semesters.addAll(bySem.values());
             out.sortSemestersDescending();
             out.recomputeAll();
         } catch (RuntimeException ignored) {
         }
-        return out;
+        return new ParseResult(out, truncated, rowCount);
     }
 
     private static final int C_TERM = 0, C_CODE = 1, C_NAME = 2, C_SCORE = 3, C_CREDIT = 4, C_GP = 5,

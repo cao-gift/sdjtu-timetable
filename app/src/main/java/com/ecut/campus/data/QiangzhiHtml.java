@@ -94,6 +94,16 @@ final class QiangzhiHtml {
         for (int i = CN_NUM.length - 1; i >= 0; i--) {
             if (t.contains("第" + CN_NUM[i] + "大节")) return new int[]{i * 2 + 1, i * 2 + 2};
         }
+        // 表头明确写单个小节号（如「第3节」「3节」「第三节」且非「大节」）时优先使用该节号，不按行号误推为第1-2节
+        if (list.size() == 1 && !t.contains("大节")) {
+            int a = list.get(0);
+            if (a > 0 && a <= 16) return new int[]{a, a};
+        }
+        if (!t.contains("大节")) {
+            for (int i = CN_NUM.length - 1; i >= 0; i--) {
+                if (t.contains("第" + CN_NUM[i] + "节")) return new int[]{i + 1, i + 1};
+            }
+        }
         int n = Math.max(1, dataRow);
         return new int[]{n * 2 - 1, n * 2};
     }

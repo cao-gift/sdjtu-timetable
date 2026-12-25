@@ -60,6 +60,23 @@ public final class IcsExporter {
         String start = WeekMath.normalizeToMonday(t.semester.startDate);
         if (start.isEmpty() || !Dates.valid(start)) return events;
         int totalWeeks = SemesterMetaPolicy.clampWeeks(t.semester.totalWeeks);
+        // 若课程或调课周次超过学期默认总周数（如第 21-30 周），同步纳入日历导出范围
+        for (Timetable.Course c : t.courses) {
+            if (c == null || c.sessions == null) continue;
+            for (Timetable.Session s : c.sessions) {
+                if (s == null || s.weeks == null) continue;
+                for (int w : s.weeks) {
+                    if (w > totalWeeks && w <= WeekRange.MAX_WEEK) totalWeeks = w;
+                }
+            }
+        }
+        if (t.adjusts != null) {
+            for (Timetable.Adjust a : t.adjusts) {
+                if (a != null && a.toWeek > totalWeeks && a.toWeek <= WeekRange.MAX_WEEK) {
+                    totalWeeks = a.toWeek;
+                }
+            }
+        }
         ScheduleSettings sched = schedule != null ? schedule : ScheduleSettings.createDefault();
 
         Set<String> seen = new HashSet<>();
@@ -67,7 +84,9 @@ public final class IcsExporter {
             WeekOverlay ov = WeekOverlay.build(t, start, week);
             for (Timetable.Course c : t.courses) {
                 for (Timetable.Session s : c.sessions) {
-                    if (s.dayOfWeek < 1 || s.dayOfWeek > 7 || !s.isActive(week)) continue;
+                    if (s.dayOfWeek < 1 || s.dayOfWeek > 7) continue;
+                    // 未确认周次（weeks 为空）禁止自动展开成整学期日历事件
+                    if (s.weeks == null || s.weeks.isEmpty() || !s.weeks.contains(week)) continue;
                     if (ov.cancelled.containsKey(s)) continue;
                     collectEvent(events, seen, start, sched, week, c, s);
                 }
@@ -146,7 +165,7 @@ public final class IcsExporter {
         int endMinutes = s.hasCustomTime()
                 ? Timetable.Session.minutesOf(s.timeEnd) : sched.endMinutes(secEnd);
         if (endMinutes <= startMinutes) {
-            endMinutes = Math.min(24 * 60 - 1, startMinutes + 45);
+            endMinutes = startMinutes + 45;
         }
 
         String summary = c.name == null ? "" : c.name.trim();
@@ -160,32 +179,28 @@ public final class IcsExporter {
         out.add(new CalendarEvent(ymd, startMinutes, endMinutes, summary, loc, desc));
     }
 
-    /** 将东八区 (yyyy-MM-dd, 当日分钟数) 转为 Epoch 毫秒。 */
+    /** 将东八区 (yyyy-MM-dd, 当日分钟数，支持 ≥1440 自然跨午夜) 转为 Epoch 毫秒。 */
     static long toCnMillis(String ymd, int minutes) {
         String[] parts = ymd.split("-");
         int year = Integer.parseInt(parts[0]);
         int month = Integer.parseInt(parts[1]) - 1;
         int day = Integer.parseInt(parts[2]);
-        int clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
+        int safe = Math.max(0, minutes);
+        int extraDays = safe / (24 * 60);
+        int remMin = safe % (24 * 60);
         Calendar cal = Calendar.getInstance(CN_TZ, Locale.US);
         cal.clear();
-        cal.set(year, month, day, clamped / 60, clamped % 60, 0);
+        cal.set(year, month, day, remMin / 60, remMin % 60, 0);
+        if (extraDays > 0) cal.add(Calendar.DAY_OF_YEAR, extraDays);
         return cal.getTimeInMillis();
     }
 
-    /** 将东八区 (yyyy-MM-dd, 当日分钟数) 转为 RFC 5545 标准 UTC 时间戳 yyyyMMdd'T'HHmmss'Z'。 */
+    /** 将东八区 (yyyy-MM-dd, 当日分钟数，支持 ≥1440 自然跨午夜) 转为 RFC 5545 标准 UTC 时间戳 yyyyMMdd'T'HHmmss'Z'。 */
     static String toUtcStamp(String ymd, int minutes) {
-        String[] parts = ymd.split("-");
-        int year = Integer.parseInt(parts[0]);
-        int month = Integer.parseInt(parts[1]) - 1;
-        int day = Integer.parseInt(parts[2]);
-        int clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
-        Calendar cal = Calendar.getInstance(CN_TZ, Locale.US);
-        cal.clear();
-        cal.set(year, month, day, clamped / 60, clamped % 60, 0);
+        long ms = toCnMillis(ymd, minutes);
         SimpleDateFormat fmt = new SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US);
         fmt.setTimeZone(UTC_TZ);
-        return fmt.format(cal.getTime());
+        return fmt.format(new Date(ms));
     }
 
     private static String nowUtcStamp() {
@@ -250,7 +265,7 @@ public final class IcsExporter {
         Map<String, Integer> uidCounts = new HashMap<>();
         for (ExamCountdown.Entry e : valid) {
             int st = e.startMin;
-            int en = e.endMin > st ? e.endMin : Math.min(23 * 60 + 55, st + 120);
+            int en = e.endMin > st ? e.endMin : (st + 120);
             String d = e.date.replace("-", "");
             String baseUid = "lvlv-exam-" + d + "-" + hm(st) + "-" + stableHash(e.name + "|" + e.room);
             int seq = uidCounts.getOrDefault(baseUid, 0);

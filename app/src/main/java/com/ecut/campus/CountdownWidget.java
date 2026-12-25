@@ -4,11 +4,10 @@ import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.RemoteViews;
-
-import androidx.core.content.ContextCompat;
 
 import com.ecut.campus.data.Dates;
 import com.ecut.campus.data.DayPlan;
@@ -16,7 +15,12 @@ import com.ecut.campus.data.WidgetProgress;
 
 import java.util.List;
 
-/** 2×2 桌面小组件「下一节课倒计时」：大号等宽倒计时 + 课名地点 + 正在上课进度条。 */
+/**
+ * 2×2 桌面小组件「下一节课倒计时」（升级版）：
+ * - 上课时显示下课倒计时 + 课堂进度条 + 下节换楼提示；
+ * - 课前显示上课倒计时 + 建议出发时间 + 跨教学楼提示；
+ * - 接入统一 6 种外观风格与独立实例覆盖。
+ */
 public final class CountdownWidget extends AppWidgetProvider {
 
     @Override
@@ -27,8 +31,18 @@ public final class CountdownWidget extends AppWidgetProvider {
     }
 
     @Override
+    public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle newOptions) {
+        render(c, m, new int[]{id});
+    }
+
+    @Override
     public void onEnabled(Context c) {
         WidgetRefreshWorker.schedule(c);
+    }
+
+    @Override
+    public void onDeleted(Context c, int[] appWidgetIds) {
+        WidgetPrefs.clearInstances(c, appWidgetIds);
     }
 
     @Override
@@ -50,33 +64,34 @@ public final class CountdownWidget extends AppWidgetProvider {
         com.ecut.campus.data.Holidays.BreakInfo holidayBreak =
                 semState == com.ecut.campus.data.WidgetDay.OK
                         ? com.ecut.campus.data.Holidays.activeBreak(x.t, ymd) : null;
-        return WidgetProgress.build(today, tomorrow, nowMin, examHint, todoHint,
-                semState, ymd, x.start, holidayBreak);
+        return WidgetProgress.buildEnhanced(today, tomorrow, nowMin, examHint, todoHint,
+                semState, ymd, x.start, holidayBreak, Prefs.classRemindLead(c));
     }
 
     static void render(Context c, AppWidgetManager m, int[] ids) {
         if (m == null || ids == null || ids.length == 0) return;
         long now = System.currentTimeMillis();
-        int theme = ClassWidget.theme(c);
-        boolean night = ClassWidget.isNight(c, theme);
-        Context tc = ClassWidget.themed(c, theme);
-        int ink = ContextCompat.getColor(tc, R.color.w_ink);
-        int sub = ContextCompat.getColor(tc, R.color.w_sub);
-        int accent = ContextCompat.getColor(tc, R.color.w_accent);
         WidgetProgress.Snapshot snap = buildSnapshot(c, now);
         PendingIntent open = ClassWidget.openTimetable(c, 75, false);
 
         for (int id : ids) {
             try {
+                int[] dp = WidgetBg.sizeDp(m, id, 150, 150);
+                WidgetTheme.Resolved tr = WidgetTheme.resolve(c, id, dp, 480, null);
                 RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_countdown);
-                v.setImageViewResource(R.id.wc_bg, ClassWidget.cardDrawable(c, theme, night));
-                v.setTextColor(R.id.wc_title, ink);
-                v.setTextColor(R.id.wc_detail, sub);
-                boolean urgent = snap.mode == WidgetProgress.MODE_LIVE;
-                v.setTextColor(R.id.wc_badge, urgent ? accent : sub);
-                v.setTextColor(R.id.wc_readout, urgent ? accent : ink);
-                v.setTextColor(R.id.wc_chrono, urgent ? accent : ink);
-                v.setTextViewText(R.id.wc_badge, snap.badge);
+                WidgetTheme.applyBackground(v, R.id.wc_bg, tr);
+                v.setTextColor(R.id.wc_title, tr.ink);
+                v.setTextColor(R.id.wc_detail, tr.sub);
+                boolean urgent = snap.mode == WidgetProgress.MODE_LIVE
+                        || !snap.departHint.isEmpty() && snap.departHint.contains("该出发");
+                v.setTextColor(R.id.wc_badge, urgent ? tr.accent : tr.sub);
+                v.setTextColor(R.id.wc_readout, urgent ? tr.accent : tr.ink);
+                v.setTextColor(R.id.wc_chrono, urgent ? tr.accent : tr.ink);
+                String badge = snap.badge;
+                if (!snap.roomChangeHint.isEmpty() && snap.mode == WidgetProgress.MODE_NEXT) {
+                    badge = "NEXT · " + snap.roomChangeHint;
+                }
+                v.setTextViewText(R.id.wc_badge, badge);
                 v.setTextViewText(R.id.wc_title, snap.title);
                 v.setTextViewText(R.id.wc_detail, snap.detail);
 

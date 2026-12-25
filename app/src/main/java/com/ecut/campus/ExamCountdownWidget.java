@@ -9,12 +9,20 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
 
-import androidx.core.content.ContextCompat;
-
+import com.ecut.campus.data.ExamCountdown;
 import com.ecut.campus.data.WidgetExam;
 
-/** 2×2 / 4×2 桌面小组件「考试倒计时」：大号等宽倒计时 + 科目/考场/座位 + 下一场预告。 */
+import java.util.List;
+
+/**
+ * 2×2 / 4×2 桌面小组件「考试倒计时」（升级版）：
+ * - 支持多场考试 ‹ / › 桌面切换、剩余场次指示、座位号隐私隐藏与考试结束状态；
+ * - 接入统一 6 种外观风格与独立实例覆盖。
+ */
 public final class ExamCountdownWidget extends AppWidgetProvider {
+
+    static final String ACTION_PREV_EXAM = "com.ecut.campus.EXAM_WIDGET_PREV";
+    static final String ACTION_NEXT_EXAM = "com.ecut.campus.EXAM_WIDGET_NEXT";
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
@@ -34,20 +42,43 @@ public final class ExamCountdownWidget extends AppWidgetProvider {
     }
 
     @Override
+    public void onDeleted(Context c, int[] appWidgetIds) {
+        WidgetPrefs.clearInstances(c, appWidgetIds);
+    }
+
+    @Override
     public void onDisabled(Context c) {
         ClassWidget.cancelTickIfIdle(c);
+    }
+
+    @Override
+    public void onReceive(Context c, Intent intent) {
+        super.onReceive(c, intent);
+        String act = intent == null ? null : intent.getAction();
+        if (ACTION_PREV_EXAM.equals(act) || ACTION_NEXT_EXAM.equals(act)) {
+            int wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
+            if (wid == AppWidgetManager.INVALID_APPWIDGET_ID) return;
+            int cur = WidgetPrefs.examIndex(c, wid);
+            WidgetPrefs.setExamIndex(c, wid, ACTION_PREV_EXAM.equals(act) ? cur - 1 : cur + 1);
+            AppWidgetManager m = AppWidgetManager.getInstance(c);
+            if (m != null) render(c, m, new int[]{wid});
+        }
+    }
+
+    private static PendingIntent stepIntent(Context c, String action, int widgetId, int salt) {
+        Intent i = new Intent(c, ExamCountdownWidget.class)
+                .setAction(action)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
+        return PendingIntent.getBroadcast(c, salt + (widgetId & 0x3FF), i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     static void render(Context c, AppWidgetManager m, int[] ids) {
         if (m == null || ids == null || ids.length == 0) return;
         long now = System.currentTimeMillis();
-        int theme = ClassWidget.theme(c);
-        boolean night = ClassWidget.isNight(c, theme);
-        Context tc = ClassWidget.themed(c, theme);
-        int ink = ContextCompat.getColor(tc, R.color.w_ink);
-        int sub = ContextCompat.getColor(tc, R.color.w_sub);
-        int accent = ContextCompat.getColor(tc, R.color.w_accent);
-        WidgetExam.Snapshot snap = WidgetExam.build(ExamReminder.loadEntries(c), now);
+        org.json.JSONObject examSnap = SdjtuStudyStore.load(c, SdjtuAcademicPages.Feature.EXAMS);
+        long examSyncedAt = examSnap == null ? 0L : examSnap.optLong("syncedAt", 0L);
+        List<ExamCountdown.Entry> entries = ExamReminder.loadEntries(c);
 
         Intent openIntent = new Intent(c, MainActivity.class)
                 .putExtra(MainActivity.EXTRA_ACTION, "open")
@@ -58,20 +89,35 @@ public final class ExamCountdownWidget extends AppWidgetProvider {
 
         for (int id : ids) {
             try {
+                int[] dp = WidgetBg.sizeDp(m, id, 150, 150);
+                WidgetTheme.Resolved tr = WidgetTheme.resolve(c, id, dp, 480, null);
+                int idx = WidgetPrefs.examIndex(c, id);
+                WidgetExam.Snapshot snap = WidgetExam.build(entries, now, examSyncedAt, idx, tr.config.hideSeat);
+
                 RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_exam_countdown);
-                v.setImageViewResource(R.id.we_bg, ClassWidget.cardDrawable(c, theme, night));
-                v.setTextColor(R.id.we_badge, snap.urgent ? accent : sub);
-                v.setTextColor(R.id.we_readout, snap.urgent ? accent : ink);
-                v.setTextColor(R.id.we_title, ink);
-                v.setTextColor(R.id.we_detail, sub);
-                v.setTextColor(R.id.we_secondary, sub);
+                WidgetTheme.applyBackground(v, R.id.we_bg, tr);
+                v.setTextColor(R.id.we_badge, snap.urgent ? tr.accent : tr.sub);
+                v.setTextColor(R.id.we_readout, snap.urgent ? tr.accent : tr.ink);
+                v.setTextColor(R.id.we_title, tr.ink);
+                v.setTextColor(R.id.we_detail, tr.sub);
+                v.setTextColor(R.id.we_secondary, tr.sub);
+                v.setTextColor(R.id.we_prev, tr.sub);
+                v.setTextColor(R.id.we_next, tr.sub);
 
                 v.setTextViewText(R.id.we_badge, snap.badge);
                 v.setTextViewText(R.id.we_readout, snap.readout);
                 v.setTextViewText(R.id.we_title, snap.title);
                 v.setTextViewText(R.id.we_detail, snap.detail);
 
-                boolean showSecondary = !snap.secondary.isEmpty() && ClassWidget.widthDp(m, id) >= 180;
+                boolean multi = snap.totalUpcoming >= 2;
+                v.setViewVisibility(R.id.we_prev, multi ? View.VISIBLE : View.GONE);
+                v.setViewVisibility(R.id.we_next, multi ? View.VISIBLE : View.GONE);
+                if (multi) {
+                    v.setOnClickPendingIntent(R.id.we_prev, stepIntent(c, ACTION_PREV_EXAM, id, 7400));
+                    v.setOnClickPendingIntent(R.id.we_next, stepIntent(c, ACTION_NEXT_EXAM, id, 7500));
+                }
+
+                boolean showSecondary = !snap.secondary.isEmpty() && dp[0] >= 180;
                 if (showSecondary) {
                     v.setViewVisibility(R.id.we_secondary, View.VISIBLE);
                     v.setTextViewText(R.id.we_secondary, snap.secondary);

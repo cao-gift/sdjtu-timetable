@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,6 +18,7 @@ import java.util.regex.Pattern;
  */
 public final class ExamCountdown {
 
+    private static final TimeZone CN_TZ = TimeZone.getTimeZone("Asia/Shanghai");
     private static final Pattern DATE = Pattern.compile(
             "(?<!\\d)(\\d{4})\\s*[-./年]\\s*(\\d{1,2})\\s*[-./月]\\s*(\\d{1,2})(?!\\d)日?");
     private static final Pattern ANY_CLOCK = Pattern.compile("(?<!\\d)(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)");
@@ -65,6 +67,13 @@ public final class ExamCountdown {
             this.fireAtMillis = fireAtMillis;
             this.leadLabel = leadLabel;
         }
+    }
+
+    public static String cnYmd(long millis) {
+        Calendar c = Calendar.getInstance(CN_TZ);
+        c.setTimeInMillis(millis);
+        return String.format(Locale.US, "%04d-%02d-%02d",
+                c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
     }
 
     /** 从 SdjtuStudyStore 保存的考试数据对象（{term, exams:[...]}）解析出完整列表。 */
@@ -141,14 +150,18 @@ public final class ExamCountdown {
         e.endMin = eMin;
         e.endEstimated = estimated;
 
-        Calendar cal = Calendar.getInstance();
+        Calendar cal = Calendar.getInstance(CN_TZ, Locale.US);
         cal.clear();
-        Calendar endCal = Calendar.getInstance();
+        Calendar endCal = Calendar.getInstance(CN_TZ, Locale.US);
         endCal.clear();
         if (sMin >= 0) {
             cal.set(y, m - 1, d, sMin / 60, sMin % 60, 0);
-            int refEnd = eMin > sMin ? eMin : Math.min(23 * 60 + 55, sMin + 120);
-            endCal.set(y, m - 1, d, refEnd / 60, refEnd % 60, 0);
+            if (eMin > sMin) {
+                endCal.set(y, m - 1, d, eMin / 60, eMin % 60, 0);
+            } else {
+                // 仅有开始时刻时按 +2 小时推算（允许自然跨午夜，严禁倒扣成早于开始时间）
+                endCal.setTimeInMillis(cal.getTimeInMillis() + 2 * ONE_HOUR_MS);
+            }
         } else {
             // 有日期但时刻待定：按全天边界计算，不伪造 09:00–11:00
             cal.set(y, m - 1, d, 0, 0, 0);
@@ -203,6 +216,124 @@ public final class ExamCountdown {
             break;
         }
         return "";
+    }
+
+    /** 触发条目的唯一去重键（精确到单场考试与具体触发时刻）。 */
+    public static String triggerKey(ReminderTrigger t) {
+        if (t == null || t.entry == null) return "";
+        return t.fireAtMillis + "|" + t.entry.stableId();
+    }
+
+    /**
+     * 扫描整个延迟补发窗口 (windowStartMs, nowMs] 内所有尚未送达的考试提醒；
+     * 若窗口内存在未送达项，则全部返回以统一补发（不跳过后一场）；
+     * 否则返回 nowMs 之后最早触发时刻的全部提醒。
+     */
+    public static List<ReminderTrigger> pendingRemindersInWindow(
+            List<Entry> list, long windowStartMs, long nowMs, java.util.Set<String> deliveredKeys) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+        List<ReminderTrigger> dueNow = new ArrayList<>();
+        for (Entry e : list) {
+            if (e == null || !e.hasExactStart() || e.endMillis <= nowMs) continue;
+            long[] fires = {e.startMillis - ONE_DAY_MS, e.startMillis - ONE_HOUR_MS};
+            String[] labels = {"明天考试", "1 小时后考试"};
+            for (int k = 0; k < fires.length; k++) {
+                long fireAt = fires[k];
+                if (fireAt > windowStartMs && fireAt <= nowMs) {
+                    ReminderTrigger t = new ReminderTrigger(e, fireAt, labels[k]);
+                    String key = triggerKey(t);
+                    if (deliveredKeys == null || !deliveredKeys.contains(key)) {
+                        dueNow.add(t);
+                    }
+                }
+            }
+        }
+        if (!dueNow.isEmpty()) {
+            dueNow.sort(Comparator.comparingLong((ReminderTrigger t) -> t.entry.startMillis)
+                    .thenComparingLong(t -> t.fireAtMillis));
+            return dueNow;
+        }
+        return nextReminders(list, nowMs);
+    }
+
+    public static final class NotificationText {
+        public final String title;
+        public final String body;
+
+        public NotificationText(String title, String body) {
+            this.title = title;
+            this.body = body;
+        }
+    }
+
+    /**
+     * 格式化考试提醒通知文案：
+     * - 仅当所有考试具有完全相同的开考时刻（同日同时分）时才共用开考时间与倒计时标题；
+     * - 不同开考时刻（例如相隔 23 小时的两场考试分别命中考前1小时与考前24小时）逐条标注各自日期、时间与倒计时。
+     */
+    public static NotificationText formatReminderNotification(List<Entry> matched, long nowMillis) {
+        if (matched == null || matched.isEmpty()) return new NotificationText("", "");
+        List<Entry> sorted = new ArrayList<>(matched);
+        sorted.sort(Comparator.comparingLong(e -> e.startMillis));
+        if (sorted.size() == 1) {
+            Entry e = sorted.get(0);
+            String startHm = Timetable.Session.formatHm(e.startMin);
+            String cd = countdownLabel(e, nowMillis);
+            String title = startHm + " 开考（" + cd + "）：" + e.name;
+            StringBuilder body = new StringBuilder();
+            if (!e.timeRaw.isEmpty()) body.append(e.timeRaw);
+            if (!e.room.isEmpty()) {
+                if (body.length() > 0) body.append(" · ");
+                body.append("考场 ").append(e.room);
+            }
+            if (!e.seat.isEmpty()) {
+                if (body.length() > 0) body.append(" · ");
+                body.append("座位号 ").append(e.seat);
+            }
+            if (!e.invigilator.isEmpty()) {
+                if (body.length() > 0) body.append(" · ");
+                body.append("监考 ").append(e.invigilator);
+            }
+            return new NotificationText(title, body.toString());
+        }
+
+        long firstStart = sorted.get(0).startMillis;
+        boolean allSameStart = true;
+        for (int i = 1; i < sorted.size(); i++) {
+            if (sorted.get(i).startMillis != firstStart) {
+                allSameStart = false;
+                break;
+            }
+        }
+
+        StringBuilder body = new StringBuilder();
+        if (allSameStart) {
+            Entry first = sorted.get(0);
+            String startHm = Timetable.Session.formatHm(first.startMin);
+            String cd = countdownLabel(first, nowMillis);
+            String title = startHm + " 共 " + sorted.size() + " 场考试（" + cd + "）";
+            for (Entry e : sorted) {
+                if (body.length() > 0) body.append('\n');
+                body.append("· ").append(e.name);
+                if (!e.room.isEmpty()) body.append(" · 考场 ").append(e.room);
+                if (!e.seat.isEmpty()) body.append(" · 座").append(e.seat);
+            }
+            return new NotificationText(title, body.toString());
+        }
+
+        String title = "你有 " + sorted.size() + " 项考试提醒";
+        for (Entry e : sorted) {
+            if (body.length() > 0) body.append('\n');
+            int days = calendarDaysBetween(nowMillis, e.startMillis);
+            String dayTag = days == 0 ? "今天" : (days == 1 ? "明天" : Dates.md(e.date));
+            String startHm = Timetable.Session.formatHm(e.startMin);
+            String cd = countdownLabel(e, nowMillis);
+            body.append("· ").append(dayTag).append(' ').append(startHm)
+                    .append(' ').append(e.name).append("（").append(cd).append("）");
+            if (!e.room.isEmpty()) body.append(" · ").append(e.room);
+            if (!e.seat.isEmpty()) body.append(" · 座").append(e.seat);
+        }
+        return new NotificationText(title, body.toString());
     }
 
     /** 找出下一次应触发的考试提醒（首条；无确切开考时刻的待定考试不发小时级提醒）。 */
@@ -295,22 +426,22 @@ public final class ExamCountdown {
     }
 
     private static boolean sameDay(long a, long b) {
-        Calendar ca = Calendar.getInstance();
+        Calendar ca = Calendar.getInstance(CN_TZ, Locale.US);
         ca.setTimeInMillis(a);
-        Calendar cb = Calendar.getInstance();
+        Calendar cb = Calendar.getInstance(CN_TZ, Locale.US);
         cb.setTimeInMillis(b);
         return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR)
                 && ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR);
     }
 
     private static int calendarDaysBetween(long fromMs, long toMs) {
-        Calendar a = Calendar.getInstance();
+        Calendar a = Calendar.getInstance(CN_TZ, Locale.US);
         a.setTimeInMillis(fromMs);
         a.set(Calendar.HOUR_OF_DAY, 0);
         a.set(Calendar.MINUTE, 0);
         a.set(Calendar.SECOND, 0);
         a.set(Calendar.MILLISECOND, 0);
-        Calendar b = Calendar.getInstance();
+        Calendar b = Calendar.getInstance(CN_TZ, Locale.US);
         b.setTimeInMillis(toMs);
         b.set(Calendar.HOUR_OF_DAY, 0);
         b.set(Calendar.MINUTE, 0);

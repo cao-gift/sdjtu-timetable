@@ -522,4 +522,62 @@ public final class Prefs {
     /** 检测到 Wi-Fi 时自动后台下载新版本安装包，默认关闭。 */
     public static boolean updateWifiBackground(Context ctx) { return sp(ctx).getBoolean("update_wifi_bg", false); }
     public static void setUpdateWifiBackground(Context ctx, boolean on) { sp(ctx).edit().putBoolean("update_wifi_bg", on).apply(); }
+
+    // ===== 按学期独立记录课表同步时间（避免历史同步覆盖当前学期时间戳） =====
+    public static long semesterSyncedAt(Context ctx, String semesterId) {
+        if (semesterId == null || semesterId.trim().isEmpty()) return 0L;
+        return sp(ctx).getLong("semester_synced_at_" + semesterId.trim(), 0L);
+    }
+    public static void setSemesterSyncedAt(Context ctx, String semesterId, long timeMs) {
+        if (semesterId == null || semesterId.trim().isEmpty()) return;
+        sp(ctx).edit().putLong("semester_synced_at_" + semesterId.trim(), Math.max(0L, timeMs)).apply();
+    }
+
+    // ===== 成绩通知隐私等级（默认隐藏分数，避免翻牌前剧透） =====
+    public static final int GRADE_NOTIFY_FULL = 0;
+    public static final int GRADE_NOTIFY_HIDE_SCORE = 1;
+    public static final int GRADE_NOTIFY_HIDE_COURSE = 2;
+    public static final int GRADE_NOTIFY_PRIVATE = 3;
+
+    public static int gradeNotifyPrivacy(Context ctx) {
+        return sp(ctx).getInt("grade_notify_privacy", GRADE_NOTIFY_HIDE_SCORE);
+    }
+    public static void setGradeNotifyPrivacy(Context ctx, int level) {
+        int clamped = Math.max(GRADE_NOTIFY_FULL, Math.min(GRADE_NOTIFY_PRIVATE, level));
+        sp(ctx).edit().putInt("grade_notify_privacy", clamped).apply();
+    }
+
+    // ===== 系统日历同步目标学期与托管事件 ID 追踪 =====
+    public static String calendarTargetSemesterId(Context ctx) {
+        return sp(ctx).getString("calendar_target_semester_id", "");
+    }
+    public static void setCalendarTargetSemesterId(Context ctx, String semId) {
+        sp(ctx).edit().putString("calendar_target_semester_id", semId == null ? "" : semId.trim()).apply();
+    }
+    public static java.util.Set<String> calendarManagedIds(Context ctx, String kindKey) {
+        java.util.Set<String> s = sp(ctx).getStringSet("calendar_managed_" + kindKey, null);
+        return s == null ? new java.util.LinkedHashSet<>() : new java.util.LinkedHashSet<>(s);
+    }
+    public static void setCalendarManagedIds(Context ctx, String kindKey, java.util.Set<String> ids) {
+        sp(ctx).edit().putStringSet("calendar_managed_" + kindKey,
+                ids == null ? new java.util.LinkedHashSet<>() : new java.util.LinkedHashSet<>(ids)).apply();
+    }
+    public static boolean calendarManagedMigrated(Context ctx) {
+        return sp(ctx).getBoolean("calendar_managed_migrated_v1", false);
+    }
+    public static void setCalendarManagedMigrated(Context ctx, boolean migrated) {
+        sp(ctx).edit().putBoolean("calendar_managed_migrated_v1", migrated).apply();
+    }
+    public static boolean calendarClassMigrated(Context ctx) {
+        return sp(ctx).getBoolean("calendar_class_migrated_v2", false);
+    }
+    public static void setCalendarClassMigrated(Context ctx, boolean migrated) {
+        sp(ctx).edit().putBoolean("calendar_class_migrated_v2", migrated).apply();
+    }
+    public static boolean calendarExamMigrated(Context ctx) {
+        return sp(ctx).getBoolean("calendar_exam_migrated_v2", false);
+    }
+    public static void setCalendarExamMigrated(Context ctx, boolean migrated) {
+        sp(ctx).edit().putBoolean("calendar_exam_migrated_v2", migrated).apply();
+    }
 }

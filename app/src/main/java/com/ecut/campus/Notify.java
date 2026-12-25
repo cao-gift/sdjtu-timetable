@@ -50,6 +50,31 @@ public final class Notify {
         }
     }
 
+    /** 通知总权限是否已开启（含 Android 13+ 运行时权限与系统总开关）。 */
+    public static boolean canNotify(Context c) {
+        if (c == null) return false;
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(c,
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+        return NotificationManagerCompat.from(c).areNotificationsEnabled();
+    }
+
+    /** 检查应用总通知权限及指定通知渠道是否均处于可用状态（单独关闭某通知渠道时返回 false）。 */
+    public static boolean canNotifyChannel(Context c, String channelId) {
+        if (!canNotify(c)) return false;
+        if (channelId == null || channelId.isEmpty()) return true;
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        NotificationChannel ch = nm.getNotificationChannel(channelId);
+        if (ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+            return false;
+        }
+        if (ch != null && ch.getGroup() != null && Build.VERSION.SDK_INT >= 28) {
+            android.app.NotificationChannelGroup grp = nm.getNotificationChannelGroup(ch.getGroup());
+            if (grp != null && grp.isBlocked()) return false;
+        }
+        return true;
+    }
+
     public static void requestPermissionIfNeeded(Activity a) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(a,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -58,33 +83,73 @@ public final class Notify {
     }
 
     public static void newGrades(Context ctx, List<Grades.CourseGrade> fresh) {
-        if (!Prefs.gradeNotify(ctx) || fresh.isEmpty()) return;
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
-                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+        postNewGrades(ctx, fresh, false);
+    }
+
+    /** 教务撤回部分成绩但仍有其他未读成绩时，静默刷新通知内容与数量，不再次响铃打扰用户（#148）。 */
+    public static void updateUnreadGradesSilently(Context ctx, List<Grades.CourseGrade> remainingUnread) {
+        if (remainingUnread == null || remainingUnread.isEmpty()) {
+            cancelNewGrades(ctx);
+            return;
+        }
+        postNewGrades(ctx, remainingUnread, true);
+    }
+
+    private static void postNewGrades(Context ctx, List<Grades.CourseGrade> fresh, boolean silentUpdate) {
+        if (!Prefs.gradeNotify(ctx) || fresh == null || fresh.isEmpty()) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.createNotificationChannel(new NotificationChannel(CH_GRADES, "新成绩",
                     NotificationManager.IMPORTANCE_DEFAULT));
         }
+        if (!canNotifyChannel(ctx, CH_GRADES)) return;
+        int privacy = Prefs.gradeNotifyPrivacy(ctx);
+        String title;
+        String summary;
         StringBuilder body = new StringBuilder();
-        for (int i = 0; i < fresh.size() && i < 5; i++) {
-            Grades.CourseGrade g = fresh.get(i);
-            if (body.length() > 0) body.append("\n");
-            body.append(g.name).append("  ").append(g.score);
+        if (privacy == Prefs.GRADE_NOTIFY_PRIVATE) {
+            title = "你有新的教务消息";
+            summary = "点击打开查看详情";
+            body.append(summary);
+        } else if (privacy == Prefs.GRADE_NOTIFY_HIDE_COURSE) {
+            title = "有 " + fresh.size() + " 门新成绩已公布";
+            summary = "点击进入成绩页翻牌查看";
+            body.append(summary);
+        } else if (privacy == Prefs.GRADE_NOTIFY_HIDE_SCORE) {
+            // 默认隐藏分数，避免在成绩翻牌前从通知栏剧透具体分数
+            title = fresh.size() == 1
+                    ? "出成绩了：" + fresh.get(0).name
+                    : "出了 " + fresh.size() + " 门新成绩";
+            for (int i = 0; i < fresh.size() && i < 5; i++) {
+                if (body.length() > 0) body.append("\n");
+                body.append(fresh.get(i).name).append(" · 成绩已公布");
+            }
+            if (fresh.size() > 5) body.append("\n…还有 ").append(fresh.size() - 5).append(" 门");
+            summary = fresh.size() == 1 ? "成绩已公布，点击翻牌查看" : body.toString().replace("\n", " · ");
+        } else {
+            title = fresh.size() == 1 ? "出成绩了：" + fresh.get(0).name : "出了 " + fresh.size() + " 门新成绩";
+            for (int i = 0; i < fresh.size() && i < 5; i++) {
+                Grades.CourseGrade g = fresh.get(i);
+                if (body.length() > 0) body.append("\n");
+                body.append(g.name).append("  ").append(g.score);
+            }
+            if (fresh.size() > 5) body.append("\n…还有 ").append(fresh.size() - 5).append(" 门");
+            summary = fresh.size() == 1 ? fresh.get(0).score : body.toString().replace("\n", " · ");
         }
-        if (fresh.size() > 5) body.append("\n…还有 ").append(fresh.size() - 5).append(" 门");
         Intent open = new Intent(ctx, GradesActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(ctx, 7, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String title = fresh.size() == 1 ? "出成绩了：" + fresh.get(0).name : "出了 " + fresh.size() + " 门新成绩";
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CH_GRADES)
                 .setSmallIcon(R.drawable.ic_nav_grades)
                 .setContentTitle(title)
-                .setContentText(fresh.size() == 1 ? fresh.get(0).score : body.toString().replace("\n", " · "))
+                .setContentText(summary)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setColor(ContextCompat.getColor(ctx, R.color.g_accent))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
+        if (silentUpdate) {
+            b.setSilent(true).setOnlyAlertOnce(true);
+        }
         try {
             NotificationManagerCompat.from(ctx).notify(ID_NEW_GRADES, b.build());
         } catch (SecurityException ignored) {
@@ -96,13 +161,12 @@ public final class Notify {
         if (ctx == null || !Prefs.scheduleChangeNotify(ctx)) return;
         int count = com.ecut.campus.data.SyncDiff.changeCount(diffSummary);
         if (count <= 0) return;
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(ctx,
-                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             nm.createNotificationChannel(new NotificationChannel(CH_SCHEDULE_CHANGE, "课表变动提醒",
                     NotificationManager.IMPORTANCE_DEFAULT));
         }
+        if (!canNotifyChannel(ctx, CH_SCHEDULE_CHANGE)) return;
         Intent open = new Intent(ctx, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_ACTION, "open")

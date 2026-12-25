@@ -153,6 +153,14 @@ final class MainSyncHelper {
                         a.refreshTimetableTab();
                         DiagLog.failDialog(a, "自动登录未成功", message);
                     }
+
+                    @Override
+                    public void onSuperseded() {
+                        a.activeSync = null;
+                        a.autoLoginBusy = false;
+                        a.refreshSettingsTab();
+                        a.refreshTimetableTab();
+                    }
                 });
     }
 
@@ -246,6 +254,14 @@ final class MainSyncHelper {
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
                         DiagLog.failDialog(a, kind.label + "没同步成功", message);
+                    }
+
+                    @Override
+                    public void onSuperseded() {
+                        a.activeSync = null;
+                        a.refreshTimetableSyncButton();
+                        a.refreshSettingsTab();
+                        a.refreshTimetableTab();
                     }
                 });
         a.refreshTimetableSyncButton();

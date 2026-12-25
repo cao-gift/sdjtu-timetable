@@ -264,6 +264,8 @@ public class CourseEditActivity extends AppCompatActivity {
             lp.setMarginEnd(dp(8));
             chip.setLayoutParams(lp);
             chip.setOnClickListener(v -> {
+                if (idx == selectedSessionIndex) return;
+                if (!validateCurrentForm()) return;
                 saveFormIntoSession();
                 selectedSessionIndex = idx;
                 renderSessionChips();
@@ -610,7 +612,21 @@ public class CourseEditActivity extends AppCompatActivity {
         }
     }
 
+    /** 统一校验当前正在编辑的时段（自定义时间、起止合法性等），非法时保留用户输入并阻止绕过。 */
+    private boolean validateCurrentForm() {
+        if (customTime) {
+            int st = Timetable.Session.minutesOf(timeStart);
+            int en = Timetable.Session.minutesOf(timeEnd);
+            if (st < 0 || en < 0 || en <= st) {
+                GaugeNotice.showLong(this, "结束时间必须晚于开始时间（当前 " + timeStart + " – " + timeEnd + "），请先修正");
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void addSession() {
+        if (!validateCurrentForm()) return;
         saveFormIntoSession();
         Timetable.Session s = new Timetable.Session();
         s.dayOfWeek = selectedDay;
@@ -655,10 +671,7 @@ public class CourseEditActivity extends AppCompatActivity {
             GaugeNotice.show(this, "请填写课程名称");
             return;
         }
-        if (customTime && Timetable.Session.minutesOf(timeEnd) <= Timetable.Session.minutesOf(timeStart)) {
-            GaugeNotice.show(this, "结束时间要晚于开始时间");
-            return;
-        }
+        if (!validateCurrentForm()) return;
         saveFormIntoSession();
 
         Timetable.Course target = editingCourse;
@@ -669,14 +682,27 @@ public class CourseEditActivity extends AppCompatActivity {
             timetable.courses.add(target);
         }
         String oldName = editingCourse == null ? null : editingCourse.name;
+        String oldTeacher = editingCourse == null || editingCourse.teacher == null ? "" : editingCourse.teacher.trim();
+        String newTeacher = etTeacher.getText().toString().trim();
         boolean renamed = oldName != null && !oldName.isEmpty() && !oldName.equals(name);
+        boolean teacherChanged = editingCourse != null && !oldTeacher.equals(newTeacher);
         target.name = name;
-        target.teacher = etTeacher.getText().toString().trim();
+        target.teacher = newTeacher;
         target.note = etNote.getText().toString().trim();
         target.colorIndex = selectedColor;
         target.colorTouched = true;
         target.sessions.clear();
-        for (Timetable.Session s : draftSessions) target.sessions.add(copySession(s));
+        for (Timetable.Session s : draftSessions) {
+            Timetable.Session copy = copySession(s);
+            // 修改课程默认教师时，同步更新仍沿用原默认教师的时段（保留单独设置的异名时段教师与分周教师）
+            if (teacherChanged) {
+                String st = copy.teacher == null ? "" : copy.teacher.trim();
+                if (st.isEmpty() || st.equals(oldTeacher)) {
+                    copy.teacher = newTeacher;
+                }
+            }
+            target.sessions.add(copy);
+        }
 
         // 改名时同步迁移归属于该课程的停调课记录，保持原课与调整关联不丢失
         boolean anotherCourseHasOldName = false;
@@ -706,10 +732,14 @@ public class CourseEditActivity extends AppCompatActivity {
                 if (!anotherCourseHasOldName) {
                     com.ecut.campus.data.CourseTodo todoBook = CourseTodoStore.load(this);
                     String oldKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(oldName);
+                    String newKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(name);
                     boolean todoChanged = false;
                     for (com.ecut.campus.data.CourseTodo.Item it : todoBook.items) {
-                        if (it != null && oldKey.equals(com.ecut.campus.data.CourseTodo.normalizeCourseKey(it.courseName))) {
+                        if (it == null) continue;
+                        if (oldKey.equals(it.courseKey)
+                                || oldKey.equals(com.ecut.campus.data.CourseTodo.normalizeCourseKey(it.courseName))) {
                             it.courseName = name;
+                            it.courseKey = newKey;
                             todoChanged = true;
                         }
                     }

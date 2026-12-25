@@ -37,7 +37,8 @@ public final class ExamReminder {
     private static final int REQ = 63;
     private static final long LATE_GRACE_MS = 5 * 60_000L;
     private static final String EX_IDS = "exam_ids";
-    private static final String EX_BATCH_KEY = "batch_key";
+    private static final String EX_TRIGGER_KEYS = "exam_trigger_keys";
+    private static final String KEY_DELIVERED_SET = "exam_delivered_keys";
 
     private ExamReminder() {}
 
@@ -56,45 +57,57 @@ public final class ExamReminder {
         return c.getApplicationContext().getSharedPreferences("reminder_state", Context.MODE_PRIVATE);
     }
 
+    private static Set<String> loadDelivered(Context c) {
+        Set<String> raw = state(c).getStringSet(KEY_DELIVERED_SET, null);
+        return raw == null ? new HashSet<>() : new HashSet<>(raw);
+    }
+
+    private static void recordDelivered(Context c, List<String> newKeys, long now) {
+        if (newKeys == null || newKeys.isEmpty()) return;
+        Set<String> set = loadDelivered(c);
+        set.addAll(newKeys);
+        // 清理 7 天前的旧记录，避免长期累积
+        long cutoff = now - 7L * ExamCountdown.ONE_DAY_MS;
+        set.removeIf(k -> {
+            int p = k.indexOf('|');
+            if (p <= 0) return false;
+            try { return Long.parseLong(k.substring(0, p)) < cutoff; }
+            catch (NumberFormatException ignored) { return false; }
+        });
+        state(c).edit().putStringSet(KEY_DELIVERED_SET, set).apply();
+    }
+
     public static void reschedule(Context c) {
+        if (c == null) return;
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         am.cancel(pending(c, null));
-        if (!Prefs.examRemind(c)) return;
+        // 未开启考前提醒、缺少通知权限或考试提醒渠道被用户关闭时，不排闹钟，避免宽限期内反复唤醒系统
+        if (!Prefs.examRemind(c) || !Notify.canNotifyChannel(c, CH)) return;
 
         long now = System.currentTimeMillis();
         List<ExamCountdown.Entry> all = loadEntries(c);
-        List<ExamCountdown.ReminderTrigger> batch = ExamCountdown.nextReminders(all, now - LATE_GRACE_MS);
+        Set<String> delivered = loadDelivered(c);
+        List<ExamCountdown.ReminderTrigger> batch =
+                ExamCountdown.pendingRemindersInWindow(all, now - LATE_GRACE_MS, now, delivered);
         if (batch.isEmpty()) return;
 
-        String delivered = state(c).getString("exam_delivered_key", "");
-        String batchKey = buildBatchKey(batch);
-        if (batch.get(0).fireAtMillis <= now && batchKey.equals(delivered)) {
-            batch = ExamCountdown.nextReminders(all, now);
-            if (batch.isEmpty()) return;
-            batchKey = buildBatchKey(batch);
-        }
-
         String[] ids = new String[batch.size()];
+        String[] keys = new String[batch.size()];
+        long earliestFire = Long.MAX_VALUE;
         for (int idx = 0; idx < batch.size(); idx++) {
-            ids[idx] = batch.get(idx).entry.stableId();
+            ExamCountdown.ReminderTrigger t = batch.get(idx);
+            ids[idx] = t.entry.stableId();
+            keys[idx] = ExamCountdown.triggerKey(t);
+            if (t.fireAtMillis < earliestFire) earliestFire = t.fireAtMillis;
         }
         Intent i = new Intent(c, Receiver.class);
         i.putExtra(EX_IDS, ids);
-        i.putExtra(EX_BATCH_KEY, batchKey);
+        i.putExtra(EX_TRIGGER_KEYS, keys);
 
-        long fire = Math.max(now + 1_500L, batch.get(0).fireAtMillis);
+        long fire = Math.max(now + 1_500L, earliestFire);
         PendingIntent pi = pending(c, i);
         Wake.at(c, fire, pi);
-    }
-
-    private static String buildBatchKey(List<ExamCountdown.ReminderTrigger> batch) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(batch.get(0).fireAtMillis);
-        for (ExamCountdown.ReminderTrigger t : batch) {
-            sb.append('|').append(t.entry.stableId());
-        }
-        return sb.toString();
     }
 
     private static PendingIntent pending(Context c, Intent extras) {
@@ -104,16 +117,33 @@ public final class ExamReminder {
     }
 
     static void post(Context c, Intent data) {
-        if (!Prefs.examRemind(c) || !ClassReminder.canNotify(c)) return;
-        String batchKey = data.getStringExtra(EX_BATCH_KEY);
-        if (batchKey != null && !batchKey.isEmpty()) {
-            if (batchKey.equals(state(c).getString("exam_delivered_key", ""))) return;
-            state(c).edit().putString("exam_delivered_key", batchKey).apply();
+        if (!Prefs.examRemind(c)) return;
+        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            NotificationChannel ch = new NotificationChannel(CH, "考试提醒", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("考前一天与考前一小时提醒考试时间与考场");
+            nm.createNotificationChannel(ch);
         }
+        // 必须在写入已送达记录之前检查总权限与考试通知渠道开关
+        if (!Notify.canNotifyChannel(c, CH)) return;
+
         String[] rawIds = data.getStringArrayExtra(EX_IDS);
+        String[] rawKeys = data.getStringArrayExtra(EX_TRIGGER_KEYS);
         if (rawIds == null || rawIds.length == 0) return;
 
-        Set<String> targetIds = new HashSet<>(Arrays.asList(rawIds));
+        Set<String> delivered = loadDelivered(c);
+        Set<String> targetIds = new HashSet<>();
+        List<String> keysToMark = new ArrayList<>();
+        for (int idx = 0; idx < rawIds.length; idx++) {
+            String key = (rawKeys != null && idx < rawKeys.length) ? rawKeys[idx] : null;
+            if (key != null && !key.isEmpty()) {
+                if (delivered.contains(key)) continue;
+                keysToMark.add(key);
+            }
+            targetIds.add(rawIds[idx]);
+        }
+        if (targetIds.isEmpty()) return;
+
         long now = System.currentTimeMillis();
         List<ExamCountdown.Entry> matched = new ArrayList<>();
         for (ExamCountdown.Entry e : loadEntries(c)) {
@@ -124,53 +154,14 @@ public final class ExamReminder {
         }
         if (matched.isEmpty()) return;
 
-        String title;
-        StringBuilder body = new StringBuilder();
-        if (matched.size() == 1) {
-            ExamCountdown.Entry e = matched.get(0);
-            String startHm = Timetable.Session.formatHm(e.startMin);
-            String cd = ExamCountdown.countdownLabel(e, now);
-            title = startHm + " 开考（" + cd + "）：" + e.name;
-            if (!e.timeRaw.isEmpty()) body.append(e.timeRaw);
-            if (!e.room.isEmpty()) {
-                if (body.length() > 0) body.append(" · ");
-                body.append("考场 ").append(e.room);
-            }
-            if (!e.seat.isEmpty()) {
-                if (body.length() > 0) body.append(" · ");
-                body.append("座位号 ").append(e.seat);
-            }
-            if (!e.invigilator.isEmpty()) {
-                if (body.length() > 0) body.append(" · ");
-                body.append("监考 ").append(e.invigilator);
-            }
-        } else {
-            ExamCountdown.Entry first = matched.get(0);
-            String startHm = Timetable.Session.formatHm(first.startMin);
-            String cd = ExamCountdown.countdownLabel(first, now);
-            title = startHm + " 共 " + matched.size() + " 场考试（" + cd + "）";
-            for (int k = 0; k < matched.size(); k++) {
-                ExamCountdown.Entry e = matched.get(k);
-                if (body.length() > 0) body.append('\n');
-                body.append("· ").append(e.name);
-                if (!e.room.isEmpty()) body.append(" · 考场 ").append(e.room);
-                if (!e.seat.isEmpty()) body.append(" · 座").append(e.seat);
-            }
-        }
-
-        NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            NotificationChannel ch = new NotificationChannel(CH, "考试提醒", NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("考前一天与考前一小时提醒考试时间与考场");
-            nm.createNotificationChannel(ch);
-        }
+        ExamCountdown.NotificationText nt = ExamCountdown.formatReminderNotification(matched, now);
         Intent open = new Intent(c, SdjtuExamActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PendingIntent pi = PendingIntent.getActivity(c, 11, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        String text = body.toString();
+        String text = nt.body;
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CH)
                 .setSmallIcon(R.drawable.ic_nav_timetable)
-                .setContentTitle(title)
+                .setContentTitle(nt.title)
                 .setContentText(text.isEmpty() ? "请提前核对准考证与考场" : text.replace('\n', ' '))
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setColor(androidx.core.content.ContextCompat.getColor(c, R.color.g_accent))
@@ -180,6 +171,8 @@ public final class ExamReminder {
                 .setContentIntent(pi);
         try {
             NotificationManagerCompat.from(c).notify(NOTIF_ID, b.build());
+            // 仅在真正提交通知成功后记录已送达
+            recordDelivered(c, keysToMark, now);
         } catch (SecurityException ignored) {
         }
     }

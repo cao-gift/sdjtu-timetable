@@ -39,52 +39,120 @@ public final class CourseTodoStore {
         }
     }
 
+    public static final class LoadResult {
+        public final CourseTodo book;
+        public final boolean corrupted;
+        public final String quarantineFile;
+
+        public LoadResult(CourseTodo book, boolean corrupted, String quarantineFile) {
+            this.book = book;
+            this.corrupted = corrupted;
+            this.quarantineFile = quarantineFile == null ? "" : quarantineFile;
+        }
+    }
+
+    private static final Object IO_LOCK = new Object();
+    private static volatile boolean lastCorrupted;
+    private static volatile String lastQuarantineFile = "";
+
+    /** 对最新磁盘待办副本执行原子增量更新，防止页面旧内存覆盖桌面小组件的修改。 */
+    public interface Mutator {
+        /** @return true 表示需要写回磁盘；false 表示无需写入 */
+        boolean mutate(CourseTodo latest);
+    }
+
+    public static final class MutateResult {
+        public final boolean saved;
+        public final boolean changed;
+        public final CourseTodo book;
+
+        public MutateResult(boolean saved, boolean changed, CourseTodo book) {
+            this.saved = saved;
+            this.changed = changed;
+            this.book = book;
+        }
+    }
+
+    public static MutateResult mutate(Context ctx, Mutator mutator) {
+        synchronized (IO_LOCK) {
+            CourseTodo latest = load(ctx);
+            if (mutator == null) return new MutateResult(true, false, latest);
+            boolean changed = mutator.mutate(latest);
+            if (!changed) return new MutateResult(true, false, latest);
+            boolean saved = save(ctx, latest);
+            return new MutateResult(saved, true, saved ? latest : load(ctx));
+        }
+    }
+
+    public static boolean wasLastLoadCorrupted() { return lastCorrupted; }
+    public static String lastQuarantineFileName() { return lastQuarantineFile; }
+
     public static CourseTodo load(Context ctx) {
-        if (ctx == null) return new CourseTodo();
-        File f = new File(ctx.getApplicationContext().getFilesDir(), FILE);
-        ArchiveQuarantine.recoverInterruptedReplace(f, CourseTodoStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
-        if (!f.exists()) return new CourseTodo();
-        String raw = null;
-        try (FileInputStream in = new FileInputStream(f);
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            raw = bos.toString("UTF-8");
-            JSONObject obj = new JSONObject(raw);
-            if (obj.has("items") && !obj.isNull("items") && obj.optJSONArray("items") == null) {
-                throw new org.json.JSONException("course_todos items 字段损坏");
+        return loadDetailed(ctx).book;
+    }
+
+    public static LoadResult loadDetailed(Context ctx) {
+        synchronized (IO_LOCK) {
+            if (ctx == null) return new LoadResult(new CourseTodo(), false, "");
+            File f = new File(ctx.getApplicationContext().getFilesDir(), FILE);
+            ArchiveQuarantine.recoverInterruptedReplace(f, CourseTodoStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.exists()) {
+                lastCorrupted = false;
+                lastQuarantineFile = "";
+                return new LoadResult(new CourseTodo(), false, "");
             }
-            return CourseTodo.fromJson(obj);
-        } catch (Throwable e) {
-            // 损坏时先隔离原始字节，避免下一次保存静默覆盖掉原始待办
-            File saved = ArchiveQuarantine.quarantineRaw(
-                    quarantineDir(ctx), "todos", raw != null ? raw : "", System.currentTimeMillis());
-            DiagLog.error(ctx, "todo", "course_todos.json 读取失败"
-                    + (saved != null ? "（原文件已隔离至 " + saved.getName() + "）" : ""), e);
-            return new CourseTodo();
+            String raw = null;
+            try (FileInputStream in = new FileInputStream(f);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                raw = bos.toString("UTF-8");
+                JSONObject obj = new JSONObject(raw);
+                if (!obj.has("items") || obj.isNull("items") || obj.optJSONArray("items") == null) {
+                    throw new org.json.JSONException("course_todos items 字段损坏");
+                }
+                CourseTodo parsed = CourseTodo.fromJson(obj);
+                lastCorrupted = false;
+                lastQuarantineFile = "";
+                return new LoadResult(parsed, false, "");
+            } catch (Throwable e) {
+                // 损坏时先隔离原始字节，避免下一次保存静默覆盖掉原始待办
+                File saved = ArchiveQuarantine.quarantineRaw(
+                        quarantineDir(ctx), "todos", raw != null ? raw : "", System.currentTimeMillis());
+                String qName = saved != null ? saved.getName() : "";
+                lastCorrupted = true;
+                lastQuarantineFile = qName;
+                DiagLog.error(ctx, "todo", "course_todos.json 读取失败"
+                        + (!qName.isEmpty() ? "（原文件已隔离至 " + qName + "）" : ""), e);
+                return new LoadResult(new CourseTodo(), true, qName);
+            }
         }
     }
 
     public static boolean save(Context ctx, CourseTodo book) {
-        if (ctx == null || book == null) return false;
-        File dst = new File(ctx.getApplicationContext().getFilesDir(), FILE);
-        try {
-            byte[] bytes = book.toJson().toString().getBytes(StandardCharsets.UTF_8);
-            return ArchiveQuarantine.replaceFileSafely(dst, bytes,
-                    CourseTodoStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
-        } catch (Throwable e) {
-            DiagLog.error(ctx, "todo", "保存作业待办失败", e);
-            return false;
+        synchronized (IO_LOCK) {
+            if (ctx == null || book == null) return false;
+            File dst = new File(ctx.getApplicationContext().getFilesDir(), FILE);
+            try {
+                byte[] bytes = book.toJson().toString().getBytes(StandardCharsets.UTF_8);
+                return ArchiveQuarantine.replaceFileSafely(dst, bytes,
+                        CourseTodoStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            } catch (Throwable e) {
+                DiagLog.error(ctx, "todo", "保存作业待办失败", e);
+                return false;
+            }
         }
     }
 
     public static void clear(Context ctx) {
-        if (ctx == null) return;
-        File dir = ctx.getApplicationContext().getFilesDir();
-        new File(dir, FILE).delete();
-        new File(dir, TMP).delete();
-        new File(dir, BAK).delete();
-        TodoPhotoStore.clearAll(ctx);
+        synchronized (IO_LOCK) {
+            if (ctx == null) return;
+            File dir = ctx.getApplicationContext().getFilesDir();
+            new File(dir, FILE).delete();
+            new File(dir, TMP).delete();
+            new File(dir, BAK).delete();
+            TodoPhotoStore.clearAll(ctx);
+        }
     }
 }

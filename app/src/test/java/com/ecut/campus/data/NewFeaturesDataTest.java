@@ -71,14 +71,14 @@ public class NewFeaturesDataTest {
         Grades local = new Grades();
         Grades.SemesterGrades s = new Grades.SemesterGrades();
         s.id = "2025-2026-2";
-        Grades.CourseGrade a = new Grades.CourseGrade(); a.code = "A1"; a.name = "高数";
+        Grades.CourseGrade a = new Grades.CourseGrade(); a.code = "A1"; a.name = "高数"; a.score = "85"; a.scoreValue = 85.0;
         s.courses.add(a);
         local.semesters.add(s);
         Grades remote = new Grades();
         Grades.SemesterGrades s2 = new Grades.SemesterGrades();
         s2.id = "2025-2026-2";
-        Grades.CourseGrade a2 = new Grades.CourseGrade(); a2.code = "A1"; a2.name = "高数";
-        Grades.CourseGrade b2 = new Grades.CourseGrade(); b2.code = "B2"; b2.name = "矿床学";
+        Grades.CourseGrade a2 = new Grades.CourseGrade(); a2.code = "A1"; a2.name = "高数"; a2.score = "85"; a2.scoreValue = 85.0;
+        Grades.CourseGrade b2 = new Grades.CourseGrade(); b2.code = "B2"; b2.name = "矿床学"; b2.score = "90"; b2.scoreValue = 90.0;
         s2.courses.add(a2); s2.courses.add(b2);
         remote.semesters.add(s2);
         assertEquals(1, GradeDiff.newGrades(local, remote).size());

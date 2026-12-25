@@ -56,22 +56,29 @@ public final class PinWidgetActivity extends AppCompatActivity {
         return new Intent(c, PinWidgetActivity.class);
     }
 
-    /** 设置里的按钮：让用户选择要添加的小组件样式（今日课程 / 4×4 周课表网格 / 2×2 倒计时 / 4×1 进度条 / 2×2 考试倒计时）。 */
+    /** 设置里的按钮：让用户选择要添加的 14 款桌面小组件之一。 */
     static void choose(android.app.Activity a) {
         GaugeDialog.pickList(a, "WIDGET · 桌面小组件", "选择要添加的桌面组件",
                 new String[]{
+                        "智能校园信息卡（4×2 旗舰）",
+                        "作业待办清单（4×2，可桌面勾选）",
+                        "当前空闲教室（4×2，实时查询）",
+                        "明日课表（4×2，早八与跨楼提示）",
+                        "近期考试安排（4×2，未来3-5场）",
+                        "学期进度刻度（2×2环形 / 4×1刻度）",
+                        "校园快捷工具箱（4×1 / 4×2）",
+                        "课程时间轴（4×4，含休息与考试）",
+                        "校园天气与出行（4×2，带伞与跨楼）",
                         "今日课程（4×2，可缩 2×2）",
-                        "本周课表网格（4×4，可缩 4×3）",
+                        "本周课表网格（4×4，支持切周）",
                         "下一节课倒计时（2×2）",
                         "今日进度条（4×1）",
-                        "考试倒计时（2×2，可拉 4×2）"
+                        "考试倒计时（2×2，支持切场）"
                 }, -1, which -> {
+                    String[] keys = {"smart", "todo", "freeroom", "tomorrow", "examlist", "term",
+                            "toolbox", "timeline", "weather", "class", "week", "countdown", "progress", "exam"};
                     Intent i = intent(a);
-                    if (which == 1) i.putExtra(EXTRA_WIDGET, "week");
-                    else if (which == 2) i.putExtra(EXTRA_WIDGET, "countdown");
-                    else if (which == 3) i.putExtra(EXTRA_WIDGET, "progress");
-                    else if (which == 4) i.putExtra(EXTRA_WIDGET, "exam");
-                    else i.putExtra(EXTRA_WIDGET, "class");
+                    i.putExtra(EXTRA_WIDGET, keys[Math.max(0, Math.min(keys.length - 1, which))]);
                     a.startActivity(i);
                 });
     }
@@ -157,6 +164,15 @@ public final class PinWidgetActivity extends AppCompatActivity {
 
     private Class<?> selectedProvider() {
         String k = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_WIDGET);
+        if ("smart".equals(k)) return SmartCampusWidget.class;
+        if ("todo".equals(k)) return TodoListWidget.class;
+        if ("freeroom".equals(k)) return FreeRoomWidget.class;
+        if ("tomorrow".equals(k)) return TomorrowWidget.class;
+        if ("examlist".equals(k)) return ExamListWidget.class;
+        if ("term".equals(k)) return TermProgressWidget.class;
+        if ("toolbox".equals(k)) return ToolboxWidget.class;
+        if ("timeline".equals(k)) return TimelineWidget.class;
+        if ("weather".equals(k)) return WeatherTravelWidget.class;
         if ("week".equals(k)) return WeekGridWidget.class;
         if ("countdown".equals(k)) return CountdownWidget.class;
         if ("progress".equals(k)) return DayProgressWidget.class;
@@ -168,11 +184,20 @@ public final class PinWidgetActivity extends AppCompatActivity {
         ((ImageView) findViewById(R.id.pin_preview)).setImageResource(
                 R.drawable.widget_classes_preview);
         Class<?> p = selectedProvider();
-        String label = p == WeekGridWidget.class ? "本周课表网格 · 4×4，可缩 4×3"
-                : (p == CountdownWidget.class ? "下一节课倒计时 · 2×2"
-                : (p == DayProgressWidget.class ? "今日进度条 · 4×1"
-                : (p == ExamCountdownWidget.class ? "考试倒计时 · 2×2，可拉 4×2"
-                : "今日课程 · 4×2，可拉成 2×2")));
+        String label = "今日课程 · 4×2，可拉成 2×2";
+        if (p == SmartCampusWidget.class) label = "智能校园信息卡 · 4×2 旗舰聚合";
+        else if (p == TodoListWidget.class) label = "作业待办清单 · 4×2 桌面勾选";
+        else if (p == FreeRoomWidget.class) label = "当前空闲教室 · 4×2 短时实时查询";
+        else if (p == TomorrowWidget.class) label = "明日课表 · 4×2 早八与考试提示";
+        else if (p == ExamListWidget.class) label = "近期考试安排 · 4×2 未来考试列表";
+        else if (p == TermProgressWidget.class) label = "学期进度刻度 · 2×2 环形 / 4×1 刻度";
+        else if (p == ToolboxWidget.class) label = "校园快捷工具箱 · 4×1 / 4×2 自定义入口";
+        else if (p == TimelineWidget.class) label = "课程时间轴 · 4×4 今日课程与午休";
+        else if (p == WeatherTravelWidget.class) label = "校园天气与出行 · 4×2 带伞与跨楼";
+        else if (p == WeekGridWidget.class) label = "本周课表网格 · 4×4 支持切周";
+        else if (p == CountdownWidget.class) label = "下一节课倒计时 · 2×2";
+        else if (p == DayProgressWidget.class) label = "今日进度条 · 4×1";
+        else if (p == ExamCountdownWidget.class) label = "考试倒计时 · 2×2 支持切场";
         ((TextView) findViewById(R.id.pin_name)).setText(label);
     }
 

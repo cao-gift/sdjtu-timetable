@@ -67,25 +67,29 @@ public class FreeTimeActivity extends AppCompatActivity {
         render();
     }
 
-    /** 对方开学日期不同的话，按同一个自然周对齐。 */
+    /** 对方开学日期不同的话，按同一个自然周对齐；对方尚未开学时返回 0，绝不套用自己的周次。 */
     private int weekFor(Timetable t) {
         String start = WeekMath.normalizeToMonday(t.semester.startDate);
-        if (myStart == null || myStart.isEmpty() || start == null || start.isEmpty() || start.equals(myStart))
-            return week;
-        String monday = WeekMath.weekRangeStart(myStart, week);
-        int w = WeekMath.weekOfDate(start, monday);
-        return w < 1 ? week : w;
+        return FreeTime.alignWeek(myStart, week, start);
     }
 
     private void render() {
         List<String> names = new ArrayList<>();
         List<Timetable> tables = new ArrayList<>();
+        List<ScheduleSettings> personSchedules = new ArrayList<>();
         names.add("我");
         tables.add(myTimetable);
+        personSchedules.add(schedule);
+        boolean hasStaleFriend = false;
+        long staleCutoff = System.currentTimeMillis() - 14L * 24 * 3600_000L;
         for (FriendStore.Friend f : allFriends) {
             if (selectedIds.contains(f.id)) {
                 names.add(f.name);
                 tables.add(f.shared.timetable);
+                ScheduleSettings fs = ScheduleSettings.fromShare(f.shared.schedule);
+                personSchedules.add(fs != null ? fs : schedule);
+                long stamp = f.shared.generatedAt > 0 ? f.shared.generatedAt : f.addedAt;
+                if (stamp > 0 && stamp < staleCutoff) hasStaleFriend = true;
             }
         }
         int[] weeks = new int[tables.size()];
@@ -169,12 +173,13 @@ public class FreeTimeActivity extends AppCompatActivity {
         }
         int[][] busyCount = new int[7][sections];
         for (int i = 0; i < tables.size(); i++) {
-            boolean[][] b = FreeTime.busy(tables.get(i), starts[i], weeks[i], sections);
+            boolean[][] b = FreeTime.busyOnBaseSchedule(
+                    tables.get(i), starts[i], weeks[i], personSchedules.get(i), schedule);
             for (int d = 0; d < 7; d++) for (int s = 0; s < sections; s++) if (b[d][s]) busyCount[d][s]++;
         }
 
         Grid grid = new Grid(this, busyCount, days, sections, tables.size(),
-                (dayIdx, secIdx) -> showSlotDetail(names, tables, starts, weeks, dayIdx + 1, secIdx + 1),
+                (dayIdx, secIdx) -> showSlotDetail(names, tables, starts, personSchedules, weeks, dayIdx + 1, secIdx + 1),
                 this::shiftWeek);
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 34 + sections * 44));
         gl.topMargin = Ui.dp(this, 8);
@@ -203,9 +208,11 @@ public class FreeTimeActivity extends AppCompatActivity {
         if (idx == 1) Ui.row(this, card, "--", "这周没有大家都空的时段", "换一周或调整上方勾选的同学试试", "", null);
 
         TextView legend = new TextView(this);
-        legend.setText(tables.size() > 2
+        String baseLegend = tables.size() > 2
                 ? "深色格子 = 所有人都有空；数字 = 有课人数；轻点任意格子查看谁有空"
-                : "深色格子 = 你们都有空；轻点任意格子查看该节课程详情");
+                : "深色格子 = 你们都有空；轻点任意格子查看该节课程详情";
+        if (hasStaleFriend) baseLegend += "\n提示：部分同学的分享课表已超过 14 天，调课记录可能已过期";
+        legend.setText(baseLegend);
         legend.setTextSize(11.5f);
         legend.setTextColor(G.MUTE);
         legend.setPadding(0, Ui.dp(this, 12), 0, 0);
@@ -219,9 +226,11 @@ public class FreeTimeActivity extends AppCompatActivity {
         render();
     }
 
-    private void showSlotDetail(List<String> names, List<Timetable> tables, String[] starts, int[] weeks,
+    private void showSlotDetail(List<String> names, List<Timetable> tables, String[] starts,
+                                List<ScheduleSettings> personSchedules, int[] weeks,
                                 int dayOfWeek, int section) {
-        FreeTime.SlotDetail detail = FreeTime.inspectSlot(names, tables, starts, weeks, dayOfWeek, section);
+        FreeTime.SlotDetail detail = FreeTime.inspectSlot(
+                names, tables, starts, personSchedules, schedule, weeks, dayOfWeek, section);
         String timeRange = schedule.startTime(section) + "–" + schedule.endTime(section);
         StringBuilder msg = new StringBuilder();
         if (!detail.freeNames.isEmpty()) {

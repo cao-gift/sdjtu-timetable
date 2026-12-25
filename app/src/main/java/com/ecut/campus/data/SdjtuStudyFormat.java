@@ -191,7 +191,32 @@ public final class SdjtuStudyFormat {
             for (PeriodSlot s : slots) {
                 if (selectedPeriod.equals(s.period)) return s.state;
             }
-            return normalizeState(room.optString("state"));
+            // 与目标连空筛选保持一致：按节次范围逐节核对，目标节次缺失时返回 unknown，严禁回退整间教室状态
+            int[] targetRange = parsePeriodRange(selectedPeriod);
+            if (targetRange != null) {
+                int len = targetRange[1] - targetRange[0] + 1;
+                String[] perSec = new String[len];
+                for (PeriodSlot s : slots) {
+                    int[] r = parsePeriodRange(s.period);
+                    if (r == null || r[1] < targetRange[0] || r[0] > targetRange[1]) continue;
+                    int a = Math.max(targetRange[0], r[0]);
+                    int b = Math.min(targetRange[1], r[1]);
+                    for (int sec = a; sec <= b; sec++) {
+                        String cur = perSec[sec - targetRange[0]];
+                        if (cur == null) perSec[sec - targetRange[0]] = s.state;
+                        else if (!cur.equals(s.state)) perSec[sec - targetRange[0]] = "unknown";
+                    }
+                }
+                boolean anyBusy = false;
+                boolean allFree = true;
+                for (String st : perSec) {
+                    if ("busy".equals(st)) { anyBusy = true; allFree = false; }
+                    else if (!"free".equals(st)) { allFree = false; }
+                }
+                if (anyBusy) return "busy";
+                return allFree ? "free" : "unknown";
+            }
+            return "unknown";
         }
         boolean anyFree = false;
         boolean anyUnknown = false;
@@ -327,6 +352,12 @@ public final class SdjtuStudyFormat {
         return -1;
     }
 
+    private static int slotStartMinutes(PeriodSlot slot, ScheduleSettings sched) {
+        int[] r = parsePeriodRange(slot.period);
+        if (r == null) return -1;
+        return sched.startMinutes(Math.min(sched.sectionCount(), r[0]));
+    }
+
     private static String slotStartTime(PeriodSlot slot, ScheduleSettings sched) {
         int[] r = parsePeriodRange(slot.period);
         if (r == null) return "";
@@ -410,8 +441,14 @@ public final class SdjtuStudyFormat {
                 }
                 boolean untilEnd = (lastFree == slots.size() - 1);
                 String untilTime = slotEndTime(slots.get(lastFree), sched);
+                String anchorStartStr = slotStartTime(anchor, sched);
+                int anchorStartMin = slotStartMinutes(anchor, sched);
+                // 若当前距下课不足 5 分钟已跳过本节指向下一节（anchorStartMin > nowMinutes），按真实开始时间提示而非“现在可用”
+                boolean startsLater = fromNow && nowMinutes >= 0 && anchorStartMin > nowMinutes;
                 boolean recommended = untilEnd || streakSlots >= 2;
-                String prefix = fromNow ? "从现在起" : "从 " + anchor.shortLabel + "起";
+                String prefix = startsLater
+                        ? (anchorStartStr.isEmpty() ? ("下节（" + anchor.shortLabel + "）起") : (anchorStartStr + " 起"))
+                        : (fromNow ? "从现在起" : "从 " + anchor.shortLabel + "起");
                 String hint;
                 if (untilEnd) {
                     hint = (recommended ? "推荐 · " : "") + prefix + "连空 " + streakSecs + " 节"
@@ -422,7 +459,9 @@ public final class SdjtuStudyFormat {
                 } else {
                     PeriodSlot nextSlot = (lastFree + 1 < slots.size()) ? slots.get(lastFree + 1) : null;
                     String nextStart = nextSlot != null ? slotStartTime(nextSlot, sched) : "";
-                    String baseLbl = fromNow ? "当前空闲" : anchor.shortLabel + "空闲";
+                    String baseLbl = startsLater
+                            ? (anchorStartStr.isEmpty() ? anchor.shortLabel + "空闲" : anchorStartStr + " 起空闲")
+                            : (fromNow ? "当前空闲" : anchor.shortLabel + "空闲");
                     String tail;
                     if (nextSlot != null && !"busy".equals(nextSlot.state)) {
                         tail = "（后续时段待核实）";
@@ -432,7 +471,9 @@ public final class SdjtuStudyFormat {
                     hint = baseLbl + (untilTime.isEmpty() ? "" : "至 " + untilTime) + tail;
                 }
                 String badge = "";
-                if (fromNow) {
+                if (startsLater) {
+                    badge = anchorStartStr.isEmpty() ? ("连空 " + streakSecs + " 节") : (anchorStartStr + " 起空闲");
+                } else if (fromNow) {
                     badge = untilEnd && !untilTime.isEmpty()
                             ? "连空至 " + untilTime
                             : "连空 " + streakSecs + " 节";
@@ -464,14 +505,25 @@ public final class SdjtuStudyFormat {
                         String st = slotStartTime(slots.get(nextFreeIdx), sched);
                         String en = slotEndTime(slots.get(nEnd), sched);
                         boolean nUntilEnd = (nEnd == slots.size() - 1);
-                        hint = "当前有课 · " + (st.isEmpty() ? slots.get(nextFreeIdx).shortLabel : st)
+                        String lead = "unknown".equals(anchor.state) ? "当前状态待核实" : "当前有课";
+                        hint = lead + " · " + (st.isEmpty() ? slots.get(nextFreeIdx).shortLabel : st)
                                 + " 起连空 " + nSecs + " 节"
                                 + (nUntilEnd && !en.isEmpty() ? "（至 " + en + "）" : "");
+                    } else if ("unknown".equals(anchor.state)) {
+                        hint = "当前时段状态待核实";
                     } else if ("busy".equals(anchor.state)) {
-                        hint = "当前至晚间均有课";
+                        boolean anyUnknownAfter = false;
+                        for (int j = anchorIdx + 1; j < slots.size(); j++) {
+                            if ("unknown".equals(slots.get(j).state)) { anyUnknownAfter = true; break; }
+                        }
+                        hint = anyUnknownAfter ? "当前有课（后续时段待核实）" : "当前至晚间均有课";
                     }
                 }
-                String badge = fromNow && "free".equals(effectiveState(room, "")) ? "当前有课" : "";
+                String badge = "";
+                if (fromNow) {
+                    if ("unknown".equals(anchor.state)) badge = "待核实";
+                    else if ("free".equals(effectiveState(room, ""))) badge = "当前有课";
+                }
                 return new StudyRecommendation(0, 0, maxAnySecs, false, "", anchorIdx,
                         fromNow, false, badge, hint);
             }
@@ -532,6 +584,24 @@ public final class SdjtuStudyFormat {
             }
         }
         return weekdayLabel(day);
+    }
+
+    /** 检查查询结果的 choices.periods 是否能完整覆盖目标起止节次 [startSection, endSection]。 */
+    public static boolean periodsCoverRange(JSONObject data, int startSection, int endSection) {
+        if (data == null || startSection <= 0 || endSection < startSection) return false;
+        JSONObject choices = data.optJSONObject("choices");
+        JSONArray periods = choices == null ? null : choices.optJSONArray("periods");
+        if (periods == null || periods.length() == 0) return false;
+        boolean[] covered = new boolean[endSection - startSection + 1];
+        for (int i = 0; i < periods.length(); i++) {
+            int[] r = parsePeriodRange(periods.optString(i, ""));
+            if (r == null || r[1] < startSection || r[0] > endSection) continue;
+            int a = Math.max(startSection, r[0]);
+            int b = Math.min(endSection, r[1]);
+            for (int sec = a; sec <= b; sec++) covered[sec - startSection] = true;
+        }
+        for (boolean ok : covered) if (!ok) return false;
+        return true;
     }
 
     /**
@@ -605,10 +675,17 @@ public final class SdjtuStudyFormat {
         if (rec != null && "今日已结束".equals(rec.badgeOverride)) {
             return "今日已结束";
         }
+        if (rec != null && "待核实".equals(rec.badgeOverride)) {
+            return "待核实";
+        }
         if (rec != null && !rec.untilTime.isEmpty() && (rec.streakSections > 0 || rec.untilDayEnd)) {
+            if (rec.badgeOverride != null && rec.badgeOverride.endsWith("起空闲")) {
+                return rec.badgeOverride + "至 " + rec.untilTime;
+            }
             return "可用至 " + rec.untilTime;
         }
         if (rec != null && rec.fromNowMode && rec.streakSections == 0) {
+            if ("unknown".equals(state)) return "待核实";
             return "free".equals(state) ? "当前有课" : "今日满课";
         }
         if ("free".equals(state)) return "有空闲";
