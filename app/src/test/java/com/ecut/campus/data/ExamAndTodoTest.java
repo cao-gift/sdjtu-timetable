@@ -13,6 +13,7 @@ import org.junit.Test;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 
 public class ExamAndTodoTest {
 
@@ -45,7 +46,7 @@ public class ExamAndTodoTest {
         assertEquals(11 * 60, math.endMin);
 
         // 2026-12-18 09:00 -> 剩 2 天，下一次提醒为考前一天（12-19 09:00）
-        Calendar c = Calendar.getInstance();
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
         c.clear();
         c.set(2026, Calendar.DECEMBER, 18, 9, 0, 0);
         long now1 = c.getTimeInMillis();

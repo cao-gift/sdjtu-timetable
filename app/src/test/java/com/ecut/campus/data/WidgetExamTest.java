@@ -10,12 +10,13 @@ import org.junit.Test;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.TimeZone;
 
 public class WidgetExamTest {
 
     @Test
     public void buildsUpcomingUrgentAndSecondaryPreviewSnapshots() throws Exception {
-        Calendar now = Calendar.getInstance();
+        Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
         now.set(2026, Calendar.DECEMBER, 10, 10, 0, 0);
         now.set(Calendar.MILLISECOND, 0);
         long nowMs = now.getTimeInMillis();

@@ -235,7 +235,10 @@ public class WidgetUpgradeAndNewTest {
 
     @Test
     public void todoWidgetSortsOverdueFirstAndSupportsUndoWindow() {
-        long now = cnMillis(2026, 12, 25, 14, 0);
+        Calendar localCal = Calendar.getInstance();
+        localCal.clear();
+        localCal.set(2026, Calendar.DECEMBER, 25, 14, 0, 0);
+        long now = localCal.getTimeInMillis();
         CourseTodo book = new CourseTodo();
         CourseTodo.Item future = book.add("大学英语", "翻译练习", "2026-12-28");
         CourseTodo.Item overdue = book.add("高等数学 A", "第五章作业", "2026-12-24");

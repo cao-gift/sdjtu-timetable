@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
+import java.util.TimeZone;
 
 /** 覆盖本次新增的节假日调休、考试时间轴、作业图片与截止提醒、小组件学期切换逻辑。 */
 public class PolishFeaturesDataTest {
@@ -50,7 +51,7 @@ public class PolishFeaturesDataTest {
                         .put(new JSONObject().put("name", "待定课程").put("time", ""))
                         .put(new JSONObject().put("name", "第二场未考").put("time", "2026-12-22 14:00-16:00"))
                         .put(new JSONObject().put("name", "最近一场").put("time", "2026-12-18 09:00-11:00")));
-        Calendar c = Calendar.getInstance();
+        Calendar c = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai"));
         c.clear();
         c.set(2026, Calendar.DECEMBER, 15, 10, 0, 0);
         long now = c.getTimeInMillis();
