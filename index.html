@@ -675,9 +675,25 @@
     .rel-kv div { display: flex; justify-content: space-between; gap: 10px; }
     .rel-kv span:first-child { color: var(--ink-3); }
     .rel-notes {
-      font-size: 14.5px; line-height: 1.85; color: var(--ink-2);
-      white-space: pre-wrap; word-break: break-word;
+      font-size: 14.5px; line-height: 1.75; color: var(--ink-2);
+      word-break: break-word;
     }
+    .rel-notes .rel-h2 {
+      font-size: 16.5px; font-weight: 800; color: var(--ink);
+      letter-spacing: -0.015em; margin: 0 0 10px;
+    }
+    .rel-notes .rel-h3 {
+      font-size: 12px; font-weight: 700; letter-spacing: 0.06em;
+      color: var(--ink-3); text-transform: uppercase;
+      margin: 16px 0 6px;
+    }
+    .rel-notes .rel-h3:first-child { margin-top: 0; }
+    .rel-notes .rel-ul {
+      margin: 6px 0 0; padding-left: 18px;
+    }
+    .rel-notes .rel-ul li { margin: 6px 0; }
+    .rel-notes .rel-p { margin: 6px 0; }
+    .rel-notes .rel-p:first-child { margin-top: 0; }
     .rel-notes strong { color: var(--ink); font-weight: 700; }
     .rel-notes code {
       font-family: var(--mono); font-size: 12.5px; color: var(--ink);
@@ -1676,7 +1692,7 @@
       function formatSize(bytes) { return (!bytes || bytes <= 0) ? "--" : (bytes / 1048576).toFixed(1) + " MB"; }
       function formatDate(iso) { const m = String(iso || "").match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : "--"; }
 
-      function formatNotesHtml(text) {
+      function formatInlineHtml(text) {
         return String(text || "")
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
@@ -1689,6 +1705,31 @@
             return part.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
           })
           .join("");
+      }
+
+      function formatNotesHtml(text) {
+        const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+        const out = [];
+        let list = [];
+        const flushList = () => {
+          if (!list.length) return;
+          out.push('<ul class="rel-ul">' + list.map((li) => "<li>" + li + "</li>").join("") + "</ul>");
+          list = [];
+        };
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) { flushList(); continue; }
+          const h3 = line.match(/^###\s+(.+)$/);
+          if (h3) { flushList(); out.push('<div class="rel-h3">' + formatInlineHtml(h3[1]) + "</div>"); continue; }
+          const h2 = line.match(/^#{1,2}\s+(.+)$/);
+          if (h2) { flushList(); out.push('<div class="rel-h2">' + formatInlineHtml(h2[1]) + "</div>"); continue; }
+          const bullet = line.match(/^[-*•]\s+(.+)$/);
+          if (bullet) { list.push(formatInlineHtml(bullet[1])); continue; }
+          flushList();
+          out.push('<p class="rel-p">' + formatInlineHtml(line) + "</p>");
+        }
+        flushList();
+        return out.join("");
       }
 
       function renderRelease(data) {
