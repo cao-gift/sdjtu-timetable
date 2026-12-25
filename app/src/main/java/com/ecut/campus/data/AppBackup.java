@@ -445,6 +445,10 @@ public final class AppBackup {
             rows.add(new CompareRow("显示与偏好", "当前配置", "将覆盖", ""));
         }
 
+        if (root.optJSONObject("widgetPrefs") != null) {
+            rows.add(new CompareRow("小组件外观", "当前样式", "将覆盖", ""));
+        }
+
         if (root.optJSONObject("fun") != null) {
             rows.add(new CompareRow("小工具记录", "当前记录", "将覆盖", ""));
         }

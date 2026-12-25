@@ -270,21 +270,23 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             existing.add(CourseTodo.normalizeCourseKey(c.name));
         }
         int added = 0;
-        double sumCr = 0.0;
         for (GpaSimulator.PlannedCourse c : extracted) {
             String nk = CourseTodo.normalizeCourseKey(c.name);
             if (!existing.add(nk)) continue;
             planned.add(c);
-            sumCr += c.credit;
             added++;
         }
         if (added == 0) {
             com.ecut.campus.GaugeNotice.show(this, "本学期在读课程已在预估列表中");
             return;
         }
-        // 同步把导入总学分带入上方剩余学分，方便联动反推
-        if (sumCr > 0) {
-            etRemainCredits.setText(formatNum(sumCr));
+        // 同步把当前全部预估课程总学分带入上方剩余学分，方便联动反推
+        double totalPlannedCredits = 0.0;
+        for (GpaSimulator.PlannedCourse c : planned) {
+            if (c.credit > 0) totalPlannedCredits += c.credit;
+        }
+        if (totalPlannedCredits > 0) {
+            etRemainCredits.setText(formatNum(totalPlannedCredits));
         }
         refreshProjection();
         com.ecut.campus.GaugeNotice.showLong(this, "已导入 " + added + " 门在读课（轻点任意行可拨刻度改预估分）");

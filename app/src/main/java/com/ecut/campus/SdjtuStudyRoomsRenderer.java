@@ -415,148 +415,202 @@ final class SdjtuStudyRoomsRenderer {
         return new RowsResult(items, countText);
     }
 
-    View bindRoomCard(SdjtuStudyActivity.Item item, String selectedPeriodFilter,
-                      int targetStartSec, int targetEndSec) {
+    private static final int MAX_PERIOD_CELLS = 10;
+
+    private static final class RoomHolder {
+        final TextView roomTv;
+        final TextView untilTv;
+        final LinearLayout strip;
+        final FrameLayout[] cellWraps = new FrameLayout[MAX_PERIOD_CELLS];
+        final LinearLayout[] cells = new LinearLayout[MAX_PERIOD_CELLS];
+        final GradientDrawable[] cellBgs = new GradientDrawable[MAX_PERIOD_CELLS];
+        final TextView[] pLabels = new TextView[MAX_PERIOD_CELLS];
+        final TextView[] stateTvs = new TextView[MAX_PERIOD_CELLS];
+        final View[] cursors = new View[MAX_PERIOD_CELLS];
+        final TextView hintTv;
+
+        RoomHolder(TextView roomTv, TextView untilTv, LinearLayout strip, TextView hintTv) {
+            this.roomTv = roomTv;
+            this.untilTv = untilTv;
+            this.strip = strip;
+            this.hintTv = hintTv;
+        }
+    }
+
+    View bindRoomCard(SdjtuStudyActivity.Item item, @Nullable View recycled,
+                      String selectedPeriodFilter, int targetStartSec, int targetEndSec) {
         RoomEntry r = item.room;
-        LinearLayout outer = new LinearLayout(a);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setPadding(0, 0, 0, dp(10));
+        View root = recycled;
+        RoomHolder h = root != null && root.getTag() instanceof RoomHolder ? (RoomHolder) root.getTag() : null;
+        if (h == null) {
+            LinearLayout outer = new LinearLayout(a);
+            outer.setOrientation(LinearLayout.VERTICAL);
+            outer.setPadding(0, 0, 0, dp(10));
 
-        LinearLayout card = SdjtuStudyActivity.makeCard(a);
+            LinearLayout card = SdjtuStudyActivity.makeCard(a);
+            LinearLayout top = new LinearLayout(a);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
 
-        // 首行：「1号楼 305　可用至 16:20」—— 房间号与连续可用时间并排一眼扫清
-        LinearLayout top = new LinearLayout(a);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView roomTv = text(16.5f, G.INK);
+            roomTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            roomTv.setSingleLine(true);
+            roomTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            top.addView(roomTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        String titleText = item.showBuilding
-                ? SdjtuStudyFormat.formatCompactRoomTitle(r.building, r.room)
-                : r.room;
-        TextView roomTv = text(16.5f, G.INK);
-        roomTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        roomTv.setText(titleText);
-        roomTv.setSingleLine(true);
-        roomTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        top.addView(roomTv, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView untilTv = text(13.5f, G.INK);
+            untilTv.setPadding(dp(10), 0, 0, 0);
+            untilTv.setSingleLine(true);
+            top.addView(untilTv);
+            card.addView(top);
 
-        boolean busyNow = r.rec.fromNowMode && r.rec.streakSections == 0 && "free".equals(r.state);
-        boolean hasUntil = r.untilPhrase.startsWith("可用至");
-        int untilColor = hasUntil
-                ? (r.rec.recommended ? freeChipFg() : G.INK)
-                : (busyNow ? G.SUB : ("unknown".equals(r.state) ? warnChipFg() : G.MUTE));
-
-        TextView untilTv = text(13.5f, untilColor);
-        untilTv.setTypeface(Typeface.create(Typeface.MONOSPACE, hasUntil ? Typeface.BOLD : Typeface.NORMAL));
-        untilTv.setPadding(dp(10), 0, 0, 0);
-        untilTv.setSingleLine(true);
-        untilTv.setText(r.untilPhrase);
-        top.addView(untilTv);
-        card.addView(top);
-
-        // 第二行：节次矩阵（浅绿=空闲、浅灰=占用、—=未知、细竖线=当前节次）
-        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
-        if (!r.periods.isEmpty()) {
             LinearLayout strip = new LinearLayout(a);
             strip.setOrientation(LinearLayout.HORIZONTAL);
             strip.setPadding(0, dp(10), 0, 0);
+            card.addView(strip);
 
-            for (int i = 0; i < r.periods.size(); i++) {
-                SdjtuStudyFormat.PeriodSlot slot = r.periods.get(i);
-                boolean isFree = "free".equals(slot.state);
-                boolean isUnknown = "unknown".equals(slot.state);
-                boolean focused = !rangeActive && !selectedPeriodFilter.isEmpty()
-                        && selectedPeriodFilter.equals(slot.period);
-                boolean inTargetRange = false;
-                if (rangeActive) {
-                    int[] pr = SdjtuStudyFormat.parsePeriodRange(slot.period);
-                    if (pr != null && pr[1] >= targetStartSec && pr[0] <= targetEndSec) {
-                        inTargetRange = true;
-                    }
-                }
-                boolean isCurrentSlot = !rangeActive && selectedPeriodFilter.isEmpty()
-                        && r.rec.fromNowMode && i == r.rec.anchorSlotIndex;
+            TextView hintTv = text(11.5f, G.SUB);
+            hintTv.setTypeface(Typeface.MONOSPACE);
+            hintTv.setPadding(0, dp(6), 0, 0);
+            card.addView(hintTv);
 
+            h = new RoomHolder(roomTv, untilTv, strip, hintTv);
+            int corner = dp(G.GLASS ? 8 : 5);
+            for (int i = 0; i < MAX_PERIOD_CELLS; i++) {
                 FrameLayout cellWrap = new FrameLayout(a);
-
                 LinearLayout cell = new LinearLayout(a);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER);
                 cell.setPadding(dp(3), dp(5), dp(3), dp(5));
 
                 GradientDrawable cbg = new GradientDrawable();
-                cbg.setCornerRadius(dp(G.GLASS ? 8 : 5));
-                if (isFree) {
-                    // 保持柔和浅绿填充表达空闲
-                    cbg.setColor(freeChipBg());
-                    if (inTargetRange) {
-                        cbg.setStroke(Math.max(1, dp(1.4f)), G.INK);
-                    } else if (focused || isCurrentSlot) {
-                        cbg.setStroke(Math.max(1, dp(1.4f)), freeChipFg());
-                    }
-                } else if (isUnknown) {
-                    cbg.setColor(warnChipBg());
-                    if (focused || isCurrentSlot) {
-                        cbg.setStroke(Math.max(1, dp(1.4f)), warnChipFg());
-                    }
-                } else {
-                    // 浅灰填充表达占用
-                    cbg.setColor(G.CHIP);
-                    if (focused || isCurrentSlot) {
-                        cbg.setStroke(Math.max(1, dp(1.4f)), focused ? G.INK : G.STROKE);
-                    }
-                }
+                cbg.setCornerRadius(corner);
                 cell.setBackground(cbg);
 
-                int slotFg = isFree ? freeChipFg() : (isUnknown ? warnChipFg() : G.MUTE);
-                TextView pLabel = text(10f, slotFg);
+                TextView pLabel = text(10f, G.MUTE);
                 pLabel.setTypeface(Typeface.MONOSPACE);
                 pLabel.setSingleLine(true);
-                pLabel.setText(slot.shortLabel.replace("节", ""));
                 cell.addView(pLabel);
 
-                TextView stateTv = text(11f, slotFg);
-                stateTv.setTypeface(isFree ? Typeface.DEFAULT_BOLD : Typeface.MONOSPACE);
+                TextView stateTv = text(11f, G.MUTE);
                 stateTv.setSingleLine(true);
                 stateTv.setPadding(0, dp(1), 0, 0);
-                stateTv.setText(isFree ? "空" : (isUnknown ? "—" : "占"));
                 cell.addView(stateTv);
 
                 cellWrap.addView(cell, new FrameLayout.LayoutParams(-1, -2));
 
-                // 当前节次：左侧内缩细竖线精准定位（纸墨朱砂 / 玻璃砖红）
-                if (isCurrentSlot) {
-                    View cursor = new View(a);
-                    GradientDrawable curBg = new GradientDrawable();
-                    curBg.setCornerRadius(dp(1));
-                    curBg.setColor(G.alarm());
-                    cursor.setBackground(curBg);
-                    FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                            Math.max(2, dp(2)), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
-                    clp.setMargins(dp(2), dp(5), 0, dp(5));
-                    cellWrap.addView(cursor, clp);
-                }
-
-                cellWrap.setContentDescription(slot.shortLabel
-                        + (isFree ? " 空闲" : isUnknown ? " 未知" : " 占用")
-                        + (isCurrentSlot ? "，当前节次" : ""));
+                View cursor = new View(a);
+                GradientDrawable curBg = new GradientDrawable();
+                curBg.setCornerRadius(dp(1));
+                curBg.setColor(G.alarm());
+                cursor.setBackground(curBg);
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                        Math.max(2, dp(2)), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+                clp.setMargins(dp(2), dp(5), 0, dp(5));
+                cellWrap.addView(cursor, clp);
 
                 LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, -2, 1f);
                 if (i > 0) wlp.setMarginStart(dp(5));
                 strip.addView(cellWrap, wlp);
+
+                h.cellWraps[i] = cellWrap;
+                h.cells[i] = cell;
+                h.cellBgs[i] = cbg;
+                h.pLabels[i] = pLabel;
+                h.stateTvs[i] = stateTv;
+                h.cursors[i] = cursor;
             }
-            card.addView(strip);
+
+            outer.addView(card);
+            outer.setTag(h);
+            root = outer;
         }
 
-        if (!r.rec.hintText.isEmpty() && (rangeActive || busyNow || !hasUntil)) {
-            TextView hintTv = text(11.5f, busyNow ? G.MUTE : G.SUB);
-            hintTv.setTypeface(Typeface.MONOSPACE);
-            hintTv.setPadding(0, dp(6), 0, 0);
-            hintTv.setText(r.rec.hintText);
-            card.addView(hintTv);
+        String titleText = item.showBuilding
+                ? SdjtuStudyFormat.formatCompactRoomTitle(r.building, r.room)
+                : r.room;
+        h.roomTv.setText(titleText);
+
+        boolean busyNow = r.rec.fromNowMode && r.rec.streakSections == 0 && "free".equals(r.state);
+        boolean hasUntil = r.untilPhrase.startsWith("可用至");
+        int untilColor = hasUntil
+                ? (r.rec.recommended ? freeChipFg() : G.INK)
+                : (busyNow ? G.SUB : ("unknown".equals(r.state) ? warnChipFg() : G.MUTE));
+        h.untilTv.setTextColor(untilColor);
+        h.untilTv.setTypeface(Typeface.create(Typeface.MONOSPACE, hasUntil ? Typeface.BOLD : Typeface.NORMAL));
+        h.untilTv.setText(r.untilPhrase);
+
+        boolean rangeActive = targetStartSec > 0 && targetEndSec >= targetStartSec;
+        int periodCount = Math.min(MAX_PERIOD_CELLS, r.periods.size());
+        h.strip.setVisibility(periodCount > 0 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < MAX_PERIOD_CELLS; i++) {
+            if (i >= periodCount) {
+                h.cellWraps[i].setVisibility(View.GONE);
+                continue;
+            }
+            h.cellWraps[i].setVisibility(View.VISIBLE);
+            SdjtuStudyFormat.PeriodSlot slot = r.periods.get(i);
+            boolean isFree = "free".equals(slot.state);
+            boolean isUnknown = "unknown".equals(slot.state);
+            boolean focused = !rangeActive && !selectedPeriodFilter.isEmpty()
+                    && selectedPeriodFilter.equals(slot.period);
+            boolean inTargetRange = false;
+            if (rangeActive) {
+                int[] pr = SdjtuStudyFormat.parsePeriodRange(slot.period);
+                if (pr != null && pr[1] >= targetStartSec && pr[0] <= targetEndSec) {
+                    inTargetRange = true;
+                }
+            }
+            boolean isCurrentSlot = !rangeActive && selectedPeriodFilter.isEmpty()
+                    && r.rec.fromNowMode && i == r.rec.anchorSlotIndex;
+
+            GradientDrawable cbg = h.cellBgs[i];
+            if (isFree) {
+                cbg.setColor(freeChipBg());
+                if (inTargetRange) {
+                    cbg.setStroke(Math.max(1, dp(1.4f)), G.INK);
+                } else if (focused || isCurrentSlot) {
+                    cbg.setStroke(Math.max(1, dp(1.4f)), freeChipFg());
+                } else {
+                    cbg.setStroke(0, 0);
+                }
+            } else if (isUnknown) {
+                cbg.setColor(warnChipBg());
+                if (focused || isCurrentSlot) {
+                    cbg.setStroke(Math.max(1, dp(1.4f)), warnChipFg());
+                } else {
+                    cbg.setStroke(0, 0);
+                }
+            } else {
+                cbg.setColor(G.CHIP);
+                if (focused || isCurrentSlot) {
+                    cbg.setStroke(Math.max(1, dp(1.4f)), focused ? G.INK : G.STROKE);
+                } else {
+                    cbg.setStroke(0, 0);
+                }
+            }
+
+            int slotFg = isFree ? freeChipFg() : (isUnknown ? warnChipFg() : G.MUTE);
+            h.pLabels[i].setTextColor(slotFg);
+            h.pLabels[i].setText(slot.shortLabel.replace("节", ""));
+
+            h.stateTvs[i].setTextColor(slotFg);
+            h.stateTvs[i].setTypeface(isFree ? Typeface.DEFAULT_BOLD : Typeface.MONOSPACE);
+            h.stateTvs[i].setText(isFree ? "空" : (isUnknown ? "—" : "占"));
+
+            h.cursors[i].setVisibility(isCurrentSlot ? View.VISIBLE : View.GONE);
+            h.cellWraps[i].setContentDescription(slot.shortLabel
+                    + (isFree ? " 空闲" : isUnknown ? " 未知" : " 占用")
+                    + (isCurrentSlot ? "，当前节次" : ""));
         }
 
-        outer.addView(card);
-        return outer;
+        boolean showHint = !r.rec.hintText.isEmpty() && (rangeActive || busyNow || !hasUntil);
+        h.hintTv.setVisibility(showHint ? View.VISIBLE : View.GONE);
+        if (showHint) {
+            h.hintTv.setTextColor(busyNow ? G.MUTE : G.SUB);
+            h.hintTv.setText(r.rec.hintText);
+        }
+        return root;
     }
 
     static int freeChipBg() { return G.mix(G.OK, G.CARD, G.NIGHT ? 0.78f : 0.86f); }

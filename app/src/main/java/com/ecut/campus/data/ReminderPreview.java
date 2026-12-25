@@ -58,6 +58,7 @@ public final class ReminderPreview {
         if (diff == 0) return "今天";
         if (diff == 1) return "明天";
         if (diff == 2) return "后天";
+        if (diff >= 7 || diff < 0) return Dates.md(targetYmd) + " " + Dates.cnDay(Dates.dayOfWeek(targetYmd));
         return Dates.cnDay(Dates.dayOfWeek(targetYmd));
     }
 

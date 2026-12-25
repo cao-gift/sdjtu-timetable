@@ -61,6 +61,62 @@ public final class TodoListWidgetService extends RemoteViewsService {
         return v;
     }
 
+    /**
+     * 构造单条待办 RemoteViews（放入非 ListView 容器 LinearLayout，兼容 API 29–35）：
+     * - 勾选圆圈直接绑定 Broadcast PendingIntent，桌面原地勾选无界面闪烁；
+     * - 标题与截止区直接绑定 Activity PendingIntent 打开作业页，彻底避开 Android 14/15 BAL 拦截与
+     *   RemoteCollectionItems 子项禁止 setOnClickPendingIntent 的限制。
+     */
+    static RemoteViews itemForRow(Context c, int appWidgetId, int rowIndex,
+                                  WidgetTodo.Row r, int ink, int sub, int accent, boolean night) {
+        RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_todo_item);
+        v.setTextViewText(R.id.wti_check, r.done ? "●" : "○");
+        v.setTextViewText(R.id.wti_title, r.title);
+        v.setTextViewText(R.id.wti_due, r.dueLabel);
+
+        int warnColor = night ? 0xFFF09A43 : 0xFFB4540A;
+        int tomorrowColor = night ? 0xFFD9B26F : 0xFF8A6421;
+        int dueColor;
+        boolean showFlag = false;
+        if (r.urgency == WidgetTodo.URGENCY_OVERDUE) {
+            dueColor = accent;
+            showFlag = true;
+        } else if (r.urgency == WidgetTodo.URGENCY_TODAY) {
+            dueColor = warnColor;
+            showFlag = true;
+        } else if (r.urgency == WidgetTodo.URGENCY_TOMORROW) {
+            dueColor = tomorrowColor;
+        } else {
+            dueColor = sub;
+        }
+
+        v.setTextColor(R.id.wti_check, showFlag ? dueColor : ink);
+        v.setTextColor(R.id.wti_title, ink);
+        v.setTextColor(R.id.wti_due, dueColor);
+        v.setTextColor(R.id.wti_flag, dueColor);
+        v.setViewVisibility(R.id.wti_flag, showFlag ? View.VISIBLE : View.GONE);
+
+        Intent toggleIntent = new Intent(c, TodoListWidget.class)
+                .setAction(TodoListWidget.ACTION_ITEM_CLICK)
+                .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                .putExtra(TodoListWidget.EXTRA_SUB, "toggle")
+                .putExtra(TodoListWidget.EXTRA_TODO_ID, r.id);
+        int baseReq = 8600 + ((appWidgetId & 0x1F) * 20) + (rowIndex & 0x0F);
+        android.app.PendingIntent togglePi = android.app.PendingIntent.getBroadcast(
+                c, baseReq, toggleIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+        v.setOnClickPendingIntent(R.id.wti_check, togglePi);
+
+        Intent openIntent = CourseTodoActivity.intent(c, r.courseName == null ? "" : r.courseName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        android.app.PendingIntent openPi = android.app.PendingIntent.getActivity(
+                c, baseReq + 512, openIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+        v.setOnClickPendingIntent(R.id.wti_body, openPi);
+        v.setOnClickPendingIntent(R.id.wti_flag, openPi);
+        return v;
+    }
+
     private static final class Factory implements RemoteViewsFactory {
         private final Context c;
         private final int appWidgetId, cap, ink, sub, accent;

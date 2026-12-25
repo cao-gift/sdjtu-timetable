@@ -44,6 +44,7 @@ public final class UpdateInstaller {
     private static final String CH_UPDATE = "app_update";
     private static final int NOTIF_UPDATE_ID = 2104;
     private static volatile boolean bgDownloading = false;
+    private static volatile boolean bgCancelRequested = false;
 
     /** 检查对应版本 APK 是否已下载并校验就绪。 */
     public static boolean isReady(Context c, Updater.Release r) {
@@ -57,25 +58,38 @@ public final class UpdateInstaller {
         if (a == null || r == null || bgDownloading) return;
         Context app = a.getApplicationContext();
         File done = target(app, r);
-        if (done.exists() && verify(app, done, r) == null) {
-            if (!silent && !a.isFinishing()) install(a, done, r);
-            return;
-        }
         bgDownloading = true;
+        bgCancelRequested = false;
         if (!silent) {
             GaugeNotice.show(a, "已开始在 Wi-Fi 下后台下载 " + r.tag + "…");
         }
         Bg.run(() -> {
             try {
+                if (done.exists() && verify(app, done, r) == null) {
+                    if (!silent) {
+                        Bg.main(() -> {
+                            if (!a.isFinishing() && !a.isDestroyed()) install(a, done, r);
+                        });
+                    }
+                    return;
+                }
                 File[] old = dir(app).listFiles();
-                if (old != null) for (File f : old) if (!f.equals(done)) f.delete();
+                if (old != null) for (File f : old) {
+                    if (!f.equals(done) && !f.getName().endsWith(".fg.part")) f.delete();
+                }
                 boolean[] cancelled = {false};
                 for (Source s : sources(r)) {
-                    File part = new File(dir(app), done.getName() + ".part");
+                    if (bgCancelRequested) break;
+                    File part = new File(dir(app), done.getName() + ".bg.part");
                     part.delete();
                     String err = download(s, part, r.size, cancelled, (got, total) -> {
-                        if (!silent) postBgProgress(app, r.tag, got, total);
+                        if (bgCancelRequested) cancelled[0] = true;
+                        if (!silent && !bgCancelRequested) postBgProgress(app, r.tag, got, total);
                     });
+                    if (bgCancelRequested) {
+                        part.delete();
+                        break;
+                    }
                     if (err == null) {
                         err = verify(app, part, r);
                         if (err == null && part.renameTo(done)) {
@@ -134,7 +148,7 @@ public final class UpdateInstaller {
     private static void postBgReady(Context c, Updater.Release r) {
         if (!ClassReminder.canNotify(c)) return;
         ensureUpdateChannel(c);
-        Intent open = new Intent(c, MainActivity.class)
+        Intent open = new Intent(c, AboutActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         android.app.PendingIntent pi = android.app.PendingIntent.getActivity(c, 12, open,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
@@ -176,28 +190,28 @@ public final class UpdateInstaller {
         return new File(dir(c), "lvlv-" + safe + ".apk");
     }
 
+    private static volatile boolean fgDownloading;
+
     /** 已经装上的版本留下的安装包、下到一半的文件都删掉。打开 App 时调用。 */
     public static void cleanup(Context c) {
         File d = new File(c.getCacheDir(), DIR);
         File[] fs = d.listFiles();
         if (fs == null) return;
         for (File f : fs) {
-            if (!f.getName().endsWith(".apk")) { f.delete(); continue; }
+            String name = f.getName();
+            if (name.endsWith(".bg.part") && bgDownloading) continue;
+            if (name.endsWith(".fg.part") && fgDownloading) continue;
+            if (!name.endsWith(".apk")) { f.delete(); continue; }
             PackageInfo pi = archiveInfo(c, f);
             if (pi == null || pi.getLongVersionCode() <= BuildConfig.VERSION_CODE) f.delete();
         }
     }
 
     public static void start(Activity a, Updater.Release r) {
+        if (a == null || r == null || a.isFinishing() || a.isDestroyed()) return;
+        // 前台主动点击更新时让出后台下载，避免前后台并发竞写同一 .part 文件
+        bgCancelRequested = true;
         File done = target(a, r);
-        if (done.exists() && verify(a, done, r) == null) {
-            install(a, done, r);
-            return;
-        }
-        // 别的版本的旧包先清掉
-        File[] old = dir(a).listFiles();
-        if (old != null) for (File f : old) if (!f.equals(done)) f.delete();
-
         float dp = a.getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -211,7 +225,7 @@ public final class UpdateInstaller {
         status.setTextSize(13f);
         status.setTextColor(G.SUB);
         status.setPadding(0, Math.round(12 * dp), 0, 0);
-        status.setText("正在连接…");
+        status.setText("正在检查已下载安装包…");
         box.addView(status);
         final boolean[] cancelled = {false};
         AlertDialog dlg = new AlertDialog.Builder(a)
@@ -221,7 +235,23 @@ public final class UpdateInstaller {
                 .setNegativeButton("取消", (d, w) -> cancelled[0] = true)
                 .show();
 
+        Context app = a.getApplicationContext();
         Bg.run(() -> {
+            fgDownloading = true;
+            try {
+            if (done.exists() && verify(app, done, r) == null) {
+                Bg.main(() -> {
+                    if (a.isFinishing() || a.isDestroyed()) return;
+                    if (dlg.isShowing()) dlg.dismiss();
+                    install(a, done, r);
+                });
+                return;
+            }
+            // 别的版本的旧包先清掉（不删后台正在收尾的 .bg.part）
+            File[] old = dir(app).listFiles();
+            if (old != null) for (File f : old) {
+                if (!f.equals(done) && !f.getName().endsWith(".bg.part")) f.delete();
+            }
             String lastErr = "";
             for (Source s : sources(r)) {
                 if (cancelled[0]) break;
@@ -229,7 +259,7 @@ public final class UpdateInstaller {
                     bar.setIndeterminate(true);
                     status.setText("正在从" + s.label + "下载…");
                 });
-                File part = new File(dir(a), done.getName() + ".part");
+                File part = new File(dir(app), done.getName() + ".fg.part");
                 part.delete();
                 String err = download(s, part, r.size, cancelled, (got, total) -> Bg.main(() -> {
                     if (total > 0) {
@@ -270,6 +300,9 @@ public final class UpdateInstaller {
                                 r.pageUrl == null || r.pageUrl.isEmpty() ? Updater.defaultDownloadPageUrl() : r.pageUrl))
                         .show();
             });
+            } finally {
+                fgDownloading = false;
+            }
         });
     }
 

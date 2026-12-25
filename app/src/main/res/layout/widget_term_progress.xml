@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- #07 学期进度小组件（2×2 环形 Gauge / 4×1 横向刻度 Gauge 自动适配）：点右上角切换 6 种统计模式 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/wtp_root"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/wtp_image"

@@ -194,9 +194,12 @@ public final class PlanExporter {
                 XlsxWriter.Cell creditCell = !r.creditRaw.isEmpty() && r.creditRaw.matches("^[0-9]+(?:\\.[0-9]+)?$")
                         ? XlsxWriter.Cell.number(r.creditValue, XlsxWriter.STYLE_NUM_1)
                         : XlsxWriter.Cell.text(r.creditRaw, XlsxWriter.STYLE_CELL);
-                XlsxWriter.Cell hoursCell = !r.hours.isEmpty() && r.hours.matches("^[0-9]+$")
-                        ? XlsxWriter.Cell.integer(Long.parseLong(r.hours), XlsxWriter.STYLE_NUM_INT)
-                        : XlsxWriter.Cell.text(r.hours, XlsxWriter.STYLE_CELL);
+                XlsxWriter.Cell hoursCell = XlsxWriter.Cell.text(r.hours, XlsxWriter.STYLE_CELL);
+                if (!r.hours.isEmpty() && r.hours.matches("^[0-9]{1,18}$")) {
+                    try {
+                        hoursCell = XlsxWriter.Cell.integer(Long.parseLong(r.hours), XlsxWriter.STYLE_NUM_INT);
+                    } catch (NumberFormatException ignored) {}
+                }
                 int statusStyle = r.progressStatus == PlanProgress.Status.PASSED
                         ? XlsxWriter.STYLE_STATUS_OK
                         : (r.progressStatus == PlanProgress.Status.FAILED

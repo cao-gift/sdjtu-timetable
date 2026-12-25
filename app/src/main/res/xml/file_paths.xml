@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-files-path name="export" path="export/" />
+    <files-path name="export_internal" path="export/" />
     <cache-path name="updates" path="updates/" />
     <cache-path name="qr_scan" path="qr_scan/" />
     <files-path name="todo_photos" path="todo_photos/" />

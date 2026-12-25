@@ -185,8 +185,14 @@ final class CalendarSyncManager {
                     }
                 }
                 try {
-                    if (doFull) syncInternal(app, false, false);
-                    else syncInternal(app, false, true);
+                    if (doFull) {
+                        Result r = syncInternal(app, false, false);
+                        if (doExams && !r.includedExams) {
+                            syncInternal(app, false, true);
+                        }
+                    } else {
+                        syncInternal(app, false, true);
+                    }
                 } catch (Throwable t) {
                     DiagLog.error(app, "calendar", "后台串行日历同步异常", t);
                 }
@@ -197,6 +203,7 @@ final class CalendarSyncManager {
     static final class Result {
         int classCount;
         int examCount;
+        boolean includedExams;
         String error;
     }
 
@@ -239,9 +246,12 @@ final class CalendarSyncManager {
             String examTerm = examData == null ? "" : examData.optString("term", "").trim();
             List<ExamCountdown.Entry> exams = ExamReminder.loadEntries(ctx);
             boolean includeExams = examsOnly || shouldIncludeExamsForTimetable(t, examTerm);
+            res.includedExams = includeExams;
 
+            ContentResolver cr = ctx.getContentResolver();
+            List<Long> newClassIds = new ArrayList<>();
+            List<Long> newExamIds = new ArrayList<>();
             try {
-                ContentResolver cr = ctx.getContentResolver();
                 long calId = ensureLocalCalendar(cr);
                 if (calId < 0) {
                     res.error = "无法创建或访问系统本地日历，可改用导出 .ics";
@@ -266,8 +276,6 @@ final class CalendarSyncManager {
                         needExamLegacy, examExactSigs, Collections.emptySet())
                         : new ArrayList<>();
 
-                List<Long> newClassIds = new ArrayList<>();
-                List<Long> newExamIds = new ArrayList<>();
                 boolean writeFailed = false;
                 Uri syncUri = syncAdapterEventsUri();
 
@@ -359,6 +367,11 @@ final class CalendarSyncManager {
                 DiagLog.log(ctx, "calendar", "系统日历已更新: 课=" + res.classCount
                         + " 考=" + res.examCount + (examsOnly ? " (仅考试)" : ""));
             } catch (Throwable e) {
+                // 写入中途异常（如撤权、存储满等）时尽力回滚已插入的新事件，避免残留半份重复日程
+                deleteEventIds(cr, newClassIds);
+                deleteEventIds(cr, newExamIds);
+                res.classCount = 0;
+                res.examCount = 0;
                 DiagLog.error(ctx, "calendar", "写入系统日历失败", e);
                 res.error = "写入系统日历失败：" + e.getMessage();
             }
@@ -500,7 +513,8 @@ final class CalendarSyncManager {
                 CalendarContract.Events.DTEND,
                 CalendarContract.Events.EVENT_LOCATION
         };
-        String sel = CalendarContract.Events.CALENDAR_ID + "=?";
+        String sel = CalendarContract.Events.CALENDAR_ID + "=? AND "
+                + CalendarContract.Events.DELETED + "=0";
         try (Cursor c = cr.query(CalendarContract.Events.CONTENT_URI, proj, sel,
                 new String[]{String.valueOf(calId)}, null)) {
             if (c != null) {
@@ -531,8 +545,19 @@ final class CalendarSyncManager {
     private static void deleteEventIds(ContentResolver cr, java.util.List<Long> ids) {
         if (ids == null || ids.isEmpty()) return;
         for (Long id : ids) {
+            if (id == null || id <= 0) continue;
             try {
-                cr.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null);
+                // 带 CALLER_IS_SYNCADAPTER=true 触发物理删除，避免在本地日历中无限堆积 DELETED=1 墓碑行
+                Uri syncDelUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
+                        .buildUpon()
+                        .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                        .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, ACCOUNT_NAME)
+                        .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, CalendarContract.ACCOUNT_TYPE_LOCAL)
+                        .build();
+                int removed = cr.delete(syncDelUri, null, null);
+                if (removed <= 0) {
+                    cr.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null);
+                }
             } catch (Throwable ignored) {}
         }
     }

@@ -297,21 +297,30 @@ public final class SdjtuExamActivity extends AppCompatActivity {
     private void exportExamsIcs() {
         List<ExamCountdown.Entry> list = ExamCountdown.parseAll(shown);
         String term = shown == null ? "" : shown.optString("term", "");
-        String ics = com.ecut.campus.data.IcsExporter.exportExams(list,
-                term.isEmpty() ? "考试安排 · 驴驴课表" : term + " 考试安排 · 驴驴课表");
-        if (ics == null || ics.isEmpty()) {
-            GaugeNotice.show(this, "暂无明确日期的考试可导出");
-            return;
-        }
-        try {
-            java.io.File out = ShareFiles.exportFile(this, "lvlv_exams.ics");
-            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
-                fos.write(ics.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String calName = term.isEmpty() ? "考试安排 · 驴驴课表" : term + " 考试安排 · 驴驴课表";
+        Context app = getApplicationContext();
+        Bg.io(() -> {
+            String ics = com.ecut.campus.data.IcsExporter.exportExams(list, calName);
+            if (ics == null || ics.isEmpty()) return null;
+            try {
+                java.io.File out = ShareFiles.exportFile(app, "lvlv_exams.ics");
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    fos.write(ics.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                return out;
+            } catch (Exception e) {
+                return new java.io.File("");
             }
-            ShareFiles.send(this, out, "text/calendar", null, "导出考试到系统日历");
-        } catch (Exception e) {
-            GaugeNotice.showLong(this, "导出失败：" + e.getMessage());
-        }
+        }, out -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (out == null) {
+                GaugeNotice.show(this, "暂无明确日期的考试可导出");
+            } else if (out.getPath().isEmpty()) {
+                GaugeNotice.showLong(this, "导出失败，请重试");
+            } else {
+                ShareFiles.send(this, out, "text/calendar", null, "导出考试到系统日历");
+            }
+        });
     }
 
     /** 左侧发丝时间轴轨：首项无上轨、末项无下轨；仅最近一场实心朱砂点。 */
@@ -377,7 +386,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         @Override public int getCount() { return entries.size(); }
         @Override public ExamCountdown.Entry getItem(int i) { return entries.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public boolean isEnabled(int i) { return false; }
+        @Override public boolean isEnabled(int i) { return true; }
 
         @Override public View getView(int i, View recycled, ViewGroup parent) {
             LinearLayout row = (LinearLayout) recycled;
@@ -385,6 +394,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
             if (row == null) {
                 row = new LinearLayout(SdjtuExamActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setBackgroundResource(Ui.selectable(SdjtuExamActivity.this, false));
 
                 TimelineRail rail = new TimelineRail(SdjtuExamActivity.this);
                 row.addView(rail, new LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.MATCH_PARENT));
@@ -466,8 +476,23 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 h.invigilatorTv.setText("");
                 h.invigilatorTv.setVisibility(View.GONE);
             }
+            row.setOnClickListener(v -> copyExamInfo(entry));
             return row;
         }
+    }
+
+    private void copyExamInfo(ExamCountdown.Entry entry) {
+        if (entry == null) return;
+        StringBuilder sb = new StringBuilder(entry.name);
+        if (!entry.timeRaw.isEmpty()) sb.append(" · ").append(entry.timeRaw);
+        if (!entry.room.isEmpty()) sb.append(" · 考场 ").append(entry.room);
+        if (!entry.seat.isEmpty()) sb.append(" · 座位号 ").append(entry.seat);
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("考试信息", sb.toString()));
+        }
+        GaugeNotice.show(this, "已复制考试信息：" + entry.name);
     }
 
     private int dp(int value) { return Ui.dp(this, value); }

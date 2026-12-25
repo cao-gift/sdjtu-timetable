@@ -185,13 +185,15 @@ public final class Updater {
 
     public static void autoCheck(Activity a, Runnable onStateChanged) {
         if (a == null) return;
-        try { UpdateInstaller.cleanup(a); } catch (Exception ignored) {}
+        Context app = a.getApplicationContext();
+        Bg.run(() -> {
+            try { UpdateInstaller.cleanup(app); } catch (Exception ignored) {}
+        });
         if (!hasUpdateSource() || !Prefs.updateAutoCheck(a) || !hasNetwork(a)) return;
         long now = System.currentTimeMillis();
         if (now - Prefs.updateCheckedAt(a) < AUTO_INTERVAL) return;
         if (autoChecking) return;
         autoChecking = true;
-        Context app = a.getApplicationContext();
         fetchLatest(r -> {
             autoChecking = false;
             if (r == null) return;
@@ -199,9 +201,16 @@ public final class Updater {
             if (isNewer(r)) {
                 boolean hasApk = (r.apkUrl != null && !r.apkUrl.isEmpty())
                         || (r.fallbackApkUrl != null && !r.fallbackApkUrl.isEmpty());
-                if (hasApk && Prefs.updateWifiBackground(app) && isOnWifi(app)
-                        && !UpdateInstaller.isReady(app, r)) {
-                    UpdateInstaller.startBackground(a, r, true);
+                if (hasApk && Prefs.updateWifiBackground(app) && isOnWifi(app)) {
+                    Bg.run(() -> {
+                        if (!UpdateInstaller.isReady(app, r)) {
+                            Bg.main(() -> {
+                                if (!a.isFinishing() && !a.isDestroyed()) {
+                                    UpdateInstaller.startBackground(a, r, true);
+                                }
+                            });
+                        }
+                    });
                 }
             }
             if (onStateChanged != null && !a.isFinishing() && !a.isDestroyed()) {
@@ -211,13 +220,23 @@ public final class Updater {
     }
 
     public static void showDialog(Activity a, Release r, boolean allowSkip) {
+        if (a == null || r == null || a.isFinishing() || a.isDestroyed()) return;
+        // 避免在主线程同步计算 APK SHA-256 与解析签名：先异步核验已下载包再弹纸墨更新卡
+        Context app = a.getApplicationContext();
+        Bg.io(() -> UpdateInstaller.isReady(app, r), ready -> {
+            if (!a.isFinishing() && !a.isDestroyed()) {
+                showDialogResolved(a, r, allowSkip, Boolean.TRUE.equals(ready));
+            }
+        });
+    }
+
+    private static void showDialogResolved(Activity a, Release r, boolean allowSkip, boolean ready) {
         String notes = r.notes == null ? "" : r.notes.trim();
         float dp = a.getResources().getDisplayMetrics().density;
         android.widget.LinearLayout box = new android.widget.LinearLayout(a);
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         box.setPadding(Math.round(24 * dp), Math.round(8 * dp), Math.round(24 * dp), 0);
 
-        boolean ready = UpdateInstaller.isReady(a, r);
         String metaLine = "当前 v" + BuildConfig.VERSION_NAME + " → " + r.tag
                 + (r.size > 0 ? String.format(java.util.Locale.US, " · %.1f MB", r.size / 1048576.0) : "")
                 + (ready ? " · 已下载就绪" : "");

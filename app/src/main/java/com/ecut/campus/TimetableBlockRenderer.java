@@ -153,7 +153,7 @@ final class TimetableBlockRenderer {
         } else {
             blockPaint.setStyle(Paint.Style.STROKE);
             blockPaint.setStrokeWidth(Math.max(1f, dp(0.7f)));
-            blockPaint.setColor(tag != null ? G.alpha(G.ACCENT, 0x66) : G.alpha(G.INK, 0x24));
+            blockPaint.setColor(tag != null ? G.alpha(G.alarm(), 0x66) : G.alpha(G.INK, 0x24));
             blockPaint.setPathEffect(new DashPathEffect(new float[]{dp(3), dp(2.5f)}, 0));
             canvas.drawRoundRect(rect, radius, radius, blockPaint);
             blockPaint.setPathEffect(null);

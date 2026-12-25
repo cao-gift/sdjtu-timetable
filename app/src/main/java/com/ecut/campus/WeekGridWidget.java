@@ -121,9 +121,9 @@ public final class WeekGridWidget extends AppWidgetProvider {
         List<String> hidden = ClassroomLabel.parsePhrases(Prefs.hiddenLocationPhrases(c));
         List<ExamCountdown.Entry> allExams = ExamReminder.loadEntries(c);
 
+        int[] maxLongSides = {960, 720, 520};
         for (int id : ids) {
             try {
-                RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_week_grid);
                 int[] dp = WidgetBg.sizeDp(m, id, 310, 310);
                 int rawOffset = WidgetPrefs.weekOffset(c, id);
                 com.ecut.campus.data.TimetableLayout.WeekNavState nav =
@@ -132,32 +132,56 @@ public final class WeekGridWidget extends AppWidgetProvider {
                 if (nav.clampedOffset != rawOffset) {
                     WidgetPrefs.setWeekOffset(c, id, nav.clampedOffset);
                 }
-                WidgetTheme.Resolved tr = WidgetTheme.resolve(c, id, dp, 1100, null);
-                Bitmap gridBmp = drawBitmap(c, tr, dp, tt, sched, start, baseWeek, nav,
-                        displayDays, hidden, allExams);
-                if (gridBmp != null) {
-                    rv.setImageViewBitmap(R.id.ww_image, gridBmp);
-                    rv.setViewVisibility(R.id.ww_image, View.VISIBLE);
-                    rv.setViewVisibility(R.id.ww_empty, View.GONE);
-                } else {
-                    rv.setViewVisibility(R.id.ww_image, View.GONE);
-                    rv.setViewVisibility(R.id.ww_empty, View.VISIBLE);
+                boolean updated = false;
+                for (int longSide : maxLongSides) {
+                    Bitmap gridBmp = null;
+                    try {
+                        RemoteViews rv = new RemoteViews(c.getPackageName(), R.layout.widget_week_grid);
+                        WidgetTheme.Resolved tr = WidgetTheme.resolve(c, id, dp, longSide, null);
+                        gridBmp = drawBitmap(c, tr, dp, longSide, tt, sched, start, baseWeek, nav,
+                                displayDays, hidden, allExams);
+                        if (gridBmp != null) {
+                            rv.setImageViewBitmap(R.id.ww_image, gridBmp);
+                            rv.setViewVisibility(R.id.ww_image, View.VISIBLE);
+                            rv.setViewVisibility(R.id.ww_empty, View.GONE);
+                        } else {
+                            rv.setViewVisibility(R.id.ww_image, View.GONE);
+                            rv.setViewVisibility(R.id.ww_empty, View.VISIBLE);
+                        }
+                        rv.setOnClickPendingIntent(android.R.id.background, open);
+                        rv.setOnClickPendingIntent(R.id.ww_image, open);
+                        rv.setViewVisibility(R.id.ww_prev, nav.canPrev ? View.VISIBLE : View.INVISIBLE);
+                        rv.setViewVisibility(R.id.ww_next, nav.canNext ? View.VISIBLE : View.INVISIBLE);
+                        if (nav.canPrev) rv.setOnClickPendingIntent(R.id.ww_prev, navIntent(c, ACTION_PREV_WEEK, id, 7100));
+                        if (nav.canNext) rv.setOnClickPendingIntent(R.id.ww_next, navIntent(c, ACTION_NEXT_WEEK, id, 7200));
+                        rv.setOnClickPendingIntent(R.id.ww_reset,
+                                nav.clampedOffset != 0 ? navIntent(c, ACTION_RESET_WEEK, id, 7300) : open);
+                        m.updateAppWidget(id, rv);
+                        updated = true;
+                        break;
+                    } catch (Throwable ignored) {
+                        if (gridBmp != null && !gridBmp.isRecycled()) {
+                            gridBmp.recycle();
+                        }
+                    }
                 }
-                rv.setOnClickPendingIntent(R.id.ww_root, open);
-                rv.setOnClickPendingIntent(R.id.ww_image, open);
-                rv.setViewVisibility(R.id.ww_prev, nav.canPrev ? View.VISIBLE : View.INVISIBLE);
-                rv.setViewVisibility(R.id.ww_next, nav.canNext ? View.VISIBLE : View.INVISIBLE);
-                if (nav.canPrev) rv.setOnClickPendingIntent(R.id.ww_prev, navIntent(c, ACTION_PREV_WEEK, id, 7100));
-                if (nav.canNext) rv.setOnClickPendingIntent(R.id.ww_next, navIntent(c, ACTION_NEXT_WEEK, id, 7200));
-                rv.setOnClickPendingIntent(R.id.ww_reset,
-                        nav.clampedOffset != 0 ? navIntent(c, ACTION_RESET_WEEK, id, 7300) : open);
-                m.updateAppWidget(id, rv);
+                if (!updated) {
+                    RemoteViews fallback = new RemoteViews(c.getPackageName(), R.layout.widget_week_grid);
+                    fallback.setViewVisibility(R.id.ww_image, View.GONE);
+                    fallback.setViewVisibility(R.id.ww_empty, View.VISIBLE);
+                    fallback.setOnClickPendingIntent(android.R.id.background, open);
+                    m.updateAppWidget(id, fallback);
+                }
             } catch (Throwable ignored) {
             }
         }
     }
 
     static Bitmap drawPreview(Context c, WidgetStyle.Config cfg, int[] dpSize) {
+        return drawPreview(c, cfg, dpSize, -1);
+    }
+
+    static Bitmap drawPreview(Context c, WidgetStyle.Config cfg, int[] dpSize, int maskOverride) {
         Timetable tt = TimetableStore.load(c);
         ScheduleSettings sched = ScheduleSettingsStore.load(c);
         String start = WeekMath.normalizeToMonday(Prefs.semesterStartDate(c));
@@ -170,11 +194,11 @@ public final class WeekGridWidget extends AppWidgetProvider {
         int displayDays = Prefs.displayDays(c) == 5 ? 5 : 7;
         List<String> hidden = ClassroomLabel.parsePhrases(Prefs.hiddenLocationPhrases(c));
         List<ExamCountdown.Entry> allExams = ExamReminder.loadEntries(c);
-        WidgetTheme.Resolved tr = WidgetTheme.resolveWithConfig(c, cfg, dpSize, 720, null);
-        return drawBitmap(c, tr, dpSize, tt, sched, start, baseWeek, nav, displayDays, hidden, allExams);
+        WidgetTheme.Resolved tr = WidgetTheme.resolveWithConfig(c, cfg, dpSize, 720, null, maskOverride);
+        return drawBitmap(c, tr, dpSize, 720, tt, sched, start, baseWeek, nav, displayDays, hidden, allExams);
     }
 
-    private static Bitmap drawBitmap(Context c, WidgetTheme.Resolved tr, int[] dpSize,
+    private static Bitmap drawBitmap(Context c, WidgetTheme.Resolved tr, int[] dpSize, int maxLongSide,
                                      Timetable tt, ScheduleSettings sched, String semesterStart,
                                      int baseWeek, com.ecut.campus.data.TimetableLayout.WeekNavState nav,
                                      int displayDays, List<String> hidden, List<ExamCountdown.Entry> allExams) {
@@ -183,7 +207,7 @@ public final class WeekGridWidget extends AppWidgetProvider {
         int wpx = Math.max(180, Math.round(dpSize[0] * d));
         int hpx = Math.max(180, Math.round(dpSize[1] * d));
         int[] cap = WidgetLook.fitBitmapCap(wpx, hpx, dm.widthPixels, dm.heightPixels);
-        int[] fit = WidgetLook.fitLongSide(cap[0], cap[1], 1100);
+        int[] fit = WidgetLook.fitLongSide(cap[0], cap[1], maxLongSide);
         int W = fit[0], H = fit[1];
         float s = W / (float) Math.max(1, wpx);
         float px = d * s;
@@ -325,8 +349,7 @@ public final class WeekGridWidget extends AppWidgetProvider {
             }
         }
 
-        // 绘制课程块
-        TimetableView.applyPalette(night);
+        // 绘制课程块（使用只读调色盘方法，避免后台线程修改全局静态数组污染主课表）
         TextPaint blockTp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         blockTp.setTypeface(Typeface.DEFAULT_BOLD);
         float nameSp = tr.compact
@@ -340,9 +363,9 @@ public final class WeekGridWidget extends AppWidgetProvider {
         float rad = (glass ? 5.5f : 2.5f) * px;
         for (int idx = 0; idx < blocks.size(); idx++) {
             TimetablePoster.Block b = blocks.get(idx);
-            int cIdx = Math.abs(b.course.colorIndex) % TimetableView.PALETTE_BG.length;
-            int bgCol = G.alpha(TimetableView.PALETTE_BG[cIdx], alpha);
-            int fgCol = TimetableView.PALETTE_FG[cIdx];
+            int cIdx = Math.abs(b.course.colorIndex);
+            int bgCol = G.alpha(TimetableView.paletteBg(cIdx, night), alpha);
+            int fgCol = TimetableView.paletteFg(cIdx, night);
 
             float left = gridLeft + (b.day - 1) * colW + 1.2f * px;
             float right = gridLeft + b.day * colW - 1.2f * px;
@@ -458,8 +481,9 @@ public final class WeekGridWidget extends AppWidgetProvider {
 
                 int twPx = Math.max(8, Math.round(r.width() - 5f * px));
                 String exTitle = "考·" + ex.name;
-                blockTp.setColor(accent);
-                locTp.setColor(ink);
+                blockTp.setColor(night ? 0xFFFF6A40 : 0xFFFF4A1C);
+                // 考试卡副字始终与考试块自身底色（night）配对，避免亮/暗壁纸模式反色导致看不清
+                locTp.setColor(night ? 0xFFECEAE4 : 0xFF111111);
                 canvas.save();
                 canvas.clipRect(r.left + 2f * px, r.top + 1.5f * px, r.right - 1.5f * px, r.bottom - 1.5f * px);
                 canvas.translate(r.left + 3f * px, r.top + 2f * px);

@@ -93,14 +93,11 @@
             android:layout_marginTop="6dp"
             android:layout_weight="1">
 
-            <ListView
+            <LinearLayout
                 android:id="@+id/wt_list"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:divider="@android:color/transparent"
-                android:dividerHeight="4dp"
-                android:listSelector="@android:color/transparent"
-                android:scrollbars="none" />
+                android:orientation="vertical" />
 
             <TextView
                 android:id="@+id/wt_empty"

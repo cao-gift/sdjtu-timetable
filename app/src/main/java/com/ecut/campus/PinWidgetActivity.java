@@ -122,7 +122,16 @@ public final class PinWidgetActivity extends AppCompatActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent == null) return;
         setIntent(intent);
+        autoAsked = false;
+        asking = false;
+        pausedWhileAsking = false;
+        done = false;
+        ui.removeCallbacks(timeout);
+        ui.removeCallbacks(afterReturn);
+        bindWidget();
+        showStart();
     }
 
     @Override
@@ -267,8 +276,44 @@ public final class PinWidgetActivity extends AppCompatActivity {
         return PendingIntent.getBroadcast(this, 74, cb, flags);
     }
 
+    private String widgetShortName() {
+        Class<?> p = selectedProvider();
+        if (p == SmartCampusWidget.class) return "智能校园信息卡";
+        if (p == TodoListWidget.class) return "作业待办清单";
+        if (p == FreeRoomWidget.class) return "当前空闲教室";
+        if (p == TomorrowWidget.class) return "明日课表";
+        if (p == ExamListWidget.class) return "近期考试安排";
+        if (p == TermProgressWidget.class) return "学期进度刻度";
+        if (p == ToolboxWidget.class) return "校园快捷工具箱";
+        if (p == TimelineWidget.class) return "课程时间轴";
+        if (p == WeatherTravelWidget.class) return "校园天气与出行";
+        if (p == WeekGridWidget.class) return "本周课表网格";
+        if (p == CountdownWidget.class) return "下一节课倒计时";
+        if (p == DayProgressWidget.class) return "今日进度条";
+        if (p == ExamCountdownWidget.class) return "考试倒计时";
+        return "今日课程";
+    }
+
+    private String widgetReadyDesc() {
+        Class<?> p = selectedProvider();
+        if (p == SmartCampusWidget.class) return "按当前时间智能展示上课倒计时、临近考试或待办，一卡掌握今日校园。";
+        if (p == TodoListWidget.class) return "直接在桌面查看与勾选作业待办，支持单课程筛选与 5 秒撤销。";
+        if (p == FreeRoomWidget.class) return "按当前时段展示本教学楼空闲教室，收藏的常用教室自动置顶。";
+        if (p == TomorrowWidget.class) return "提前预告明日课程、早八提醒与明日考试安排。";
+        if (p == ExamListWidget.class) return "一览近期 3–5 场考试时间、考场与倒计时天数。";
+        if (p == TermProgressWidget.class) return "2×2 环形仪表或 4×1 刻度尺，轻点右上角切换 6 种统计模式。";
+        if (p == ToolboxWidget.class) return "4×1 横排或 4×2 网格一键直达课表、成绩、空教室与待办。";
+        if (p == TimelineWidget.class) return "按时间轴展示今日完整课程、午休间隔与考试安排。";
+        if (p == WeatherTravelWidget.class) return "结合下节课时间提示课前/下课带伞、换楼与跨校区出行。";
+        if (p == WeekGridWidget.class) return "整周课表浓缩在桌面，轻点顶部左右切换周次。";
+        if (p == CountdownWidget.class) return "2×2 大号等宽倒计时，正在上的课同步显示进度条。";
+        if (p == DayProgressWidget.class) return "4×1 紧凑进度条，一眼掌握今日已完节数与下课时间。";
+        if (p == ExamCountdownWidget.class) return "2×2 考试倒计时，支持左右切换查看每一场考试。";
+        return "今天剩下的课一门一条，正在上的有倒计时；拉成 2×2 也能看。";
+    }
+
     private void showReady() {
-        status.setText("今天剩下的课一门一条，正在上的有倒计时；拉成 2×2 也能看。");
+        status.setText(widgetReadyDesc());
         steps.setVisibility(View.GONE);
         primary.setText("添加到桌面");
         primary.setEnabled(true);
@@ -291,7 +336,7 @@ public final class PinWidgetActivity extends AppCompatActivity {
         status.setText(noPopup
                 ? "系统没弹出添加窗口。vivo、小米、OPPO、华为等手机要先给驴驴课表开「桌面快捷方式」权限，开好回来会自动再试。"
                 : "还没添加上。如果是点了取消，再试一次就好；窗口没出现的话，先去开「桌面快捷方式」权限。");
-        steps.setText("也可以手动添加：\n1. 长按桌面空白处\n2. 点「小组件」（vivo 叫「原子组件」）\n3. 搜「驴驴课表」\n4. 选「今日课程」拖到桌面");
+        steps.setText("也可以手动添加：\n1. 长按桌面空白处\n2. 点「小组件」（vivo 叫「原子组件」）\n3. 搜「驴驴课表」\n4. 选「" + widgetShortName() + "」拖到桌面");
         steps.setVisibility(View.VISIBLE);
         primary.setText("去开启权限");
         primary.setEnabled(true);

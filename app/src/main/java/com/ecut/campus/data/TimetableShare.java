@@ -78,14 +78,19 @@ public final class TimetableShare {
         }
         byte[] raw = o.toString().getBytes(StandardCharsets.UTF_8);
         Deflater def = new Deflater(Deflater.BEST_COMPRESSION, true);
-        def.setInput(raw);
-        def.finish();
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[1024];
-        while (!def.finished()) bos.write(buf, 0, def.deflate(buf));
-        def.end();
+        try {
+            def.setInput(raw);
+            def.finish();
+            byte[] buf = new byte[1024];
+            while (!def.finished()) bos.write(buf, 0, def.deflate(buf));
+        } finally {
+            def.end();
+        }
         return PREFIX + B64.encode(bos.toByteArray());
     }
+
+    private static final int MAX_DECODED_BYTES = 512 * 1024;
 
     /** 从任意文本里找出分享码并解析（允许前后夹着微信里的其他文字）。越界周次或格式非法返回 null，绝不静默降级为每周有课。 */
     public static Shared decode(String text) {
@@ -95,19 +100,20 @@ public final class TimetableShare {
         int j = i + PREFIX.length();
         int k = j;
         while (k < text.length() && B64.isChar(text.charAt(k))) k++;
+        Inflater inf = new Inflater(true);
         try {
             byte[] packed = B64.decode(text.substring(j, k));
-            Inflater inf = new Inflater(true);
             inf.setInput(packed);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[2048];
-            int guard = 0;
-            while (!inf.finished() && guard++ < 10_000) {
+            int total = 0;
+            while (!inf.finished()) {
                 int n = inf.inflate(buf);
                 if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break;
+                total += n;
+                if (total > MAX_DECODED_BYTES) return null;
                 bos.write(buf, 0, n);
             }
-            inf.end();
             JSONObject o = new JSONObject(bos.toString("UTF-8"));
             Shared sh = new Shared();
             sh.owner = o.optString("o", "");
@@ -145,6 +151,13 @@ public final class TimetableShare {
                     s.location = x.optString(4, "");
                     s.timeStart = x.optString(5, "");
                     s.timeEnd = x.optString(6, "");
+                    if (s.dayOfWeek < 1 || s.dayOfWeek > 7) return null;
+                    boolean validCustom = s.hasCustomTime()
+                            && Timetable.Session.minutesOf(s.timeStart) >= 0
+                            && Timetable.Session.minutesOf(s.timeEnd) > Timetable.Session.minutesOf(s.timeStart);
+                    if (!validCustom && (s.startSection < 1 || s.endSection < s.startSection || s.endSection > 30)) {
+                        return null;
+                    }
                     c.sessions.add(s);
                 }
                 t.courses.add(c);
@@ -161,6 +174,8 @@ public final class TimetableShare {
         } catch (JSONException | DataFormatException | java.io.UnsupportedEncodingException
                  | IllegalArgumentException e) {
             return null;
+        } finally {
+            inf.end();
         }
     }
 

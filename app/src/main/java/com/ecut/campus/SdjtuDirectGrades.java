@@ -32,6 +32,7 @@ final class SdjtuDirectGrades {
         NO_PERMISSION,
         PARTIAL,
         EXPIRED,
+        IP_BLOCKED,
         FALLBACK
     }
 
@@ -85,6 +86,7 @@ final class SdjtuDirectGrades {
         String referer = validBase + "framework/xsMain.jsp";
         PageResponse first = postPage(targetUrl, referer, 1, cancelled);
         if (cancelled.get()) return new Outcome(Status.FALLBACK, null, "cancelled");
+        if (first.ipBlocked) return new Outcome(Status.IP_BLOCKED, null, first.reason);
         if (first.expired) return new Outcome(Status.EXPIRED, null, first.reason);
         if (first.body == null) return new Outcome(Status.FALLBACK, null, first.reason);
 
@@ -108,7 +110,11 @@ final class SdjtuDirectGrades {
         if (totalPages <= 1) {
             combinedHtml = table1;
         } else {
-            combinedHtml = fetchRemainingPages(first.finalUrl, referer, table1, totalPages, cancelled);
+            AtomicBoolean ipBlockedFlag = new AtomicBoolean(false);
+            combinedHtml = fetchRemainingPages(first.finalUrl, referer, table1, totalPages, cancelled, ipBlockedFlag);
+            if (ipBlockedFlag.get()) {
+                return new Outcome(Status.IP_BLOCKED, null, "pagination_403_ip_blocked");
+            }
             if (combinedHtml == null) {
                 return new Outcome(Status.FALLBACK, null, "pagination_incomplete");
             }
@@ -130,7 +136,7 @@ final class SdjtuDirectGrades {
     }
 
     private static String fetchRemainingPages(String url, String referer, String table1,
-                                              int totalPages, AtomicBoolean cancelled) {
+                                              int totalPages, AtomicBoolean cancelled, AtomicBoolean ipBlockedOut) {
         int remaining = totalPages - 1;
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(MAX_PAGE_THREADS, remaining));
         try {
@@ -145,6 +151,10 @@ final class SdjtuDirectGrades {
             for (Future<PageResponse> f : futures) {
                 if (cancelled.get()) return null;
                 PageResponse resp = f.get();
+                if (resp != null && resp.ipBlocked) {
+                    if (ipBlockedOut != null) ipBlockedOut.set(true);
+                    return null;
+                }
                 if (resp == null || resp.expired || resp.body == null) return null;
                 String tbl = QiangzhiGrades.extractDataListTable(resp.body);
                 if (tbl.isEmpty() || QiangzhiGrades.countDataRows(tbl) <= 0 || !seen.add(tbl)) return null;
@@ -162,12 +172,18 @@ final class SdjtuDirectGrades {
         final String body;
         final String finalUrl;
         final boolean expired;
+        final boolean ipBlocked;
         final String reason;
 
         private PageResponse(String body, String finalUrl, boolean expired, String reason) {
+            this(body, finalUrl, expired, false, reason);
+        }
+
+        private PageResponse(String body, String finalUrl, boolean expired, boolean ipBlocked, String reason) {
             this.body = body;
             this.finalUrl = finalUrl;
             this.expired = expired;
+            this.ipBlocked = ipBlocked;
             this.reason = reason;
         }
     }
@@ -194,6 +210,9 @@ final class SdjtuDirectGrades {
             if (resp.missingCookie) return new PageResponse(null, resp.finalUrl, true, "no_cookie");
             if (resp.redirectBlocked) return new PageResponse(null, resp.finalUrl, true, "redirect_login");
             if (resp.tooManyRedirects) return new PageResponse(null, resp.finalUrl, true, "too_many_redirects");
+            if (resp.code == 403 && com.ecut.campus.data.PortalError.isIpBlocked(resp.body)) {
+                return new PageResponse(null, resp.finalUrl, false, true, "http_403_ip_blocked");
+            }
             if (resp.code == 401 || resp.code == 403) {
                 return new PageResponse(null, resp.finalUrl, true, "http_" + resp.code);
             }

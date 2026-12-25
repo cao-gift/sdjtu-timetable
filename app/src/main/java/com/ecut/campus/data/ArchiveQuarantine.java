@@ -94,7 +94,7 @@ public final class ArchiveQuarantine {
         File dir = target.getParentFile();
         if (dir != null && !dir.exists() && !dir.mkdirs()) return false;
 
-        File tmp = new File(dir, target.getName() + ".tmp");
+        File tmp = new File(dir, target.getName() + "." + System.nanoTime() + ".tmp");
         File bak = new File(dir, target.getName() + ".bak");
 
         try {

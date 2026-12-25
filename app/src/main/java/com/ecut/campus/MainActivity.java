@@ -142,9 +142,15 @@ public class MainActivity extends AppCompatActivity {
         }
         Intent launch = getIntent();
         if (launch != null && launch.hasExtra(EXTRA_ACTION)) {
-            container.post(() -> handleExternalIntent(launch));
+            if (Prefs.isPrivacyAccepted(this)) {
+                container.post(() -> handleExternalIntent(launch));
+            } else {
+                pendingExternalIntent = new Intent(launch);
+            }
         }
     }
+
+    private Intent pendingExternalIntent;
 
     private static volatile boolean webViewWarmedUp;
     private static long lastSilentPrewarmAt;
@@ -201,6 +207,11 @@ public class MainActivity extends AppCompatActivity {
         });
         Updater.autoCheck(this, this::refreshUpdateBadges);
         warmUpWebViewAsync();
+        if (pendingExternalIntent != null) {
+            Intent pending = pendingExternalIntent;
+            pendingExternalIntent = null;
+            handleExternalIntent(pending);
+        }
     }
 
     void refreshUpdateBadges() {
@@ -226,6 +237,11 @@ public class MainActivity extends AppCompatActivity {
     /** 其它页面或桌面组件转过来的动作（同步、切页签）。 */
     private void handleExternalIntent(Intent intent) {
         if (intent == null || isFinishing()) return;
+        if (!Prefs.isPrivacyAccepted(this)) {
+            pendingExternalIntent = new Intent(intent);
+            PrivacyConsent.showFirstLaunchIfNeeded(this, this::onPrivacyAccepted);
+            return;
+        }
         String action = intent.getStringExtra(EXTRA_ACTION);
         if (action != null) {
             String value = intent.getStringExtra(EXTRA_VALUE);
@@ -591,6 +607,23 @@ public class MainActivity extends AppCompatActivity {
             weekTitle.setOnClickListener(this::showWeekMenu);
         }
 
+        TextView backToCurrentBtn = campusFragment.findViewById(R.id.btn_back_to_current_week);
+        if (backToCurrentBtn != null) {
+            int actual = actualCurrentWeek();
+            boolean showBack = !start.isEmpty() && week != actual;
+            backToCurrentBtn.setVisibility(showBack ? View.VISIBLE : View.GONE);
+            if (showBack) {
+                backToCurrentBtn.setText(String.format(java.util.Locale.US, "回第 %02d 周", actual));
+                backToCurrentBtn.setTextColor(G.alarm());
+                backToCurrentBtn.setOnClickListener(v -> {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    jumpToWeek(actual);
+                });
+            } else {
+                backToCurrentBtn.setOnClickListener(null);
+            }
+        }
+
         TextView subtitle = campusFragment.findViewById(R.id.tv_semester_subtitle);
         if (subtitle != null) {
             int until = WeekMath.daysUntilStart(start);
@@ -816,6 +849,9 @@ public class MainActivity extends AppCompatActivity {
             activeSync = null;
         }
         cancelPrewarmSync();
+        PrivacyConsent.dismissIfShowing(this);
+        if (semesterPicker != null) semesterPicker.dismiss();
+        if (settings != null) settings.releasePreviewBitmap();
         super.onDestroy();
     }
 

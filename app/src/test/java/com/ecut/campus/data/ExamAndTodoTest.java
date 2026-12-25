@@ -68,14 +68,19 @@ public class ExamAndTodoTest {
         assertEquals(1, ExamCountdown.examsInWeek(list, "2026-08-24", 17).size());
         assertEquals(0, ExamCountdown.examsInWeek(list, "2026-08-24", 16).size());
 
-        // ICS 导出包含 VALARM (-P1D & -PT1H)、座位号与监考老师
+        // ICS 导出包含 VALARM (-P1D & -PT1H)、座位号与监考老师，且满足 RFC 5545 75 字节折行规范
         String ics = IcsExporter.exportExams(list, "期末考试");
         assertNotNull(ics);
-        assertTrue(ics.contains("SUMMARY:[考试] 高等数学A"));
-        assertTrue(ics.contains("座位号：12"));
-        assertTrue(ics.contains("监考老师：ALEXANDER IVANOV\\, ELENA PETROVA"));
-        assertTrue(ics.contains("TRIGGER:-P1D"));
-        assertTrue(ics.contains("TRIGGER:-PT1H"));
+        for (String line : ics.split("\r\n")) {
+            assertTrue("ICS 单行不应超过 75 UTF-8 字节: " + line,
+                    line.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 75);
+        }
+        String unfolded = ics.replace("\r\n ", "");
+        assertTrue(unfolded.contains("SUMMARY:[考试] 高等数学A"));
+        assertTrue(unfolded.contains("座位号：12"));
+        assertTrue(unfolded.contains("监考老师：ALEXANDER IVANOV\\, ELENA PETROVA"));
+        assertTrue(unfolded.contains("TRIGGER:-P1D"));
+        assertTrue(unfolded.contains("TRIGGER:-PT1H"));
     }
 
     @Test

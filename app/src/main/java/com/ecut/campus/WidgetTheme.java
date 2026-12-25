@@ -46,6 +46,11 @@ final class WidgetTheme {
 
     static Resolved resolveWithConfig(Context c, WidgetStyle.Config cfg, int[] sizeDp,
                                       int photoLong, float[] chipsBand) {
+        return resolveWithConfig(c, cfg, sizeDp, photoLong, chipsBand, -1);
+    }
+
+    static Resolved resolveWithConfig(Context c, WidgetStyle.Config cfg, int[] sizeDp,
+                                      int photoLong, float[] chipsBand, int maskOverride) {
         int appTheme = ClassWidget.theme(c);
         boolean sysNight = ClassWidget.isNight(c, appTheme);
         boolean hasPhoto = WidgetBg.active(c);
@@ -69,7 +74,8 @@ final class WidgetTheme {
         int[] dp = (sizeDp != null && sizeDp.length >= 2) ? sizeDp : new int[]{250, 165};
 
         if (rc.usePhoto && photoLong > 0) {
-            WidgetBg.Look look = WidgetBg.compose(c, dp, sysNight, Prefs.widgetMask(c), photoLong, chipsBand);
+            int mask = maskOverride >= 0 ? maskOverride : Prefs.widgetMask(c);
+            WidgetBg.Look look = WidgetBg.compose(c, dp, sysNight, mask, photoLong, chipsBand, rc.cornerDp);
             if (look != null && look.bitmap != null) {
                 r.bgBitmap = look.bitmap;
                 r.hasPhoto = true;
@@ -100,14 +106,24 @@ final class WidgetTheme {
         }
     }
 
-    /** 绘制自定义圆角、不透明度、纸墨描边或液态玻璃高光边缘的底板位图。 */
+    /** 按当前底板明暗为横向 ProgressBar 适配高对比度轨道与进度色（API 31+ 生效，旧版沿用 XML 主题色）。 */
+    static void tintProgressBar(RemoteViews rv, int barId, Resolved r) {
+        if (rv == null || r == null || android.os.Build.VERSION.SDK_INT < 31) return;
+        int track = r.darkText ? 0x26000000 : 0x38FFFFFF;
+        rv.setColorStateList(barId, "setProgressBackgroundTintList",
+                android.content.res.ColorStateList.valueOf(track));
+        rv.setColorStateList(barId, "setProgressTintList",
+                android.content.res.ColorStateList.valueOf(r.accent));
+    }
+
+    /** 绘制自定义圆角、不透明度、纸墨描边或液态玻璃高光边缘的底板位图（长边 ≤ 360px 节省 IPC 与内存）。 */
     static Bitmap drawCardBitmap(Context c, int[] dpSize, WidgetStyle.ResolvedColors rc, boolean glassStyle) {
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float d = dm.density;
         int wpx = Math.max(80, Math.round(dpSize[0] * d));
         int hpx = Math.max(40, Math.round(dpSize[1] * d));
         int[] cap = WidgetLook.fitBitmapCap(wpx, hpx, dm.widthPixels, dm.heightPixels);
-        int[] fit = WidgetLook.fitLongSide(cap[0], cap[1], 720);
+        int[] fit = WidgetLook.fitLongSide(cap[0], cap[1], 360);
         int W = fit[0], H = fit[1];
         float s = W / (float) Math.max(1, wpx);
         float px = d * s;
@@ -128,6 +144,15 @@ final class WidgetTheme {
             fill.setColor(rc.bgColor);
         }
         cv.drawRoundRect(full, radius, radius, fill);
+
+        if (glassStyle && rc.effectiveOpacity > 10) {
+            Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sheen.setStyle(Paint.Style.STROKE);
+            float shW = Math.max(1f, 0.9f * px);
+            sheen.setStrokeWidth(shW);
+            sheen.setColor(rc.darkText ? 0x66FFFFFF : 0x26FFFFFF);
+            cv.drawLine(radius, shW, Math.max(radius, W - radius), shW, sheen);
+        }
 
         if (rc.effectiveOpacity > 5 && (rc.strokeColor >>> 24) > 0) {
             Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);

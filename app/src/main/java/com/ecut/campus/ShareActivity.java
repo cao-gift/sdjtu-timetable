@@ -29,8 +29,12 @@ public class ShareActivity extends AppCompatActivity {
 
     private boolean posterIncludeQr = true;
     private boolean posterCurrentWeek = true;
+    private boolean posterDarkMode = false;
+    private int posterReqSeq = 0;
     private Bitmap posterPreview;
+    private Bitmap qrBitmap;
     private ImageView posterImageView;
+    private ImageView qrImageView;
     private Timetable timetable;
     private ScheduleSettings sched;
     private String shareCode;
@@ -40,6 +44,7 @@ public class ShareActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         G.init(this);
+        posterDarkMode = G.NIGHT;
         timetable = TimetableStore.load(this);
         sched = ScheduleSettingsStore.load(this);
         currentWeek = Prefs.hasCurrentWeek(this) ? Prefs.currentWeek(this) : 1;
@@ -65,23 +70,29 @@ public class ShareActivity extends AppCompatActivity {
         pPad.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16));
         posterCard.addView(pPad);
 
-        // 选项切换行（本周/全学期 + 附带二维码）
+        // 选项切换行（本周/全学期 + 附带二维码 + 浅纸/深墨）
         LinearLayout optRow = new LinearLayout(this);
         optRow.setOrientation(LinearLayout.HORIZONTAL);
         TextView weekToggle = new TextView(this);
         TextView qrToggle = new TextView(this);
+        TextView darkToggle = new TextView(this);
         weekToggle.setGravity(Gravity.CENTER);
         qrToggle.setGravity(Gravity.CENTER);
-        weekToggle.setTextSize(12f);
-        qrToggle.setTextSize(12f);
-        weekToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
-        qrToggle.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        darkToggle.setGravity(Gravity.CENTER);
+        weekToggle.setTextSize(11.5f);
+        qrToggle.setTextSize(11.5f);
+        darkToggle.setTextSize(11.5f);
+        weekToggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 7));
+        qrToggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 7));
+        darkToggle.setPadding(Ui.dp(this, 6), Ui.dp(this, 7), Ui.dp(this, 6), Ui.dp(this, 7));
         Runnable refreshOpts = () -> {
             weekToggle.setText(posterCurrentWeek
-                    ? String.format(Locale.US, "第 %02d 周课表", currentWeek) : "本学期总课表");
+                    ? String.format(Locale.US, "第 %02d 周", currentWeek) : "全学期");
             Ui.choice(weekToggle, posterCurrentWeek, false);
-            qrToggle.setText(posterIncludeQr ? "附带二维码：开" : "附带二维码：关");
+            qrToggle.setText(posterIncludeQr ? "二维码：开" : "二维码：关");
             Ui.choice(qrToggle, posterIncludeQr, false);
+            darkToggle.setText(posterDarkMode ? "深墨底" : "浅纸底");
+            Ui.choice(darkToggle, posterDarkMode, false);
         };
         weekToggle.setOnClickListener(v -> {
             v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -95,11 +106,20 @@ public class ShareActivity extends AppCompatActivity {
             refreshOpts.run();
             rebuildPosterPreview();
         });
+        darkToggle.setOnClickListener(v -> {
+            v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            posterDarkMode = !posterDarkMode;
+            refreshOpts.run();
+            rebuildPosterPreview();
+        });
         refreshOpts.run();
         optRow.addView(weekToggle, new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(0, -2, 1f);
-        qlp.leftMargin = Ui.dp(this, 8);
+        qlp.leftMargin = Ui.dp(this, 6);
         optRow.addView(qrToggle, qlp);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, -2, 0.85f);
+        dlp.leftMargin = Ui.dp(this, 6);
+        optRow.addView(darkToggle, dlp);
         pPad.addView(optRow);
 
         FrameLayout previewFrame = new FrameLayout(this);
@@ -147,6 +167,7 @@ public class ShareActivity extends AppCompatActivity {
         qrBox.setPadding(pad, pad, pad, pad);
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
+        qrImageView = iv;
         // 二维码始终用高对比「深墨前景色 + 浅纸静区」，避免深色模式反色影响扫码识别
         int qrDark = androidx.core.content.ContextCompat.getColor(this, R.color.g_ink);
         int qrLight = androidx.core.content.ContextCompat.getColor(this, R.color.g_card);
@@ -155,21 +176,35 @@ public class ShareActivity extends AppCompatActivity {
             qrDark = qrLight;
             qrLight = swap;
         }
-        Bitmap qr = QrBitmap.make(shareCode, 900, qrDark, qrLight);
-        if (qr != null) iv.setImageBitmap(qr);
+        final int finalQrDark = qrDark;
+        final int finalQrLight = qrLight;
         qrBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         col.addView(qrBox, new LinearLayout.LayoutParams(-1, -2));
 
         TextView meta = new TextView(this);
-        meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符"
-                + (qr == null ? "  ·  太长，请用分享码" : ""));
+        meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符");
         meta.setTypeface(Typeface.MONOSPACE);
         meta.setTextSize(11f);
         meta.setTextColor(G.MUTE);
         meta.setGravity(Gravity.CENTER);
         meta.setPadding(0, Ui.dp(this, 8), 0, 0);
         col.addView(meta, new LinearLayout.LayoutParams(-1, -2));
+
+        Bg.io(() -> QrBitmap.make(shareCode, 900, finalQrDark, finalQrLight), qr -> {
+            if (isFinishing() || isDestroyed()) {
+                if (qr != null) qr.recycle();
+                return;
+            }
+            if (qr != null) {
+                Bitmap old = qrBitmap;
+                qrBitmap = qr;
+                iv.setImageBitmap(qr);
+                if (old != null && old != qr && !old.isRecycled()) old.recycle();
+            } else {
+                meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符  ·  太长，请用分享码");
+            }
+        });
 
         String message = (Prefs.shareName(this).isEmpty() ? "我" : Prefs.shareName(this))
                 + "的课表，用「驴驴课表」→ 设置 → 同学课表 → 粘贴分享码 导入：\n" + shareCode;
@@ -208,9 +243,11 @@ public class ShareActivity extends AppCompatActivity {
         int week = posterCurrentWeek ? currentWeek : 0;
         int days = Prefs.displayDays(this);
         boolean qr = posterIncludeQr;
-        Bg.io(() -> TimetablePoster.render(getApplicationContext(), timetable, sched, week, days, qr, shareCode),
+        boolean dark = posterDarkMode;
+        final int seq = ++posterReqSeq;
+        Bg.io(() -> TimetablePoster.render(getApplicationContext(), timetable, sched, week, days, qr, shareCode, dark),
                 bmp -> {
-                    if (isFinishing() || isDestroyed()) {
+                    if (isFinishing() || isDestroyed() || seq != posterReqSeq) {
                         if (bmp != null) bmp.recycle();
                         return;
                     }
@@ -228,7 +265,7 @@ public class ShareActivity extends AppCompatActivity {
             GaugeNotice.show(this, "图片正在生成，请稍候");
             return;
         }
-        String suffix = posterCurrentWeek ? ("w" + currentWeek) : "all";
+        String suffix = (posterCurrentWeek ? ("w" + currentWeek) : "all") + (posterDarkMode ? "_dark" : "");
         String fn = "lvlv_timetable_" + suffix + ".png";
         if (saveGallery) TimetablePoster.saveToGallery(this, posterPreview, fn);
         else TimetablePoster.share(this, posterPreview, fn);
@@ -236,9 +273,16 @@ public class ShareActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        posterReqSeq++;
+        if (posterImageView != null) posterImageView.setImageDrawable(null);
+        if (qrImageView != null) qrImageView.setImageDrawable(null);
         if (posterPreview != null && !posterPreview.isRecycled()) {
             posterPreview.recycle();
             posterPreview = null;
+        }
+        if (qrBitmap != null && !qrBitmap.isRecycled()) {
+            qrBitmap.recycle();
+            qrBitmap = null;
         }
         super.onDestroy();
     }

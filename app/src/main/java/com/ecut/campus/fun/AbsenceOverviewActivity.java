@@ -202,16 +202,12 @@ public class AbsenceOverviewActivity extends AppCompatActivity {
         FunPrefs.saveAbsence(this, timetable, book);
         render();
 
-        View root = findViewById(android.R.id.content);
-        if (root != null) {
-            String[] what = {"请假", "缺勤", "被点名"};
-            Snackbar.make(root, "「" + courseName + "」" + what[which] + " +1", 4500)
-                    .setAction("撤销", u -> {
-                        book.bump(courseName, which, -delta);
-                        FunPrefs.saveAbsence(this, timetable, book);
-                        render();
-                    }).show();
-        }
+        String[] what = {"请假", "缺勤", "被点名"};
+        com.ecut.campus.GaugeNotice.showUndo(this, "「" + courseName + "」" + what[which] + " +1", "撤销", () -> {
+            book.bump(courseName, which, -delta);
+            FunPrefs.saveAbsence(this, timetable, book);
+            render();
+        }, null);
     }
 
     private void openCourseDetail(String courseKey) {

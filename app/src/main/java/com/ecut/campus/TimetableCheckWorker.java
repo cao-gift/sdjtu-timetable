@@ -48,7 +48,7 @@ public class TimetableCheckWorker extends Worker {
     @Override
     public Result doWork() {
         Context ctx = getApplicationContext();
-        if (!Prefs.scheduleChangeNotify(ctx)) {
+        if (!Prefs.isPrivacyAccepted(ctx) || !Prefs.scheduleChangeNotify(ctx)) {
             return Result.success();
         }
         // 本地尚无课表时不跑后台调课比对（避免首次同步前空跑）
@@ -105,7 +105,7 @@ public class TimetableCheckWorker extends Worker {
             });
         }
         int outcome = state.get();
-        if (outcome == 1 || outcome == 3) return Result.success();
-        return getRunAttemptCount() < 3 ? Result.retry() : Result.failure();
+        if (outcome == 1 || outcome == 3 || isStopped()) return Result.success();
+        return getRunAttemptCount() < 1 ? Result.retry() : Result.success();
     }
 }

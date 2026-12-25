@@ -46,7 +46,7 @@ public class GradeCheckWorker extends Worker {
     @Override
     public Result doWork() {
         Context ctx = getApplicationContext();
-        if (!Prefs.gradeNotify(ctx) || Prefs.isGradesDemo(ctx)) {
+        if (!Prefs.isPrivacyAccepted(ctx) || !Prefs.gradeNotify(ctx) || Prefs.isGradesDemo(ctx)) {
             return Result.success();
         }
         boolean sessionReady = Prefs.hasPortalSession(ctx) && !Prefs.sessionExpired(ctx);
@@ -99,7 +99,7 @@ public class GradeCheckWorker extends Worker {
             });
         }
         int outcome = state.get();
-        if (outcome == 1 || outcome == 3) return Result.success();
-        return getRunAttemptCount() < 3 ? Result.retry() : Result.failure();
+        if (outcome == 1 || outcome == 3 || isStopped()) return Result.success();
+        return getRunAttemptCount() < 1 ? Result.retry() : Result.success();
     }
 }

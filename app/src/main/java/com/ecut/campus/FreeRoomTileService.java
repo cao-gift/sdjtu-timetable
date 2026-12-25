@@ -33,17 +33,16 @@ public final class FreeRoomTileService extends TileService {
     }
 
     private int countCachedFreeRooms() {
-        JSONObject snap = SdjtuStudyStore.load(this, SdjtuAcademicPages.Feature.ROOMS);
-        if (snap == null) return 0;
-        JSONObject data = snap.optJSONObject("data");
-        JSONArray rooms = data == null ? null : data.optJSONArray("rooms");
-        if (rooms == null) return 0;
-        int n = 0;
-        for (int i = 0; i < rooms.length(); i++) {
-            JSONObject r = rooms.optJSONObject(i);
-            if (r != null && "free".equals(r.optString("state"))) n++;
+        try {
+            long now = System.currentTimeMillis();
+            com.ecut.campus.data.WidgetFreeRoom.Card card =
+                    FreeRoomWidget.buildCard(this, WidgetPrefs.loadGlobal(this), 4, now);
+            if (card != null && card.state == com.ecut.campus.data.WidgetFreeRoom.STATE_OK) {
+                return card.totalFreeCount;
+            }
+        } catch (Throwable ignored) {
         }
-        return n;
+        return 0;
     }
 
     @Override

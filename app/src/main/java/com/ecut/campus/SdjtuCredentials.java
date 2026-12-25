@@ -178,18 +178,23 @@ final class SdjtuCredentials {
         done.onReceiveValue(saved);
     }
 
+    private static SecretKey generateFreshKey() throws GeneralSecurityException {
+        KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER);
+        generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return generator.generateKey();
+    }
+
     private static void encryptAndWrite(Context ctx, String username, String password)
             throws IOException, GeneralSecurityException {
-        SecretKey key = (SecretKey) keyStore().getKey(KEY_ALIAS, null);
+        KeyStore store = keyStore();
+        SecretKey key = (SecretKey) store.getKey(KEY_ALIAS, null);
         if (key == null) {
-            KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER);
-            generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build());
-            key = generator.generateKey();
+            key = generateFreshKey();
         }
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(buffer)) {
@@ -200,7 +205,14 @@ final class SdjtuCredentials {
         byte[] encrypted;
         Cipher cipher = Cipher.getInstance(CIPHER_SUITE);
         try {
-            cipher.init(Cipher.ENCRYPT_MODE, key);
+            try {
+                cipher.init(Cipher.ENCRYPT_MODE, key);
+            } catch (GeneralSecurityException invalidated) {
+                // 系统锁屏变更或 OEM Keystore 密钥失效时自动重建别名密钥，避免永久无法保存凭据
+                if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS);
+                key = generateFreshKey();
+                cipher.init(Cipher.ENCRYPT_MODE, key);
+            }
             encrypted = cipher.doFinal(plain);
         } finally {
             Arrays.fill(plain, (byte) 0);

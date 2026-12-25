@@ -213,7 +213,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="16dp"
-                        android:text="节次（固定双节）"
+                        android:text="节次 / 上课时间"
                         android:textColor="?attr/gInk"
                         android:textSize="14sp"
                         android:textStyle="bold" />

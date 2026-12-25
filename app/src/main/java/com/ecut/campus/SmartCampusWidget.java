@@ -142,6 +142,7 @@ public final class SmartCampusWidget extends AppWidgetProvider {
                 if (snap.progress >= 0) {
                     v.setViewVisibility(R.id.ws_progress, View.VISIBLE);
                     v.setProgressBar(R.id.ws_progress, 100, snap.progress, false);
+                    WidgetTheme.tintProgressBar(v, R.id.ws_progress, tr);
                 } else {
                     v.setViewVisibility(R.id.ws_progress, View.GONE);
                 }

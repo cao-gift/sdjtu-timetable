@@ -587,16 +587,17 @@ public class TimetableSettingsActivity extends AppCompatActivity {
         RulerDialView dial = new RulerDialView(this);
         int max = WeekMath.OPEN_WEEKS_MAX;
         dial.configure(1, max, WeekMath.currentWeek(startDate, max), "周");
-        new AlertDialog.Builder(this)
-                .setTitle("本周是第几周")
-                .setView(dial)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", (d, which) -> {
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(8), dp(4), dp(8), dp(8));
+        box.addView(dial, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        GaugeDialog.centerCustom(this, "CALIBRATE · 校准周次", "本周是第几周",
+                "左右拨动刻度对齐本周，开学日期将自动推算", box,
+                "确定", () -> {
                     startDate = WeekMath.startDateForWeek(WeekMath.todayDateLabel(), dial.value());
                     renderStartDate();
                     refreshPreview();
-                })
-                .show();
+                }, "取消", null, true);
     }
 
     private void renderStartDate() {

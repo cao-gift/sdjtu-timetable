@@ -291,13 +291,10 @@ public final class CourseExtras {
             if (book.get(course.name).count(which) + delta < 0) return;
             step(which, delta);
             v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-            View root = a.findViewById(android.R.id.content);
-            if (root != null) {
-                String[] what = {"请假", "缺勤", "被点名"};
-                com.google.android.material.snackbar.Snackbar
-                        .make(root, what[which] + (delta > 0 ? " +1，已记下" : " −1，已记下"), 4000)
-                        .setAction("撤销", u -> step(which, -delta)).show();
-            }
+            String[] what = {"请假", "缺勤", "被点名"};
+            com.ecut.campus.GaugeNotice.showUndo(a,
+                    what[which] + (delta > 0 ? " +1，已记下" : " −1，已记下"),
+                    "撤销", () -> step(which, -delta), null);
         });
         return btn;
     }

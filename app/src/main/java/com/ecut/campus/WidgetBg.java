@@ -275,12 +275,22 @@ final class WidgetBg {
      * 盖一层卡片色遮罩，最后在成品上切圆角、描发丝边。照片不做任何模糊。
      */
     static Look compose(Context c, int[] dp, boolean night, int maskPercent, int maxLong, float[] chips) {
-        return compose(c, dp, night, maskPercent, maxLong, BAND_WIDE_W, BAND_WIDE_H, chips);
+        return compose(c, dp, night, maskPercent, maxLong, BAND_WIDE_W, BAND_WIDE_H, chips, -1f);
+    }
+
+    static Look compose(Context c, int[] dp, boolean night, int maskPercent, int maxLong,
+                        float[] chips, float cornerDpOverride) {
+        return compose(c, dp, night, maskPercent, maxLong, BAND_WIDE_W, BAND_WIDE_H, chips, cornerDpOverride);
     }
 
     /** chips：课程条所在的竖向范围 {上, 下}（比例），量那块图的亮度 / 花的程度；null = 没有课程条。 */
     static Look compose(Context c, int[] dp, boolean night, int maskPercent, int maxLong,
                         float bandW, float bandH, float[] chips) {
+        return compose(c, dp, night, maskPercent, maxLong, bandW, bandH, chips, -1f);
+    }
+
+    static Look compose(Context c, int[] dp, boolean night, int maskPercent, int maxLong,
+                        float bandW, float bandH, float[] chips, float cornerDpOverride) {
         android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
         float d = dm.density;
         int wpx = Math.max(1, Math.round(dp[0] * d)), hpx = Math.max(1, Math.round(dp[1] * d));
@@ -308,7 +318,8 @@ final class WidgetBg {
 
             Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(out);
-            float radius = cornerPx(c) * scale;
+            float baseRadiusPx = cornerDpOverride >= 0f ? (cornerDpOverride * d) : cornerPx(c);
+            float radius = baseRadiusPx * scale;
             RectF rect = new RectF(0, 0, W, H);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setShader(new BitmapShader(sized, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)); // 1:1，不再缩放

@@ -294,18 +294,39 @@ public final class ClassWidget extends AppWidgetProvider {
                 holidayBreak, todoHint, dayOffset, exams, pendingMap, urgentSet, cfg);
     }
 
-    /** 下一次该刷新的时刻：最近的上课/下课/上课前 60 分钟/考试开考结束，没有就明早 0:01。 */
+    /** 下一次该刷新的时刻：最近的上课/下课/3h 倒计时起跳/出发提醒/考试开考结束/待办撤销过期，没有就明早 0:01。 */
     static long nextRefresh(Context c, long now) {
         long today = ClassPlans.midnight(now);
         long next = ClassPlans.addDays(today, 1) + 60_000L;
         try {
             ClassPlans.Ctx x = ClassPlans.load(c);
-            int b = WidgetDay.nextRefreshMin(ClassPlans.day(x, ClassPlans.ymd(now)), ClassPlans.nowMinutes(now));
+            int nowMin = ClassPlans.nowMinutes(now);
+            List<DayPlan.Item> dayItems = ClassPlans.day(x, ClassPlans.ymd(now));
+            int b = WidgetDay.nextRefreshMin(dayItems, nowMin);
             if (b >= 0) next = Math.min(next, ClassPlans.at(today, b));
+            int lead = Math.max(5, Prefs.classRemindLead(c));
+            if (dayItems != null) {
+                for (DayPlan.Item it : dayItems) {
+                    if (it == null) continue;
+                    int pre3h = it.startMin - 180;
+                    if (pre3h > nowMin) next = Math.min(next, ClassPlans.at(today, pre3h));
+                    int preLead = it.startMin - lead;
+                    if (preLead > nowMin) next = Math.min(next, ClassPlans.at(today, preLead));
+                }
+            }
             for (com.ecut.campus.data.ExamCountdown.Entry ex : ExamReminder.loadEntries(c)) {
                 if (ex == null || !ex.hasExactStart()) continue;
+                long pre3h = ex.startMillis - 3L * 3600_000L;
+                if (pre3h > now) next = Math.min(next, pre3h);
                 if (ex.startMillis > now) next = Math.min(next, ex.startMillis);
                 if (ex.endMillis > now) next = Math.min(next, ex.endMillis);
+            }
+            AppWidgetManager wm = AppWidgetManager.getInstance(c);
+            for (int wid : ids(c, wm, TodoListWidget.class)) {
+                long undoExpire = WidgetPrefs.todoUndoExpireAt(c, wid);
+                if (undoExpire > now) {
+                    next = Math.min(next, undoExpire + 1_000L);
+                }
             }
         } catch (Exception ignored) {
         }

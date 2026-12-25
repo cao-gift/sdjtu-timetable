@@ -49,112 +49,161 @@ final class AppBackupManager {
     private AppBackupManager() {}
 
     static void exportBackup(Activity a) {
-        try {
-            File filesDir = a.getFilesDir();
-            File archFile = new File(filesDir, ARCHIVE_FILE);
-            File mirrorFile = new File(filesDir, "timetable.json");
-            // 若上次原子替换被中断，先尝试从 .bak 自动自愈
-            ArchiveQuarantine.recoverInterruptedReplace(archFile, f -> {
-                try {
-                    JSONObject o = new JSONObject(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
-                    AppBackup.validateArchiveObject(o);
-                    return true;
-                } catch (Throwable ignored) {
-                    return false;
-                }
-            }, ArchiveQuarantine.DEFAULT_OPS);
-
-            JSONObject archive = null;
-            if (archFile.exists()) {
-                try {
-                    archive = readJsonObjectStrict(archFile);
-                    AppBackup.validateArchiveObject(archive);
-                } catch (Throwable e) {
-                    DiagLog.error(a, "backup", "导出前校验课表归档失败，拒绝生成残缺全量备份", e);
-                    DiagLog.failDialog(a, "无法导出全量备份",
-                            "检测到本地课表归档损坏或无法读取，为避免生成缺少课表的残缺备份包，已停止导出。请先重新同步课表或从有效备份恢复。\n\n详情：" + e.getMessage());
-                    return;
-                }
-            } else if (mirrorFile.exists()) {
-                // 仅有旧镜像尚未归档时，先触发一次归档导入或报错，避免静默导出无课表备份
-                try {
-                    com.ecut.campus.data.TimetableStore.load(a);
-                    if (archFile.exists()) {
-                        archive = readJsonObjectStrict(archFile);
-                        AppBackup.validateArchiveObject(archive);
-                    }
-                } catch (Throwable e) {
-                    DiagLog.error(a, "backup", "迁移旧课表镜像失败", e);
-                    DiagLog.failDialog(a, "无法导出全量备份", "读取本地课表失败：" + e.getMessage());
-                    return;
-                }
-            }
-
-            CourseTodoStore.LoadResult todoLoad = CourseTodoStore.loadDetailed(a);
-            if (todoLoad.corrupted) {
-                DiagLog.failDialog(a, "无法导出全量备份",
-                        "检测到本地作业待办文件损坏，已停止导出，避免生成缺少作业记录的备份包。");
-                return;
-            }
-
-            JSONObject schedule = ScheduleSettingsStore.load(a).toJson();
-            JSONObject prefs = exportPrefs(a);
-            JSONArray friends = new JSONArray(
-                    a.getSharedPreferences("friends", Context.MODE_PRIVATE).getString("list", "[]"));
-            JSONObject todos = todoLoad.book.toJson();
-            JSONObject fun = exportFun(a);
-
-            // 收集所有被作业待办引用的照片文件
-            Map<String, byte[]> photos = new LinkedHashMap<>();
-            Set<String> refNames = AppBackup.referencedPhotoNames(todos);
-            for (String fn : refNames) {
-                File pf = TodoPhotoStore.fileOf(a, fn);
-                if (pf != null && pf.isFile() && pf.length() > 0) {
-                    try {
-                        photos.put(fn, ArchiveQuarantine.readAllBytes(pf));
-                    } catch (Throwable e) {
-                        DiagLog.error(a, "backup", "读取待办附图失败: " + fn, e);
-                    }
-                }
-            }
-
-            long nowMs = System.currentTimeMillis();
-            String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(nowMs));
-            JSONObject bundle = AppBackup.build(BuildConfig.VERSION_NAME, now,
-                    archive, schedule, prefs, friends, todos, fun);
-            bundle.put("todoPhotoCount", photos.size());
-
-            File exportDir = ShareFiles.exportFile(a, "placeholder").getParentFile();
-            String finalName = AppBackup.uniqueBackupFileName(exportDir, nowMs);
-            File out = ShareFiles.exportFile(a, finalName);
-            File tmpOut = new File(out.getParentFile(), finalName + ".tmp");
+        if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        android.app.Dialog progress = showBusyDialog(a, "BACKUP · 正在打包", "正在导出全量备份…");
+        Context app = a.getApplicationContext();
+        Bg.run(() -> {
+            File outFile = null;
+            String dialogTitle = null;
+            String dialogMsg = null;
+            String toastErr = null;
             try {
-                try (FileOutputStream fos = new FileOutputStream(tmpOut)) {
-                    AppBackup.writeZipBundle(fos, bundle, photos);
-                    fos.flush();
-                }
-                // 导出后回读校验 ZIP 完整性及学期/课程/附图数量
-                byte[] written = ArchiveQuarantine.readAllBytes(tmpOut);
-                AppBackup.Bundle verify = AppBackup.readBundle(written);
-                AppBackup.validateBeforeRestore(verify.json);
-                int[] expectedSc = AppBackup.countSemestersAndCourses(archive);
-                int[] actualSc = AppBackup.countSemestersAndCourses(verify.json.optJSONObject("timetableArchive"));
-                if (expectedSc[0] != actualSc[0] || expectedSc[1] != actualSc[1]) {
-                    throw new IllegalStateException("导出回读校验不一致（预期 " + expectedSc[1] + " 门课，实际 " + actualSc[1] + " 门）");
-                }
-                if (!tmpOut.renameTo(out)) {
-                    throw new IllegalStateException("无法写入目标备份文件");
+                File filesDir = app.getFilesDir();
+                File archFile = new File(filesDir, ARCHIVE_FILE);
+                File mirrorFile = new File(filesDir, "timetable.json");
+                JSONObject archive = null;
+                final String[] archErrTitle = {null};
+                final String[] archErrMsg = {null};
+                archive = SemesterArchive.withArchiveLock(() -> {
+                    // 若上次原子替换被中断，先尝试从 .bak 自动自愈
+                    ArchiveQuarantine.recoverInterruptedReplace(archFile, f -> {
+                        try {
+                            JSONObject o = new JSONObject(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
+                            AppBackup.validateArchiveObject(o);
+                            return true;
+                        } catch (Throwable ignored) {
+                            return false;
+                        }
+                    }, ArchiveQuarantine.DEFAULT_OPS);
+
+                    if (archFile.exists()) {
+                        try {
+                            JSONObject aObj = readJsonObjectStrict(archFile);
+                            AppBackup.validateArchiveObject(aObj);
+                            return aObj;
+                        } catch (Throwable e) {
+                            DiagLog.error(app, "backup", "导出前校验课表归档失败，拒绝生成残缺全量备份", e);
+                            archErrTitle[0] = "无法导出全量备份";
+                            archErrMsg[0] = "检测到本地课表归档损坏或无法读取，为避免生成缺少课表的残缺备份包，已停止导出。请先重新同步课表或从有效备份恢复。\n\n详情：" + e.getMessage();
+                            return null;
+                        }
+                    } else if (mirrorFile.exists()) {
+                        try {
+                            com.ecut.campus.data.TimetableStore.load(app);
+                            if (archFile.exists()) {
+                                JSONObject aObj = readJsonObjectStrict(archFile);
+                                AppBackup.validateArchiveObject(aObj);
+                                return aObj;
+                            }
+                        } catch (Throwable e) {
+                            DiagLog.error(app, "backup", "迁移旧课表镜像失败", e);
+                            archErrTitle[0] = "无法导出全量备份";
+                            archErrMsg[0] = "读取本地课表失败：" + e.getMessage();
+                            return null;
+                        }
+                    }
+                    return null;
+                });
+                dialogTitle = archErrTitle[0];
+                dialogMsg = archErrMsg[0];
+
+                if (dialogTitle == null) {
+                    CourseTodoStore.LoadResult todoLoad = CourseTodoStore.loadDetailed(app);
+                    if (todoLoad.corrupted) {
+                        dialogTitle = "无法导出全量备份";
+                        dialogMsg = "检测到本地作业待办文件损坏，已停止导出，避免生成缺少作业记录的备份包。";
+                    } else {
+                        JSONObject schedule = ScheduleSettingsStore.load(app).toJson();
+                        JSONObject prefs = exportPrefs(app);
+                        JSONArray friends = new JSONArray(
+                                app.getSharedPreferences("friends", Context.MODE_PRIVATE).getString("list", "[]"));
+                        JSONObject todos = todoLoad.book.toJson();
+                        JSONObject fun = exportFun(app);
+                        JSONObject widgetPrefs = WidgetPrefs.exportGlobalJson(app);
+
+                        Map<String, byte[]> photos = new LinkedHashMap<>();
+                        Set<String> refNames = AppBackup.referencedPhotoNames(todos);
+                        for (String fn : refNames) {
+                            File pf = TodoPhotoStore.fileOf(app, fn);
+                            if (pf != null && pf.isFile() && pf.length() > 0) {
+                                try {
+                                    photos.put(fn, ArchiveQuarantine.readAllBytes(pf));
+                                } catch (Throwable e) {
+                                    DiagLog.error(app, "backup", "读取待办附图失败: " + fn, e);
+                                }
+                            }
+                        }
+
+                        long nowMs = System.currentTimeMillis();
+                        String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(nowMs));
+                        JSONObject bundle = AppBackup.build(BuildConfig.VERSION_NAME, now,
+                                archive, schedule, prefs, friends, todos, fun);
+                        bundle.put("widgetPrefs", widgetPrefs);
+                        bundle.put("todoPhotoCount", photos.size());
+
+                        File exportDir = ShareFiles.exportFile(app, "placeholder").getParentFile();
+                        String finalName = AppBackup.uniqueBackupFileName(exportDir, nowMs);
+                        File out = ShareFiles.exportFile(app, finalName);
+                        File tmpOut = new File(out.getParentFile(), finalName + ".tmp");
+                        try {
+                            try (FileOutputStream fos = new FileOutputStream(tmpOut)) {
+                                AppBackup.writeZipBundle(fos, bundle, photos);
+                                fos.flush();
+                            }
+                            byte[] written = ArchiveQuarantine.readAllBytes(tmpOut);
+                            AppBackup.Bundle verify = AppBackup.readBundle(written);
+                            AppBackup.validateBeforeRestore(verify.json);
+                            int[] expectedSc = AppBackup.countSemestersAndCourses(archive);
+                            int[] actualSc = AppBackup.countSemestersAndCourses(verify.json.optJSONObject("timetableArchive"));
+                            if (expectedSc[0] != actualSc[0] || expectedSc[1] != actualSc[1]) {
+                                throw new IllegalStateException("导出回读校验不一致（预期 " + expectedSc[1] + " 门课，实际 " + actualSc[1] + " 门）");
+                            }
+                            if (!tmpOut.renameTo(out)) {
+                                throw new IllegalStateException("无法写入目标备份文件");
+                            }
+                            outFile = out;
+                        } catch (Exception e) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpOut.delete();
+                            throw e;
+                        }
+                    }
                 }
             } catch (Exception e) {
-                //noinspection ResultOfMethodCallIgnored
-                tmpOut.delete();
-                throw e;
+                DiagLog.error(app, "backup", "导出全量备份失败", e);
+                toastErr = "备份失败：" + e.getMessage();
             }
-            ShareFiles.send(a, out, "application/zip",
-                    "驴驴课表全量备份 v" + BuildConfig.VERSION_NAME, "导出全量备份");
-        } catch (Exception e) {
-            DiagLog.error(a, "backup", "导出全量备份失败", e);
-            GaugeNotice.showLong(a, "备份失败：" + e.getMessage());
+
+            File readyFile = outFile;
+            String fTitle = dialogTitle, fMsg = dialogMsg, fErr = toastErr;
+            Bg.main(() -> {
+                dismissQuietly(progress);
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (fTitle != null) {
+                    DiagLog.failDialog(a, fTitle, fMsg);
+                } else if (fErr != null) {
+                    GaugeNotice.showLong(a, fErr);
+                } else if (readyFile != null) {
+                    ShareFiles.send(a, readyFile, "application/zip",
+                            "驴驴课表全量备份 v" + BuildConfig.VERSION_NAME, "导出全量备份");
+                }
+            });
+        });
+    }
+
+    private static android.app.Dialog showBusyDialog(Activity a, String caption, String title) {
+        TextView tv = new TextView(a);
+        tv.setText("请勿关闭应用，正在校验数据完整性…");
+        tv.setTextSize(13.5f);
+        tv.setTextColor(G.SUB);
+        int p = Ui.dp(a, 20);
+        tv.setPadding(p, Ui.dp(a, 4), p, Ui.dp(a, 16));
+        return GaugeDialog.centerCustom(a, caption, title, null, tv, null, null, null, null, false);
+    }
+
+    private static void dismissQuietly(android.app.Dialog d) {
+        if (d != null && d.isShowing()) {
+            try { d.dismiss(); } catch (Throwable ignored) {}
         }
     }
 
@@ -170,46 +219,71 @@ final class AppBackupManager {
     }
 
     static void handleRestoreUri(Activity a, Uri uri, Runnable onRestored) {
-        if (uri == null) return;
-        try {
-            byte[] raw = readUriBytes(a, uri);
-            AppBackup.Bundle bundle = AppBackup.readBundle(raw);
-            AppBackup.validateBundleBeforeRestore(bundle);
+        if (uri == null || a == null || a.isFinishing() || a.isDestroyed()) return;
+        android.app.Dialog readingDlg = showBusyDialog(a, "RESTORE · 读取校验", "正在校验备份文件…");
+        Context app = a.getApplicationContext();
+        Bg.run(() -> {
+            AppBackup.Bundle parsed = null;
+            AppBackup.LocalSnapshot localSnap = null;
+            List<AppBackup.CompareRow> compareRows = null;
+            Exception err = null;
+            try {
+                byte[] raw = readUriBytes(app, uri);
+                parsed = AppBackup.readBundle(raw);
+                AppBackup.validateBundleBeforeRestore(parsed);
+                localSnap = captureLocalSnapshot(app);
+                compareRows = AppBackup.buildComparison(localSnap, parsed);
+            } catch (Exception e) {
+                DiagLog.error(app, "backup", "恢复备份解析失败", e);
+                err = e;
+            }
+            AppBackup.Bundle finalBundle = parsed;
+            List<AppBackup.CompareRow> finalRows = compareRows;
+            Exception finalErr = err;
+            Bg.main(() -> {
+                dismissQuietly(readingDlg);
+                if (a.isFinishing() || a.isDestroyed()) return;
+                if (finalErr != null || finalBundle == null) {
+                    DiagLog.failDialog(a, "备份文件无法恢复", "原因：" + (finalErr == null ? "未知错误" : finalErr.getMessage()));
+                    return;
+                }
+                View table = buildCompareView(a, finalBundle, finalRows);
+                String ver = finalBundle.json.optString("appVersion", "?");
+                String at = finalBundle.json.optString("exportedAt", "");
+                String meta = "来自 v" + ver + (at.isEmpty() ? "" : " · " + at)
+                        + (finalBundle.zipArchive ? " · 完整备份包" : " · 旧版 JSON");
 
-            AppBackup.LocalSnapshot local = captureLocalSnapshot(a);
-            List<AppBackup.CompareRow> rows = AppBackup.buildComparison(local, bundle);
-            View table = buildCompareView(a, bundle, rows);
-
-            String ver = bundle.json.optString("appVersion", "?");
-            String at = bundle.json.optString("exportedAt", "");
-            String meta = "来自 v" + ver + (at.isEmpty() ? "" : " · " + at)
-                    + (bundle.zipArchive ? " · 完整备份包" : " · 旧版 JSON");
-
-            GaugeDialog.centerCustom(a,
-                    "RESTORE · 恢复确认",
-                    "确认覆盖本机数据",
-                    meta,
-                    table,
-                    "一键恢复",
-                    () -> {
-                        RestoreOutcome outcome = applyRestoreDetailed(a, bundle);
-                        if (outcome.status == RestoreStatus.SUCCESS) {
-                            GaugeNotice.show(a, "备份已完整恢复");
-                            if (onRestored != null) onRestored.run();
-                        } else if (outcome.status == RestoreStatus.ROLLED_BACK) {
-                            GaugeNotice.showLong(a, "恢复失败（" + outcome.detail + "），原数据已完整回滚保留");
-                        } else {
-                            DiagLog.failDialog(a, "恢复失败且回滚不完整",
-                                    "失败原因：" + outcome.detail + "\n请保留当前备份文件并检查课表与待办数据。");
-                        }
-                    },
-                    "取消",
-                    null,
-                    true);
-        } catch (Exception e) {
-            DiagLog.error(a, "backup", "恢复备份解析失败", e);
-            DiagLog.failDialog(a, "备份文件无法恢复", "原因：" + e.getMessage());
-        }
+                GaugeDialog.centerCustom(a,
+                        "RESTORE · 恢复确认",
+                        "确认覆盖本机数据",
+                        meta,
+                        table,
+                        "一键恢复",
+                        () -> {
+                            android.app.Dialog writingDlg = showBusyDialog(a, "RESTORE · 正在恢复", "正在写入并核验数据…");
+                            Bg.run(() -> {
+                                RestoreOutcome outcome = applyRestoreDetailed(app, finalBundle);
+                                Bg.main(() -> {
+                                    dismissQuietly(writingDlg);
+                                    if (a.isFinishing() || a.isDestroyed()) return;
+                                    if (outcome.status == RestoreStatus.SUCCESS) {
+                                        App.applyNightMode(Prefs.nightMode(a));
+                                        GaugeNotice.show(a, "备份已完整恢复");
+                                        if (onRestored != null) onRestored.run();
+                                    } else if (outcome.status == RestoreStatus.ROLLED_BACK) {
+                                        GaugeNotice.showLong(a, "恢复失败（" + outcome.detail + "），原数据已完整回滚保留");
+                                    } else {
+                                        DiagLog.failDialog(a, "恢复失败且回滚不完整",
+                                                "失败原因：" + outcome.detail + "\n请保留当前备份文件并检查课表与待办数据。");
+                                    }
+                                });
+                            });
+                        },
+                        "取消",
+                        null,
+                        true);
+            });
+        });
     }
 
     private static AppBackup.LocalSnapshot captureLocalSnapshot(Context c) {
@@ -334,7 +408,7 @@ final class AppBackupManager {
         private static final String[] TRACKED_FILES = {
                 ARCHIVE_FILE, "timetable.json", "schedule_settings.json", "course_todos.json"
         };
-        private static final String[] TRACKED_PREFS = {"ecut_campus", "friends", "fun"};
+        private static final String[] TRACKED_PREFS = {"ecut_campus", "friends", "fun", "widget_style_prefs"};
 
         private RecoveryPoint(Context c) throws Exception {
             this.filesDir = c.getApplicationContext().getFilesDir();
@@ -457,16 +531,21 @@ final class AppBackupManager {
             if (arch != null) {
                 File dst = new File(c.getFilesDir(), ARCHIVE_FILE);
                 byte[] bytes = arch.toString().getBytes(StandardCharsets.UTF_8);
-                if (!AppBackup.replaceArchiveSafely(dst, bytes, ArchiveQuarantine.DEFAULT_OPS)) {
-                    failStep = "课表归档写入校验失败";
-                } else {
-                    String activeId = SemesterArchive.activeSemesterId(c);
-                    if (!activeId.isEmpty() && SemesterArchive.loadSemester(c, activeId) == null) {
-                        failStep = "恢复后无法读取当前学期课表";
-                    } else if (!activeId.isEmpty() && !SemesterArchive.ensureActiveMirror(c)) {
-                        failStep = "同步当前学期镜像失败";
+                failStep = SemesterArchive.withArchiveLock(() -> {
+                    if (!AppBackup.replaceArchiveSafely(dst, bytes, ArchiveQuarantine.DEFAULT_OPS)) {
+                        return "课表归档写入校验失败";
                     }
-                }
+                    String activeId = SemesterArchive.activeSemesterId(c);
+                    if (activeId.isEmpty()) {
+                        // 备份内课表归档为空时，清空陈旧 timetable.json 镜像避免旧课表“复活”
+                        SemesterArchive.clearActiveMirrors(c);
+                    } else if (SemesterArchive.loadSemester(c, activeId) == null) {
+                        return "恢复后无法读取当前学期课表";
+                    } else if (!SemesterArchive.ensureActiveMirror(c)) {
+                        return "同步当前学期镜像失败";
+                    }
+                    return null;
+                });
             }
 
             if (failStep == null) {
@@ -506,6 +585,12 @@ final class AppBackupManager {
                 }
             }
             if (failStep == null) {
+                JSONObject widgetPrefs = backup.optJSONObject("widgetPrefs");
+                if (widgetPrefs != null && !WidgetPrefs.restoreGlobalJson(c, widgetPrefs)) {
+                    failStep = "桌面小组件配置写入失败";
+                }
+            }
+            if (failStep == null) {
                 JSONObject fun = backup.optJSONObject("fun");
                 if (fun != null && !restoreFun(c, fun)) {
                     failStep = "小工具记录写入失败";
@@ -520,6 +605,15 @@ final class AppBackupManager {
                         rolled ? RestoreStatus.ROLLED_BACK : RestoreStatus.ROLLBACK_FAILED,
                         failStep);
             }
+
+            // 提交全部通过后，清理不再被恢复后待办引用的旧附图与陈旧临时运行态
+            JSONObject restoredTodos = backup.optJSONObject("todos");
+            if (restoredTodos != null) {
+                pruneOrphanedTodoPhotos(c, AppBackup.referencedPhotoNames(restoredTodos));
+            }
+            ClassReminder.clearState(c);
+            FreeRoomWidgetStore.clear(c);
+            WidgetPrefs.clearTransientStates(c);
 
             // 全部写入提交并核验通过：使在途同步请求失效，防止旧网络请求覆盖刚恢复的数据
             CampusSyncClient.invalidateInFlightSyncs();
@@ -562,6 +656,20 @@ final class AppBackupManager {
         return true;
     }
 
+    private static void pruneOrphanedTodoPhotos(Context c, Set<String> keep) {
+        try {
+            File dir = TodoPhotoStore.dir(c);
+            File[] fs = dir.listFiles(File::isFile);
+            if (fs == null) return;
+            for (File f : fs) {
+                if (!keep.contains(f.getName())) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static JSONObject exportPrefs(Context c) throws Exception {
         JSONObject o = new JSONObject();
         o.put("theme", Prefs.theme(c));
@@ -581,49 +689,67 @@ final class AppBackupManager {
         o.put("classRemindLead", Prefs.classRemindLead(c));
         o.put("nextClassNotice", Prefs.nextClassNotice(c));
         o.put("gradeNotify", Prefs.gradeNotify(c));
+        o.put("gradeNotifyPrivacy", Prefs.gradeNotifyPrivacy(c));
         o.put("scheduleChangeNotify", Prefs.scheduleChangeNotify(c));
         o.put("examRemind", Prefs.examRemind(c));
         o.put("examInTimetable", Prefs.examInTimetable(c));
         o.put("shareName", Prefs.shareName(c));
         o.put("updateAutoCheck", Prefs.updateAutoCheck(c));
         o.put("updateWifiBackground", Prefs.updateWifiBackground(c));
+        o.put("widgetMask", Prefs.widgetMask(c));
         return o;
     }
 
     private static boolean restorePrefs(Context c, JSONObject o) {
-        if (o.has("theme")) Prefs.setTheme(c, o.optInt("theme", G.THEME_GLASS));
-        if (o.has("nightMode")) {
-            int nm = o.optInt("nightMode", 1);
-            Prefs.setNightMode(c, nm);
-            App.applyNightMode(nm);
+        SharedPreferences.Editor ed = c.getApplicationContext()
+                .getSharedPreferences("ecut_campus", Context.MODE_PRIVATE).edit();
+        if (o.has("theme")) ed.putInt("ui_theme", o.optInt("theme", G.THEME_GLASS));
+        if (o.has("nightMode")) ed.putInt("night_mode", o.optInt("nightMode", 1));
+        if (o.has("displayDays")) ed.putInt("display_days", o.optInt("displayDays", 7) == 5 ? 5 : 7);
+        if (o.has("showInactiveCourses")) ed.putBoolean("show_inactive_courses", o.optBoolean("showInactiveCourses", false));
+        if (o.has("showCourseCode")) ed.putBoolean("show_course_code", o.optBoolean("showCourseCode", false));
+        if (o.has("hiddenLocationPhrases")) ed.putString("hidden_location_phrases", o.optString("hiddenLocationPhrases", ""));
+        if (o.has("fitAllSections")) ed.putBoolean("fit_all_sections", o.optBoolean("fitAllSections", false));
+        if (o.has("rainHint")) ed.putBoolean("rain_hint", o.optBoolean("rainHint", true));
+        if (o.has("rainCampus")) {
+            ed.putString("rain_campus", com.ecut.campus.data.RainForecast.Campus.byId(o.optString("rainCampus", "")).id);
         }
-        if (o.has("displayDays")) Prefs.setDisplayDays(c, o.optInt("displayDays", 7));
-        if (o.has("showInactiveCourses")) Prefs.setShowInactiveCourses(c, o.optBoolean("showInactiveCourses", false));
-        if (o.has("showCourseCode")) Prefs.setShowCourseCode(c, o.optBoolean("showCourseCode", false));
-        if (o.has("hiddenLocationPhrases")) Prefs.setHiddenLocationPhrases(c, o.optString("hiddenLocationPhrases", ""));
-        if (o.has("fitAllSections")) Prefs.setFitAllSections(c, o.optBoolean("fitAllSections", false));
-        if (o.has("rainHint")) Prefs.setRainHint(c, o.optBoolean("rainHint", true));
-        if (o.has("rainCampus")) Prefs.setRainCampus(c, o.optString("rainCampus", ""));
         if (o.has("studyRoomCampusLabel") || o.has("studyRoomCampusValue")) {
-            Prefs.saveStudyRoomPlace(c,
-                    o.optString("studyRoomCampusValue", ""),
-                    o.optString("studyRoomCampusLabel", ""),
-                    o.optString("studyRoomBuildingValue", ""),
-                    o.optString("studyRoomBuildingLabel", ""));
+            String cv = o.optString("studyRoomCampusValue", "").trim();
+            String cl = o.optString("studyRoomCampusLabel", "").trim();
+            String bv = o.optString("studyRoomBuildingValue", "").trim();
+            String bl = o.optString("studyRoomBuildingLabel", "").trim();
+            ed.putString("study_room_campus_val", cv);
+            ed.putString("study_room_campus_lbl", cl);
+            ed.putString("study_room_building_val", bv);
+            ed.putString("study_room_building_lbl", bl);
         }
-        if (o.has("classRemind")) Prefs.setClassRemind(c, o.optBoolean("classRemind", false));
-        if (o.has("classRemindLead")) Prefs.setClassRemindLead(c, o.optInt("classRemindLead", 10));
-        if (o.has("nextClassNotice")) Prefs.setNextClassNotice(c, o.optBoolean("nextClassNotice", false));
-        if (o.has("gradeNotify")) Prefs.setGradeNotify(c, o.optBoolean("gradeNotify", true));
+        if (o.has("classRemind")) ed.putBoolean("class_remind", o.optBoolean("classRemind", false));
+        if (o.has("classRemindLead")) {
+            int lead = Math.max(5, Math.min(60, o.optInt("classRemindLead", 10)));
+            ed.putInt("class_remind_lead", lead);
+        }
+        if (o.has("nextClassNotice")) ed.putBoolean("next_class_notice", o.optBoolean("nextClassNotice", false));
+        if (o.has("gradeNotify")) ed.putBoolean("grade_notify", o.optBoolean("gradeNotify", true));
+        if (o.has("gradeNotifyPrivacy")) {
+            int lv = Math.max(Prefs.GRADE_NOTIFY_FULL, Math.min(Prefs.GRADE_NOTIFY_PRIVATE,
+                    o.optInt("gradeNotifyPrivacy", Prefs.GRADE_NOTIFY_HIDE_SCORE)));
+            ed.putInt("grade_notify_privacy", lv);
+        }
         if (o.has("scheduleChangeNotify")) {
-            Prefs.setScheduleChangeNotify(c, o.optBoolean("scheduleChangeNotify", false));
+            ed.putBoolean("schedule_change_notify", o.optBoolean("scheduleChangeNotify", true));
         }
-        if (o.has("examRemind")) Prefs.setExamRemind(c, o.optBoolean("examRemind", true));
-        if (o.has("examInTimetable")) Prefs.setExamInTimetable(c, o.optBoolean("examInTimetable", true));
-        if (o.has("shareName")) Prefs.setShareName(c, o.optString("shareName", ""));
-        if (o.has("updateAutoCheck")) Prefs.setUpdateAutoCheck(c, o.optBoolean("updateAutoCheck", true));
-        if (o.has("updateWifiBackground")) Prefs.setUpdateWifiBackground(c, o.optBoolean("updateWifiBackground", false));
-        return true;
+        if (o.has("examRemind")) ed.putBoolean("exam_remind", o.optBoolean("examRemind", true));
+        if (o.has("examInTimetable")) ed.putBoolean("exam_in_timetable", o.optBoolean("examInTimetable", true));
+        if (o.has("shareName")) ed.putString("share_name", o.optString("shareName", "").trim());
+        if (o.has("updateAutoCheck")) ed.putBoolean("update_auto", o.optBoolean("updateAutoCheck", true));
+        if (o.has("updateWifiBackground")) ed.putBoolean("update_wifi_bg", o.optBoolean("updateWifiBackground", false));
+        if (o.has("widgetMask")) {
+            ed.putInt("widget_mask", com.ecut.campus.data.WidgetLook.clampMask(
+                    o.optInt("widgetMask", com.ecut.campus.data.WidgetLook.MASK_DEFAULT)));
+            ed.putLong("widget_bg_ver", System.currentTimeMillis());
+        }
+        return ed.commit();
     }
 
     private static JSONObject exportFun(Context c) throws Exception {
@@ -642,7 +768,14 @@ final class AppBackupManager {
     }
 
     private static boolean restoreFun(Context c, JSONObject o) {
-        SharedPreferences.Editor ed = c.getSharedPreferences("fun", Context.MODE_PRIVATE).edit();
+        SharedPreferences sp = c.getSharedPreferences("fun", Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = sp.edit();
+        // 先清空旧的 absence_* 键，防止恢复前残留的其他学期缺勤记录混入
+        for (String existingKey : sp.getAll().keySet()) {
+            if (existingKey != null && existingKey.startsWith("absence_")) {
+                ed.remove(existingKey);
+            }
+        }
         if (o.has("grade_verdict")) ed.putBoolean("grade_verdict", o.optBoolean("grade_verdict", true));
         if (o.has("tuition")) ed.putString("tuition", o.optString("tuition", ""));
         JSONObject absences = o.optJSONObject("absences");

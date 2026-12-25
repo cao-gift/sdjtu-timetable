@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="sdjtu_portal_login_state.xml" />
+        <exclude domain="sharedpref" path="sdjtu_login_state.xml" />
+        <exclude domain="sharedpref" path="sdjtu_study_routes.xml" />
+        <exclude domain="sharedpref" path="reminder_state.xml" />
+        <exclude domain="sharedpref" path="widget_style_prefs.xml" />
+        <exclude domain="file" path="diag/" />
+        <exclude domain="file" path="free_room_widget_snap.json" />
+        <exclude domain="file" path="rain_forecast_wuyingshan.json" />
+        <exclude domain="file" path="rain_forecast_changqing.json" />
+        <exclude domain="file" path="rain_forecast_weihai.json" />
+        <exclude domain="file" path="widget_bg.jpg" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="sdjtu_portal_login_state.xml" />
+        <exclude domain="sharedpref" path="sdjtu_login_state.xml" />
+        <exclude domain="sharedpref" path="sdjtu_study_routes.xml" />
+        <exclude domain="sharedpref" path="reminder_state.xml" />
+        <exclude domain="file" path="diag/" />
+        <exclude domain="file" path="free_room_widget_snap.json" />
+    </device-transfer>
+</data-extraction-rules>

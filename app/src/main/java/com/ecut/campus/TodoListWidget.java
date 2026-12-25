@@ -172,24 +172,11 @@ public final class TodoListWidget extends AppWidgetProvider {
                 v.setViewVisibility(R.id.wt_empty, empty ? View.VISIBLE : View.GONE);
                 v.setTextViewText(R.id.wt_empty, card.emptyNote);
 
-                if (Build.VERSION.SDK_INT >= 31) {
-                    RemoteViews.RemoteCollectionItems.Builder b = new RemoteViews.RemoteCollectionItems.Builder()
-                            .setHasStableIds(false).setViewTypeCount(1);
-                    for (int i = 0; i < card.rows.size(); i++) {
-                        b.addItem(i, TodoListWidgetService.item(c, card.rows.get(i), tr.ink, tr.sub, tr.accent, tr.night));
-                    }
-                    v.setRemoteAdapter(R.id.wt_list, b.build());
-                } else {
-                    Intent svc = new Intent(c, TodoListWidgetService.class)
-                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                            .setData(Uri.parse("tangli-widget://todos/" + id
-                                    + "?cap=" + cap
-                                    + "&ink=" + tr.ink + "&sub=" + tr.sub + "&acc=" + tr.accent
-                                    + "&night=" + (tr.night ? 1 : 0)
-                                    + "&v=" + WidgetPrefs.version(c)));
-                    v.setRemoteAdapter(R.id.wt_list, svc);
+                v.removeAllViews(R.id.wt_list);
+                for (int i = 0; i < card.rows.size(); i++) {
+                    v.addView(R.id.wt_list, TodoListWidgetService.itemForRow(
+                            c, id, i, card.rows.get(i), tr.ink, tr.sub, tr.accent, tr.night));
                 }
-                v.setPendingIntentTemplate(R.id.wt_list, itemPi);
 
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
                 v.setOnClickPendingIntent(R.id.wt_content, openPi);
@@ -197,10 +184,6 @@ public final class TodoListWidget extends AppWidgetProvider {
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }
-        }
-        try {
-            m.notifyAppWidgetViewDataChanged(ids, R.id.wt_list);
-        } catch (Throwable ignored) {
         }
     }
 }

@@ -70,6 +70,7 @@ public final class WeekOverlay {
                     }
                 } else if (Dates.valid(h.fromDate)) {
                     int fw = Dates.weekOf(start, h.fromDate);
+                    if (fw < 1) continue;
                     int fd = Dates.dayOfWeek(h.fromDate);
                     o.dayLabels[d] = "补" + Dates.cnDay(fd);
                     String aid = userAdjustId(t, ymd);

@@ -91,11 +91,14 @@ public final class WeekRange {
         boolean anyEven = false;
         int paritySegCount = 0;
         int nonEmptySegs = 0;
+        String lastNonEmpty = "";
         for (String seg : rawSegments) {
-            if (seg.trim().isEmpty()) continue;
+            String trimmed = seg.trim();
+            if (trimmed.isEmpty()) continue;
             nonEmptySegs++;
-            boolean hasO = seg.contains("单");
-            boolean hasE = seg.contains("双");
+            lastNonEmpty = trimmed;
+            boolean hasO = trimmed.contains("单");
+            boolean hasE = trimmed.contains("双");
             if (hasO) anyOdd = true;
             if (hasE) anyEven = true;
             if (hasO || hasE) paritySegCount++;
@@ -106,10 +109,10 @@ public final class WeekRange {
         if (anyOdd && !anyEven) globalOddOnly = Boolean.TRUE;
         else if (anyEven && !anyOdd) globalOddOnly = Boolean.FALSE;
 
-        // 若多段表达式仅末段带统一单双标记（如 "1-4,7-10周(单)"），其余未标记段继承该全局单双标记
+        // 若多段表达式仅末段带统一单双标记（如 "1-4,7-10周(单)"），仅让未独立写“周”字的前置段继承该单双标记；
+        // 类似 "1-4周,7-10周(单)" 中前段已独立完结（含“周”字），不强行继承后段单双周。
         boolean inheritTrailingParity = nonEmptySegs > 1 && paritySegCount == 1 && globalOddOnly != null
-                && (rawSegments[rawSegments.length - 1].contains("单")
-                || rawSegments[rawSegments.length - 1].contains("双"));
+                && (lastNonEmpty.contains("单") || lastNonEmpty.contains("双"));
 
         List<Integer> result = new ArrayList<>();
         for (String seg : rawSegments) {
@@ -117,7 +120,7 @@ public final class WeekRange {
             Boolean segOdd = null;
             if (seg.contains("单") && !seg.contains("双")) segOdd = Boolean.TRUE;
             else if (seg.contains("双") && !seg.contains("单")) segOdd = Boolean.FALSE;
-            else if (inheritTrailingParity) segOdd = globalOddOnly;
+            else if (inheritTrailingParity && !seg.contains("周")) segOdd = globalOddOnly;
 
             StringBuilder sb = new StringBuilder(seg.length());
             for (int i = 0; i < seg.length(); i++) {

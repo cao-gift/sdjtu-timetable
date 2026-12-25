@@ -119,7 +119,7 @@ public final class IcsExporter {
         sb.append("PRODID:-//LvLv//Timetable//CN\r\n");
         sb.append("CALSCALE:GREGORIAN\r\n");
         sb.append("METHOD:PUBLISH\r\n");
-        sb.append("X-WR-CALNAME:").append(escape(semesterLabel)).append("\r\n");
+        appendLine(sb, "X-WR-CALNAME:" + escape(semesterLabel));
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n");
 
         String stamp = nowUtcStamp();
@@ -137,13 +137,13 @@ public final class IcsExporter {
             String uid = (seq == 0 ? baseUid : baseUid + "-" + seq) + "@ecut.campus";
 
             sb.append("BEGIN:VEVENT\r\n");
-            sb.append("UID:").append(uid).append("\r\n");
+            appendLine(sb, "UID:" + uid);
             sb.append("DTSTAMP:").append(stamp).append("\r\n");
             sb.append("DTSTART:").append(dtStart).append("\r\n");
             sb.append("DTEND:").append(dtEnd).append("\r\n");
-            sb.append("SUMMARY:").append(escape(e.summary)).append("\r\n");
-            if (!e.location.isEmpty()) sb.append("LOCATION:").append(escape(e.location)).append("\r\n");
-            if (!e.description.isEmpty()) sb.append("DESCRIPTION:").append(escape(e.description)).append("\r\n");
+            appendLine(sb, "SUMMARY:" + escape(e.summary));
+            if (!e.location.isEmpty()) appendLine(sb, "LOCATION:" + escape(e.location));
+            if (!e.description.isEmpty()) appendLine(sb, "DESCRIPTION:" + escape(e.description));
             sb.append("STATUS:CONFIRMED\r\n");
             sb.append("SEQUENCE:0\r\n");
             sb.append("END:VEVENT\r\n");
@@ -210,8 +210,30 @@ public final class IcsExporter {
     }
 
     private static String hm(int minutes) {
-        int m = Math.max(0, Math.min(24 * 60 - 1, minutes));
+        int m = Math.max(0, minutes);
         return String.format(Locale.US, "%02d%02d", m / 60, m % 60);
+    }
+
+    /** RFC 5545 §3.1 75-octet UTF-8 折行（不在多字节 UTF-8 字符中间截断）。 */
+    static void appendLine(StringBuilder sb, String line) {
+        if (line == null || line.isEmpty()) {
+            sb.append("\r\n");
+            return;
+        }
+        int bytesInLine = 0;
+        for (int i = 0; i < line.length(); ) {
+            int cp = line.codePointAt(i);
+            int charLen = Character.charCount(cp);
+            int utf8Bytes = cp <= 0x7F ? 1 : (cp <= 0x7FF ? 2 : (cp <= 0xFFFF ? 3 : 4));
+            if (bytesInLine > 0 && bytesInLine + utf8Bytes > 75) {
+                sb.append("\r\n ");
+                bytesInLine = 1;
+            }
+            sb.appendCodePoint(cp);
+            bytesInLine += utf8Bytes;
+            i += charLen;
+        }
+        sb.append("\r\n");
     }
 
     private static String safeUidPart(String raw) {
@@ -235,6 +257,7 @@ public final class IcsExporter {
                 .replace(";", "\\;")
                 .replace(",", "\\,")
                 .replace("\r\n", "\\n")
+                .replace("\r", "\\n")
                 .replace("\n", "\\n");
     }
 
@@ -257,8 +280,8 @@ public final class IcsExporter {
         sb.append("PRODID:-//LvLv//Exams//CN\r\n");
         sb.append("CALSCALE:GREGORIAN\r\n");
         sb.append("METHOD:PUBLISH\r\n");
-        sb.append("X-WR-CALNAME:").append(escape(calendarName == null || calendarName.isEmpty()
-                ? "考试安排 · 驴驴课表" : calendarName)).append("\r\n");
+        appendLine(sb, "X-WR-CALNAME:" + escape(calendarName == null || calendarName.isEmpty()
+                ? "考试安排 · 驴驴课表" : calendarName));
         sb.append("X-WR-TIMEZONE:Asia/Shanghai\r\n");
 
         String stamp = nowUtcStamp();
@@ -273,12 +296,12 @@ public final class IcsExporter {
             String uid = (seq == 0 ? baseUid : baseUid + "-" + seq) + "@ecut.campus";
 
             sb.append("BEGIN:VEVENT\r\n");
-            sb.append("UID:").append(uid).append("\r\n");
+            appendLine(sb, "UID:" + uid);
             sb.append("DTSTAMP:").append(stamp).append("\r\n");
             sb.append("DTSTART:").append(toUtcStamp(e.date, st)).append("\r\n");
             sb.append("DTEND:").append(toUtcStamp(e.date, en)).append("\r\n");
-            sb.append("SUMMARY:").append(escape("[考试] " + e.name)).append("\r\n");
-            if (!e.room.isEmpty()) sb.append("LOCATION:").append(escape(e.room)).append("\r\n");
+            appendLine(sb, "SUMMARY:" + escape("[考试] " + e.name));
+            if (!e.room.isEmpty()) appendLine(sb, "LOCATION:" + escape(e.room));
             StringBuilder desc = new StringBuilder();
             if (e.endEstimated) desc.append("结束时间未公布（按 2 小时估算）");
             if (!e.seat.isEmpty()) {
@@ -293,15 +316,17 @@ public final class IcsExporter {
                 if (desc.length() > 0) desc.append(" · ");
                 desc.append("课程号：").append(e.code);
             }
-            if (desc.length() > 0) sb.append("DESCRIPTION:").append(escape(desc.toString())).append("\r\n");
+            if (desc.length() > 0) appendLine(sb, "DESCRIPTION:" + escape(desc.toString()));
             sb.append("STATUS:CONFIRMED\r\n");
             sb.append("SEQUENCE:0\r\n");
             // 考前一天提醒
-            sb.append("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\nDESCRIPTION:")
-                    .append(escape("明天考试：" + e.name)).append("\r\nEND:VALARM\r\n");
+            sb.append("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-P1D\r\n");
+            appendLine(sb, "DESCRIPTION:" + escape("明天考试：" + e.name));
+            sb.append("END:VALARM\r\n");
             // 考前一小时提醒
-            sb.append("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\nDESCRIPTION:")
-                    .append(escape("1小时后考试：" + e.name)).append("\r\nEND:VALARM\r\n");
+            sb.append("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\n");
+            appendLine(sb, "DESCRIPTION:" + escape("1小时后考试：" + e.name));
+            sb.append("END:VALARM\r\n");
             sb.append("END:VEVENT\r\n");
         }
         sb.append("END:VCALENDAR\r\n");

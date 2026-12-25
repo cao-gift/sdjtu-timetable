@@ -232,6 +232,7 @@ public final class SdjtuDirectStudyParser {
         PlanPage out = new PlanPage();
         if (html == null || html.isEmpty()) return out;
 
+        String initialSelectedChoice = "";
         // 先检查是否含旧版培养方案执行计划查询表单（pyfa_query）
         Matcher fm = FORM.matcher(html);
         while (fm.find()) {
@@ -250,6 +251,7 @@ public final class SdjtuDirectStudyParser {
                 }
             }
             OptionItem chosenOpt = null;
+            OptionItem initialOpt = null;
             JSONArray choices = new JSONArray();
             if (termSel != null) {
                 List<OptionItem> usable = new ArrayList<>();
@@ -257,11 +259,14 @@ public final class SdjtuDirectStudyParser {
                     String lbl = clean(o.label);
                     if (o.disabled || lbl.isEmpty() || compact(lbl).contains("请选择")) continue;
                     usable.add(o);
+                    if (o.selected && initialOpt == null) initialOpt = o;
                     try {
                         String title = "开课学期 · " + lbl;
                         choices.put(new JSONObject().put("value", title).put("label", title));
                     } catch (JSONException ignored) {}
                 }
+                if (initialOpt == null && !usable.isEmpty()) initialOpt = usable.get(0);
+                if (initialOpt != null) initialSelectedChoice = "开课学期 · " + clean(initialOpt.label);
                 for (OptionItem o : usable) {
                     if (requestedPlanChoice != null && !requestedPlanChoice.isEmpty()
                             && ("开课学期 · " + clean(o.label)).equals(requestedPlanChoice)) {
@@ -294,11 +299,12 @@ public final class SdjtuDirectStudyParser {
             break;
         }
 
-        // 若页面本身已包含课程表，且不需要按 requestedPlanChoice 重新 POST 切学期，直接产出结果
+        // 若页面本身已包含课程表，仅当页面当前选中项与目标选项一致时才直接复用，
+        // 否则必须按新选中的 planChoice 发 POST（修复旧版拿 out.planChoice 自比恒为 false 的 Bug）
         JSONArray courses = parsePlanCourses(html);
         boolean needResubmit = out.hasForm()
-                && requestedPlanChoice != null && !requestedPlanChoice.isEmpty()
-                && !requestedPlanChoice.equals(out.planChoice);
+                && !out.planChoice.isEmpty()
+                && !out.planChoice.equals(initialSelectedChoice);
         if (courses.length() > 0 && !needResubmit) {
             try {
                 out.data = new JSONObject()

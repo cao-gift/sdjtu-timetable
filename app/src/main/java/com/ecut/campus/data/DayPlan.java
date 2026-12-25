@@ -47,13 +47,13 @@ public final class DayPlan {
         for (Timetable.Course c : t.courses) {
             for (Timetable.Session s : c.sessions) {
                 if (s.dayOfWeek != day || !s.isActive(week) || o.cancelled.containsKey(s)) continue;
-                Item it = item(c, s, secStart, secEnd);
+                Item it = item(c, s, week, secStart, secEnd);
                 if (it != null) out.add(it);
             }
         }
         for (WeekOverlay.Extra e : o.extras) {
             if (e.session.dayOfWeek != day) continue;
-            Item it = item(e.course, e.session, secStart, secEnd);
+            Item it = item(e.course, e.session, week, secStart, secEnd);
             if (it == null) continue;
             it.tag = e.label == null ? "" : e.label;
             out.add(it);
@@ -63,11 +63,11 @@ public final class DayPlan {
         return out;
     }
 
-    private static Item item(Timetable.Course c, Timetable.Session s, int[] secStart, int[] secEnd) {
+    private static Item item(Timetable.Course c, Timetable.Session s, int week, int[] secStart, int[] secEnd) {
         Item it = new Item();
         it.name = c.name == null ? "" : c.name;
         it.courseCode = c.code == null ? "" : c.code.trim();
-        it.teacher = c.teacher == null ? "" : c.teacher.trim();
+        it.teacher = s.teacherFor(week, c.teacher).trim();
         it.location = s.location == null ? "" : s.location.trim();
         it.colorIndex = c.colorIndex;
         if (s.hasCustomTime()) {

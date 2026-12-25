@@ -7,9 +7,6 @@ import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
-import android.widget.Toast;
-
-import androidx.appcompat.app.AlertDialog;
 
 /** 主页标题排版与后台静默同步协调器（从 MainActivity 拆出）。 */
 final class MainSyncHelper {
@@ -195,12 +192,8 @@ final class MainSyncHelper {
                         String diff = kind == CampusSyncClient.Kind.TIMETABLE
                                 ? CampusSyncClient.lastTimetableDiff : "";
                         CampusSyncClient.lastTimetableDiff = "";
-                        if (diff != null && !diff.isEmpty()) {
-                            new AlertDialog.Builder(a)
-                                    .setTitle("课表有变化")
-                                    .setMessage(diff)
-                                    .setPositiveButton("知道了", null)
-                                    .show();
+                        if (diff != null && !diff.isEmpty() && !a.isFinishing() && !a.isDestroyed()) {
+                            GaugeDialog.info(a, "SYNC · 课表变更", "课表有变化", diff, "知道了", null, null);
                         } else {
                             GaugeNotice.show(a, kind.label + "已更新：" + count + " 门");
                         }

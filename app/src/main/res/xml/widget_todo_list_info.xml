@@ -7,6 +7,7 @@
     android:minResizeWidth="180dp"
     android:minResizeHeight="110dp"
     android:previewImage="@drawable/widget_classes_preview"
+    android:previewLayout="@layout/widget_todo_list_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
     android:targetCellHeight="2"

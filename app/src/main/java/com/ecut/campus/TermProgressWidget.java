@@ -80,7 +80,11 @@ public final class TermProgressWidget extends AppWidgetProvider {
     }
 
     static Bitmap drawPreview(Context c, WidgetStyle.Config cfg, int[] dpSize, int mode) {
-        WidgetTheme.Resolved tr = WidgetTheme.resolveWithConfig(c, cfg, dpSize, 640, null);
+        return drawPreview(c, cfg, dpSize, mode, -1);
+    }
+
+    static Bitmap drawPreview(Context c, WidgetStyle.Config cfg, int[] dpSize, int mode, int maskOverride) {
+        WidgetTheme.Resolved tr = WidgetTheme.resolveWithConfig(c, cfg, dpSize, 640, null, maskOverride);
         WidgetTermProgress.Snapshot snap = buildSnapshot(c, cfg, mode, System.currentTimeMillis());
         return drawBitmap(c, tr, dpSize, snap);
     }
@@ -100,7 +104,7 @@ public final class TermProgressWidget extends AppWidgetProvider {
                 RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_term_progress);
                 Bitmap bmp = drawBitmap(c, tr, dp, snap);
                 v.setImageViewBitmap(R.id.wtp_image, bmp);
-                v.setOnClickPendingIntent(R.id.wtp_root, open);
+                v.setOnClickPendingIntent(android.R.id.background, open);
                 v.setOnClickPendingIntent(R.id.wtp_image, open);
 
                 Intent cyc = new Intent(c, TermProgressWidget.class)

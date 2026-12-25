@@ -18,6 +18,7 @@ public final class ScheduleSettingsStore {
     private static final String FILE_NAME = "schedule_settings.json";
     private static final String TMP_NAME = "schedule_settings.json.tmp";
     private static final String BAK_NAME = "schedule_settings.json.bak";
+    private static final Object IO_LOCK = new Object();
 
     private ScheduleSettingsStore() {}
 
@@ -32,37 +33,43 @@ public final class ScheduleSettingsStore {
     }
 
     public static ScheduleSettings load(Context ctx) {
-        File f = new File(ctx.getFilesDir(), FILE_NAME);
-        ArchiveQuarantine.recoverInterruptedReplace(f, ScheduleSettingsStore::verifyFile,
-                ArchiveQuarantine.DEFAULT_OPS);
-        if (!f.exists()) return ScheduleSettings.createDefault();
-        try {
-            String json = readAll(new FileInputStream(f));
-            return ScheduleSettings.fromJson(json);
-        } catch (Exception e) {
-            Log.e(TAG, "作息配置损坏，回落默认值", e);
-            return ScheduleSettings.createDefault();
+        synchronized (IO_LOCK) {
+            File f = new File(ctx.getFilesDir(), FILE_NAME);
+            ArchiveQuarantine.recoverInterruptedReplace(f, ScheduleSettingsStore::verifyFile,
+                    ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.exists()) return ScheduleSettings.createDefault();
+            try {
+                String json = readAll(new FileInputStream(f));
+                return ScheduleSettings.fromJson(json);
+            } catch (Exception e) {
+                Log.e(TAG, "作息配置损坏，回落默认值", e);
+                return ScheduleSettings.createDefault();
+            }
         }
     }
 
     public static boolean save(Context ctx, ScheduleSettings settings) {
         if (ctx == null || settings == null) return false;
-        File dst = new File(ctx.getFilesDir(), FILE_NAME);
-        try {
-            byte[] bytes = settings.toJson().toString().getBytes(StandardCharsets.UTF_8);
-            return ArchiveQuarantine.replaceFileSafely(dst, bytes,
-                    ScheduleSettingsStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
-        } catch (Exception e) {
-            Log.e(TAG, "保存作息配置失败", e);
-            return false;
+        synchronized (IO_LOCK) {
+            File dst = new File(ctx.getFilesDir(), FILE_NAME);
+            try {
+                byte[] bytes = settings.toJson().toString().getBytes(StandardCharsets.UTF_8);
+                return ArchiveQuarantine.replaceFileSafely(dst, bytes,
+                        ScheduleSettingsStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            } catch (Exception e) {
+                Log.e(TAG, "保存作息配置失败", e);
+                return false;
+            }
         }
     }
 
     public static void clear(Context ctx) {
-        File dir = ctx.getFilesDir();
-        new File(dir, FILE_NAME).delete();
-        new File(dir, TMP_NAME).delete();
-        new File(dir, BAK_NAME).delete();
+        synchronized (IO_LOCK) {
+            File dir = ctx.getFilesDir();
+            new File(dir, FILE_NAME).delete();
+            new File(dir, TMP_NAME).delete();
+            new File(dir, BAK_NAME).delete();
+        }
     }
 
     private static String readAll(InputStream is) throws Exception {

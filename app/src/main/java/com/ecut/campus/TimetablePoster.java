@@ -39,26 +39,21 @@ import java.util.Locale;
 final class TimetablePoster {
 
     private static final String[] DAY_HEADS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
-    private static final int PAPER = 0xFFF5F4F0;
-    private static final int CARD = 0xFFFBFAF7;
-    private static final int INK = 0xFF111111;
-    private static final int SUB = 0xFF55554F;
-    private static final int MUTE = 0xFF9A9993;
-    private static final int LINE = 0xFFE9E7E1;
-    private static final int ACCENT = 0xFFFF4A1C;
+    private static final int LIGHT_PAPER = 0xFFF5F4F0;
+    private static final int LIGHT_CARD = 0xFFFBFAF7;
+    private static final int LIGHT_INK = 0xFF111111;
+    private static final int LIGHT_SUB = 0xFF55554F;
+    private static final int LIGHT_MUTE = 0xFF9A9993;
+    private static final int LIGHT_LINE = 0xFFE9E7E1;
+    private static final int LIGHT_ACCENT = 0xFFFF4A1C;
 
-    private static final int[] LIGHT_BG = {
-            0xFFEFE2CC, 0xFFDDE5D6, 0xFFDCE1E6, 0xFFEDE0DD, 0xFFE3DDE8, 0xFFDAE6E4,
-            0xFFF0E6CC, 0xFFE5DFD5, 0xFFDFEAEE, 0xFFECE2EA, 0xFFE4E9D7, 0xFFEFDFD3,
-            0xFFEAE3CB, 0xFFD9E6DC, 0xFFDEE2EC, 0xFFEFE0E4, 0xFFE1DEE9, 0xFFDCE5DF,
-            0xFFF1E4D1, 0xFFE6E3DB, 0xFFDBE7EB, 0xFFE9DFDF, 0xFFE6EAD4, 0xFFECDCD0
-    };
-    private static final int[] LIGHT_FG = {
-            0xFF6B4A1E, 0xFF3E5236, 0xFF384756, 0xFF6E3B35, 0xFF4F3E61, 0xFF2D5350,
-            0xFF6B5319, 0xFF52493D, 0xFF2C5060, 0xFF633E5A, 0xFF49572B, 0xFF6F4229,
-            0xFF635022, 0xFF2E543D, 0xFF394664, 0xFF6C394A, 0xFF474066, 0xFF335243,
-            0xFF704A1F, 0xFF4E4B41, 0xFF2C4E5D, 0xFF633D3F, 0xFF4F5928, 0xFF6C3E2A
-    };
+    private static final int DARK_PAPER = 0xFF0E0E0D;
+    private static final int DARK_CARD = 0xFF171715;
+    private static final int DARK_INK = 0xFFECEAE4;
+    private static final int DARK_SUB = 0xFFB0AFA8;
+    private static final int DARK_MUTE = 0xFF706F6A;
+    private static final int DARK_LINE = 0xFF232320;
+    private static final int DARK_ACCENT = 0xFFFF5C33;
 
     private TimetablePoster() {}
 
@@ -67,18 +62,23 @@ final class TimetablePoster {
         final int day, start, end;
         final int clippedSections;
         final boolean customTime;
-        final String location, teacher, tag;
+        final String location, teacher, tag, customTimeLabel;
 
         Block(Timetable.Course course, int day, int start, int end, String location, String teacher) {
-            this(course, day, start, end, 0, false, location, teacher, "");
+            this(course, day, start, end, 0, false, location, teacher, "", "");
         }
 
         Block(Timetable.Course course, int day, int start, int end, String location, String teacher, String tag) {
-            this(course, day, start, end, 0, false, location, teacher, tag);
+            this(course, day, start, end, 0, false, location, teacher, tag, "");
         }
 
         Block(Timetable.Course course, int day, int start, int end, int clippedSections,
               boolean customTime, String location, String teacher, String tag) {
+            this(course, day, start, end, clippedSections, customTime, location, teacher, tag, "");
+        }
+
+        Block(Timetable.Course course, int day, int start, int end, int clippedSections,
+              boolean customTime, String location, String teacher, String tag, String customTimeLabel) {
             this.course = course;
             this.day = day;
             this.start = start;
@@ -88,6 +88,7 @@ final class TimetablePoster {
             this.location = location;
             this.teacher = teacher;
             this.tag = tag == null ? "" : tag;
+            this.customTimeLabel = customTimeLabel == null ? "" : customTimeLabel;
         }
     }
 
@@ -204,7 +205,8 @@ final class TimetablePoster {
         int ed = Math.max(st, Math.min(maxSections, rawEnd));
         String loc = ClassroomLabel.compact(s.location, hiddenPhrases);
         String teacher = week > 0 ? s.teacherFor(week, c.teacher).trim() : (c.teacher == null ? "" : c.teacher.trim());
-        raw.add(new Block(c, s.dayOfWeek, st, ed, clipped, s.hasCustomTime(), loc, teacher, tag));
+        String customLabel = s.hasCustomTime() ? (s.timeStart + "–" + s.timeEnd) : "";
+        raw.add(new Block(c, s.dayOfWeek, st, ed, clipped, s.hasCustomTime(), loc, teacher, tag, customLabel));
         return clipped > 0 ? 1 : 0;
     }
 
@@ -223,13 +225,28 @@ final class TimetablePoster {
         return ka.isEmpty() || kb.isEmpty() || ka.equals(kb);
     }
 
-    /** 渲染 1080px 宽的纸墨高清课表长图（week > 0 为指定周，week <= 0 为全学期概览）。 */
+    /** 渲染 1080px 宽的纸墨高清课表长图（默认浅色纸墨；week > 0 为指定周，week <= 0 为全学期概览）。 */
     static Bitmap render(Context c, Timetable timetable, ScheduleSettings sched, int week,
                          int displayDays, boolean includeQr, @Nullable String shareCode) {
+        return render(c, timetable, sched, week, displayDays, includeQr, shareCode, false);
+    }
+
+    /** 渲染 1080px 宽的纸墨高清课表长图（支持浅纸墨 / 深墨底双主题、冲突并排与溢出提示）。 */
+    static Bitmap render(Context c, Timetable timetable, ScheduleSettings sched, int week,
+                         int displayDays, boolean includeQr, @Nullable String shareCode, boolean darkMode) {
+        final int paper = darkMode ? DARK_PAPER : LIGHT_PAPER;
+        final int card = darkMode ? DARK_CARD : LIGHT_CARD;
+        final int ink = darkMode ? DARK_INK : LIGHT_INK;
+        final int subCol = darkMode ? DARK_SUB : LIGHT_SUB;
+        final int mute = darkMode ? DARK_MUTE : LIGHT_MUTE;
+        final int line = darkMode ? DARK_LINE : LIGHT_LINE;
+        final int accent = darkMode ? DARK_ACCENT : LIGHT_ACCENT;
+
         int days = displayDays == 5 ? 5 : 7;
         int sections = Math.max(8, sched.sectionCount());
         List<String> hidden = ClassroomLabel.parsePhrases(Prefs.hiddenLocationPhrases(c));
-        List<Block> blocks = collectBlocks(timetable, Prefs.semesterStartDate(c), week, days, sections, sched, hidden, null);
+        int[] overflow = new int[1];
+        List<Block> blocks = collectBlocks(timetable, Prefs.semesterStartDate(c), week, days, sections, sched, hidden, overflow);
 
         final int W = 1080;
         final int padX = 48;
@@ -237,12 +254,12 @@ final class TimetablePoster {
         final int dayHeadH = 56;
         final int rowH = 126;
         final int gridH = dayHeadH + sections * rowH;
-        final int footerH = includeQr && shareCode != null && !shareCode.isEmpty() ? 200 : 108;
+        final int footerH = includeQr && shareCode != null && !shareCode.isEmpty() ? 200 : 114;
         final int H = headerH + gridH + footerH;
 
         Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
-        canvas.drawColor(PAPER);
+        canvas.drawColor(paper);
 
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -252,12 +269,12 @@ final class TimetablePoster {
                 ? timetable.semester.name : "山东交通学院";
         tp.setTypeface(Typeface.MONOSPACE);
         tp.setTextSize(22f);
-        tp.setColor(MUTE);
+        tp.setColor(mute);
         canvas.drawText("TIMETABLE · " + semName, padX, 74f, tp);
 
         tp.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         tp.setTextSize(62f);
-        tp.setColor(INK);
+        tp.setColor(ink);
         String title = week > 0 ? String.format(Locale.US, "第 %02d 周", week) : "本学期课表";
         canvas.drawText(title, padX, 144f, tp);
 
@@ -267,18 +284,18 @@ final class TimetablePoster {
                 : (timetable == null ? "0 门课程" : timetable.courses.size() + " 门课程");
         tp.setTypeface(Typeface.MONOSPACE);
         tp.setTextSize(23f);
-        tp.setColor(SUB);
+        tp.setColor(subCol);
         float subW = tp.measureText(sub);
         canvas.drawText(sub, W - padX - subW, 140f, tp);
 
         // ===== 网格外框卡片 =====
         RectF gridCard = new RectF(padX, headerH, W - padX, headerH + gridH);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(CARD);
+        paint.setColor(card);
         canvas.drawRoundRect(gridCard, 18f, 18f, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(2f);
-        paint.setColor(LINE);
+        paint.setColor(line);
         canvas.drawRoundRect(gridCard, 18f, 18f, paint);
 
         float railW = 92f;
@@ -296,14 +313,14 @@ final class TimetablePoster {
             boolean isToday = isActualWeek && (d + 1) == todayDow;
             tp.setTypeface(isToday ? Typeface.DEFAULT_BOLD : Typeface.create("sans-serif-medium", Typeface.NORMAL));
             tp.setTextSize(24f);
-            tp.setColor(isToday ? ACCENT : INK);
+            tp.setColor(isToday ? accent : ink);
             canvas.drawText(DAY_HEADS[d], cx, gridCard.top + 38f, tp);
         }
 
         // 发丝网格线 + 左侧等宽节次轨
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.5f);
-        paint.setColor(LINE);
+        paint.setColor(line);
         canvas.drawLine(gridCard.left, bodyTop, gridCard.right, bodyTop, paint);
         canvas.drawLine(gridLeft, gridCard.top, gridLeft, gridCard.bottom, paint);
         for (int d = 1; d < days; d++) {
@@ -316,75 +333,142 @@ final class TimetablePoster {
             tp.setTextAlign(Paint.Align.CENTER);
             tp.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             tp.setTextSize(24f);
-            tp.setColor(INK);
+            tp.setColor(ink);
             canvas.drawText(String.format(Locale.US, "%02d", s + 1),
                     gridCard.left + railW / 2f, y + rowH * 0.46f, tp);
 
             tp.setTypeface(Typeface.MONOSPACE);
             tp.setTextSize(17f);
-            tp.setColor(MUTE);
+            tp.setColor(mute);
             canvas.drawText(sched.startTime(s + 1),
                     gridCard.left + railW / 2f, y + rowH * 0.72f, tp);
         }
 
-        // 绘制课程块
+        // 为同一天重叠课块分配并排分栏，避免后画课块静默覆盖前画课块
+        int n = blocks.size();
+        int[] colIdx = new int[n];
+        int[] colCnt = new int[n];
+        for (int i = 0; i < n; i++) colCnt[i] = 1;
+        for (int day = 1; day <= days; day++) {
+            List<Integer> idxs = new ArrayList<>();
+            for (int i = 0; i < n; i++) if (blocks.get(i).day == day) idxs.add(i);
+            int p = 0;
+            while (p < idxs.size()) {
+                int clusterEnd = blocks.get(idxs.get(p)).end;
+                int q = p + 1;
+                while (q < idxs.size() && blocks.get(idxs.get(q)).start <= clusterEnd) {
+                    clusterEnd = Math.max(clusterEnd, blocks.get(idxs.get(q)).end);
+                    q++;
+                }
+                int clusterSize = q - p;
+                if (clusterSize > 1) {
+                    List<Integer> laneEnds = new ArrayList<>();
+                    for (int k = p; k < q; k++) {
+                        Block bk = blocks.get(idxs.get(k));
+                        int lane = -1;
+                        for (int l = 0; l < laneEnds.size(); l++) {
+                            if (laneEnds.get(l) < bk.start) {
+                                lane = l;
+                                laneEnds.set(l, bk.end);
+                                break;
+                            }
+                        }
+                        if (lane < 0) {
+                            lane = laneEnds.size();
+                            laneEnds.add(bk.end);
+                        }
+                        colIdx[idxs.get(k)] = lane;
+                    }
+                    int totalLanes = Math.max(1, laneEnds.size());
+                    for (int k = p; k < q; k++) colCnt[idxs.get(k)] = totalLanes;
+                }
+                p = q;
+            }
+        }
+
+        // 绘制课程块（24 色直接与 TimetableView 同源，保证 App 内外零色差）
         TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
-        titlePaint.setTextSize(days == 5 ? 24f : 20f);
         TextPaint subPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        subPaint.setTextSize(days == 5 ? 18.5f : 16f);
 
-        for (Block b : blocks) {
-            int cIdx = Math.abs(b.course.colorIndex) % LIGHT_BG.length;
-            float left = gridLeft + (b.day - 1) * colW + 5f;
-            float right = gridLeft + b.day * colW - 5f;
-            float top = bodyTop + (b.start - 1) * rowH + 5f;
-            float bottom = bodyTop + b.end * rowH - 5f;
+        for (int i = 0; i < n; i++) {
+            Block b = blocks.get(i);
+            int bgCol = TimetableView.paletteBg(b.course.colorIndex, darkMode);
+            int fgCol = TimetableView.paletteFg(b.course.colorIndex, darkMode);
+            int lanes = Math.max(1, colCnt[i]);
+            float dayLeft = gridLeft + (b.day - 1) * colW + 4f;
+            float dayWidth = colW - 8f;
+            float laneW = (dayWidth - (lanes - 1) * 3f) / lanes;
+            float left = dayLeft + colIdx[i] * (laneW + 3f);
+            float right = left + laneW;
+            float top = bodyTop + (b.start - 1) * rowH + 4f;
+            float bottom = bodyTop + b.end * rowH - 4f;
             RectF r = new RectF(left, top, right, bottom);
 
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(LIGHT_BG[cIdx]);
+            paint.setColor(bgCol);
             canvas.drawRoundRect(r, 8f, 8f, paint);
 
-            paint.setColor(LIGHT_FG[cIdx]);
-            canvas.drawRect(r.left, r.top + 6f, r.left + 5f, r.bottom - 6f, paint);
+            paint.setColor(fgCol);
+            canvas.drawRect(r.left, r.top + 6f, r.left + (lanes > 1 ? 3.5f : 5f), r.bottom - 6f, paint);
 
-            int textW = Math.max(20, Math.round(r.width() - 22f));
-            float availH = r.height() - 18f;
-            titlePaint.setColor(LIGHT_FG[cIdx]);
-            subPaint.setColor(LIGHT_FG[cIdx]);
-            subPaint.setAlpha(210);
+            float scale = lanes > 1 ? 0.84f : 1f;
+            titlePaint.setTextSize((days == 5 ? 24f : 20f) * scale);
+            subPaint.setTextSize((days == 5 ? 18.5f : 16f) * scale);
 
-            String name = b.course.name == null ? "" : b.course.name;
-            StaticLayout nameL = StaticLayout.Builder.obtain(name, 0, name.length(), titlePaint, textW)
+            int textW = Math.max(18, Math.round(r.width() - (lanes > 1 ? 14f : 22f)));
+            float availH = r.height() - 16f;
+            titlePaint.setColor(fgCol);
+            subPaint.setColor(fgCol);
+            subPaint.setAlpha(215);
+
+            String baseName = b.course.name == null ? "" : b.course.name;
+            String displayName = b.tag.isEmpty() ? baseName : ("[" + b.tag + "] " + baseName);
+            StaticLayout nameL = StaticLayout.Builder.obtain(displayName, 0, displayName.length(), titlePaint, textW)
                     .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                     .setMaxLines(4)
                     .setEllipsize(TextUtils.TruncateAt.END)
                     .build();
 
             canvas.save();
-            canvas.clipRect(r.left + 12f, r.top + 8f, r.right - 8f, r.bottom - 8f);
-            canvas.translate(r.left + 13f, r.top + 10f);
+            canvas.clipRect(r.left + (lanes > 1 ? 7f : 12f), r.top + 8f, r.right - 6f, r.bottom - 8f);
+            canvas.translate(r.left + (lanes > 1 ? 8f : 13f), r.top + 10f);
             nameL.draw(canvas);
-            float cy = nameL.getHeight() + 6f;
-            if (!b.location.isEmpty() && cy < availH - 16f) {
+            float cy = nameL.getHeight() + 5f;
+            if (b.customTime && !b.customTimeLabel.isEmpty() && cy < availH - 14f) {
+                StaticLayout timeL = StaticLayout.Builder.obtain(b.customTimeLabel, 0, b.customTimeLabel.length(), subPaint, textW)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setMaxLines(1)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .build();
+                canvas.save();
+                canvas.translate(0f, cy);
+                timeL.draw(canvas);
+                canvas.restore();
+                cy += timeL.getHeight() + 3f;
+            }
+            if (!b.location.isEmpty() && cy < availH - 14f) {
                 StaticLayout locL = StaticLayout.Builder.obtain(b.location, 0, b.location.length(), subPaint, textW)
                         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                         .setMaxLines(3)
                         .setEllipsize(TextUtils.TruncateAt.END)
                         .build();
+                canvas.save();
                 canvas.translate(0f, cy);
                 locL.draw(canvas);
-                cy += locL.getHeight() + 4f;
-                if (!b.teacher.isEmpty() && cy < availH - 16f) {
-                    canvas.translate(0f, locL.getHeight() + 4f);
-                    StaticLayout teaL = StaticLayout.Builder.obtain(b.teacher, 0, b.teacher.length(), subPaint, textW)
-                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                            .setMaxLines(1)
-                            .setEllipsize(TextUtils.TruncateAt.END)
-                            .build();
-                    teaL.draw(canvas);
-                }
+                canvas.restore();
+                cy += locL.getHeight() + 3f;
+            }
+            if (!b.teacher.isEmpty() && cy < availH - 14f) {
+                StaticLayout teaL = StaticLayout.Builder.obtain(b.teacher, 0, b.teacher.length(), subPaint, textW)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setMaxLines(1)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .build();
+                canvas.save();
+                canvas.translate(0f, cy);
+                teaL.draw(canvas);
+                canvas.restore();
             }
             canvas.restore();
         }
@@ -394,28 +478,32 @@ final class TimetablePoster {
         tp.setTextAlign(Paint.Align.LEFT);
         tp.setTypeface(Typeface.DEFAULT_BOLD);
         tp.setTextSize(26f);
-        tp.setColor(INK);
+        tp.setColor(ink);
         canvas.drawText("驴驴课表", padX, footTop + 44f, tp);
 
         tp.setTypeface(Typeface.MONOSPACE);
         tp.setTextSize(19f);
-        tp.setColor(MUTE);
+        tp.setColor(mute);
         String footSub = includeQr && shareCode != null && !shareCode.isEmpty()
                 ? "纸墨课表 · 扫码可直接导入同学共同空闲"
                 : "纸墨课表 · 离线本地渲染";
+        if (overflow[0] > 0) {
+            footSub += "  ·  另有 " + overflow[0] + " 节超出标准时段";
+        }
         canvas.drawText(footSub, padX, footTop + 76f, tp);
 
         if (includeQr && shareCode != null && !shareCode.isEmpty()) {
-            Bitmap qr = QrBitmap.make(shareCode, 280, INK, CARD);
+            // 二维码始终深墨前景 + 浅纸静区，深色海报同样确保高对比扫码率
+            Bitmap qr = QrBitmap.make(shareCode, 280, LIGHT_INK, LIGHT_CARD);
             if (qr != null) {
                 int qrSize = 144;
                 RectF qrBox = new RectF(W - padX - qrSize - 12f, footTop + 6f, W - padX, footTop + 6f + qrSize + 12f);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(CARD);
+                paint.setColor(LIGHT_CARD);
                 canvas.drawRoundRect(qrBox, 10f, 10f, paint);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.5f);
-                paint.setColor(LINE);
+                paint.setColor(line);
                 canvas.drawRoundRect(qrBox, 10f, 10f, paint);
                 canvas.drawBitmap(qr, null,
                         new RectF(qrBox.left + 6f, qrBox.top + 6f, qrBox.right - 6f, qrBox.bottom - 6f), null);
@@ -425,45 +513,75 @@ final class TimetablePoster {
         return bmp;
     }
 
-    /** 保存到手机相册 Pictures/驴驴课表（MediaStore 写入，无需存储权限）。 */
+    /** 异步保存到手机相册 Pictures/驴驴课表（MediaStore 写入，无需存储权限，避免主线程 PNG 编码卡顿）。 */
     static void saveToGallery(Activity a, Bitmap bmp, String filename) {
-        if (bmp == null) return;
-        ContentValues v = new ContentValues();
-        v.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
-        v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/驴驴课表");
-        v.put(MediaStore.Images.Media.IS_PENDING, 1);
-        ContentResolver cr = a.getContentResolver();
-        Uri uri = null;
-        try {
-            uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
-            if (uri == null) throw new IllegalStateException("相册不可用");
-            try (OutputStream os = cr.openOutputStream(uri)) {
-                if (os == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, os)) {
-                    throw new IllegalStateException("写入失败");
+        if (bmp == null || bmp.isRecycled()) return;
+        final Bitmap snap = bmp.copy(bmp.getConfig() != null ? bmp.getConfig() : Bitmap.Config.ARGB_8888, false);
+        if (snap == null) return;
+        Context app = a.getApplicationContext();
+        Bg.io(() -> {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
+            v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/驴驴课表");
+            v.put(MediaStore.Images.Media.IS_PENDING, 1);
+            ContentResolver cr = app.getContentResolver();
+            Uri uri = null;
+            try {
+                uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) throw new IllegalStateException("相册不可用");
+                try (OutputStream os = cr.openOutputStream(uri)) {
+                    if (os == null || !snap.compress(Bitmap.CompressFormat.PNG, 100, os)) {
+                        throw new IllegalStateException("写入失败");
+                    }
                 }
+                v.clear();
+                v.put(MediaStore.Images.Media.IS_PENDING, 0);
+                cr.update(uri, v, null, null);
+                return "";
+            } catch (Exception e) {
+                if (uri != null) cr.delete(uri, null, null);
+                return e.getMessage() == null ? "写入失败" : e.getMessage();
+            } finally {
+                snap.recycle();
             }
-            v.clear();
-            v.put(MediaStore.Images.Media.IS_PENDING, 0);
-            cr.update(uri, v, null, null);
-            GaugeNotice.showLong(a, "课表图片已保存到相册 · Pictures/驴驴课表");
-        } catch (Exception e) {
-            if (uri != null) cr.delete(uri, null, null);
-            GaugeNotice.showLong(a, "保存失败：" + e.getMessage());
-        }
+        }, err -> {
+            if (a.isFinishing() || a.isDestroyed()) return;
+            if (err == null || err.isEmpty()) {
+                GaugeNotice.showLong(a, "课表图片已保存到相册 · Pictures/驴驴课表");
+            } else {
+                GaugeNotice.showLong(a, "保存失败：" + err);
+            }
+        });
     }
 
-    /** 写入缓存并通过系统分享面板发送 PNG 图片。 */
+    /** 异步写入缓存并通过系统分享面板发送 PNG 图片。 */
     static void share(Activity a, Bitmap bmp, String filename) {
-        if (bmp == null) return;
-        try {
-            File out = ShareFiles.exportFile(a, filename);
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+        if (bmp == null || bmp.isRecycled()) return;
+        final Bitmap snap = bmp.copy(bmp.getConfig() != null ? bmp.getConfig() : Bitmap.Config.ARGB_8888, false);
+        if (snap == null) return;
+        Context app = a.getApplicationContext();
+        Bg.io(() -> {
+            try {
+                File out = ShareFiles.exportFile(app, filename);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    if (!snap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                        throw new IllegalStateException("写入失败");
+                    }
+                }
+                return out;
+            } catch (Exception e) {
+                return null;
+            } finally {
+                snap.recycle();
             }
-            ShareFiles.send(a, out, "image/png", null, "分享纸墨课表图片");
-        } catch (Exception e) {
-            GaugeNotice.showLong(a, "分享失败：" + e.getMessage());
-        }
+        }, out -> {
+            if (a.isFinishing() || a.isDestroyed()) return;
+            if (out == null) {
+                GaugeNotice.showLong(a, "分享图片生成失败");
+            } else {
+                ShareFiles.send(a, out, "image/png", null, "分享纸墨课表图片");
+            }
+        });
     }
 }

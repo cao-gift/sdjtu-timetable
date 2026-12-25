@@ -116,6 +116,8 @@ final class SettingsTab {
                 GradeCheckWorker.schedule(a);
                 if (on) Notify.requestPermissionIfNeeded(a);
             });
+            View gradeRow = settingsFragment.findViewById(R.id.row_grade_notify);
+            if (gradeRow != null) gradeRow.setOnClickListener(v -> gradeSw.toggle());
         }
         com.google.android.material.materialswitch.MaterialSwitch schedChangeSw =
                 settingsFragment.findViewById(R.id.switch_schedule_change_notify);
@@ -211,6 +213,13 @@ final class SettingsTab {
                         CourseTodoStore.clear(a);
                         ScheduleSettingsStore.clear(a);
                         RainWeather.clearCache(a);
+                        a.getSharedPreferences("friends", android.content.Context.MODE_PRIVATE).edit().clear().apply();
+                        a.getSharedPreferences("fun", android.content.Context.MODE_PRIVATE).edit().clear().apply();
+                        WidgetPrefs.clearAll(a);
+                        WidgetBg.clear(a, true);
+                        clearPreviewBitmap();
+                        ShareFiles.clearExportDir(a);
+                        deleteDirFiles(new java.io.File(a.getFilesDir(), "diag"));
                         Prefs.setLastSyncTime(a, "");
                         Prefs.setTimetableSyncedAt(a, 0L);
                         Prefs.setGradesSyncedAt(a, 0L);
@@ -218,12 +227,29 @@ final class SettingsTab {
                         Prefs.setNewGradeKeys(a, java.util.Collections.emptySet());
                         Prefs.setSemesterStartDate(a, "");
                         Prefs.setCurrentWeek(a, 1);
+                        Prefs.setShareName(a, "");
+                        Prefs.setHiddenLocationPhrases(a, "");
+                        Prefs.setSdjtuAcademicBase(a, "");
                         Prefs.clearStudyRoomPlace(a);
+                        Prefs.setCalendarAutoSync(a, false);
+                        Prefs.setCalendarSyncedAt(a, 0L);
+                        Prefs.setCalendarClassMigrated(a, false);
+                        Prefs.setCalendarExamMigrated(a, false);
+                        Prefs.setCalendarManagedMigrated(a, false);
                         Prefs.setCalendarTargetSemesterId(a, "");
                         Prefs.setCalendarManagedIds(a, "class", java.util.Collections.emptySet());
                         Prefs.setCalendarManagedIds(a, "exam", java.util.Collections.emptySet());
+                        android.content.SharedPreferences mainSp = a.getApplicationContext()
+                                .getSharedPreferences("ecut_campus", android.content.Context.MODE_PRIVATE);
+                        android.content.SharedPreferences.Editor semEd = mainSp.edit();
+                        for (String k : mainSp.getAll().keySet()) {
+                            if (k != null && k.startsWith("semester_synced_at_")) semEd.remove(k);
+                        }
+                        semEd.apply();
                         ClassReminder.clearState(a);
                         Notify.cancelAllBusiness(a);
+                        GradeCheckWorker.schedule(a.getApplicationContext());
+                        TimetableCheckWorker.schedule(a.getApplicationContext());
                         ClassWidget.updateAll(a.getApplicationContext());
                         ClassReminder.reschedule(a.getApplicationContext());
                         ExamReminder.reschedule(a.getApplicationContext());
@@ -233,6 +259,18 @@ final class SettingsTab {
                         refresh();
                         GaugeNotice.showLong(a, credentialsCleared ? "本地数据与门户会话已清空" : "已清空教务数据与会话，凭据清除失败");
                     }));
+        }
+    }
+
+    private static void deleteDirFiles(java.io.File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        java.io.File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (java.io.File f : fs) {
+            if (f == null) continue;
+            if (f.isDirectory()) deleteDirFiles(f);
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
         }
     }
 
@@ -408,7 +446,7 @@ final class SettingsTab {
                 gradeNew.setText("● " + n + " 门新成绩");
                 gradeNew.setTextSize(11f);
                 gradeNew.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                gradeNew.setTextColor(G.ACCENT);
+                gradeNew.setTextColor(G.alarm());
             } else {
                 gradeNew.setText("›");
                 gradeNew.setTextSize(22f);
@@ -498,7 +536,7 @@ final class SettingsTab {
         if (a.autoLoginBusy) {
             status.setText("正在自动登录…");
             badge.setText("○ 登录中");
-            badge.setTextColor(G.ACCENT);
+            badge.setTextColor(G.alarm());
             autoLogin.setEnabled(false);
             return;
         }
@@ -548,7 +586,7 @@ final class SettingsTab {
             }
             status.setText(stText);
             badge.setText(bdText);
-            badge.setTextColor(G.ACCENT);
+            badge.setTextColor(G.alarm());
         } else if (connected) {
             if (probingSession && age > SdjtuSessionProbe.STALE_THRESHOLD_MS) {
                 status.setText(saved ? "已启用自动登录，正在校验会话…" : "正在校验登录状态…");
@@ -619,7 +657,15 @@ final class SettingsTab {
         renderWidgetBg();
     }
 
+    void releasePreviewBitmap() {
+        clearPreviewBitmap();
+    }
+
     private void clearPreviewBitmap() {
+        if (settingsFragment != null) {
+            android.widget.FrameLayout host = settingsFragment.findViewById(R.id.box_widget_live_preview);
+            if (host != null) host.removeAllViews();
+        }
         if (widgetPreviewPhoto != null && !widgetPreviewPhoto.isRecycled()) {
             widgetPreviewPhoto.recycle();
         }
@@ -736,15 +782,16 @@ final class SettingsTab {
             chip.setPadding(Math.round(10 * d), Math.round(6 * d), Math.round(10 * d), Math.round(6 * d));
             GradientDrawable cbg = new GradientDrawable();
             cbg.setCornerRadius(Math.round(8 * d));
-            int chipFill = night ? TimetableView.PALETTE_BG[cIdx] : TimetableView.PALETTE_BG[cIdx];
+            int chipFill = TimetableView.paletteBg(cIdx, night);
             cbg.setColor(G.alpha(chipFill, chipAlpha));
             chip.setBackground(cbg);
 
+            int chipFg = TimetableView.paletteFg(cIdx, night);
             TextView cn = new TextView(a);
             cn.setText(r[0]);
             cn.setTextSize(12.5f);
             cn.setTypeface(Typeface.DEFAULT_BOLD);
-            cn.setTextColor(TimetableView.PALETTE_FG[cIdx]);
+            cn.setTextColor(chipFg);
             cn.setSingleLine(true);
             cn.setEllipsize(android.text.TextUtils.TruncateAt.END);
             chip.addView(cn, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -753,7 +800,7 @@ final class SettingsTab {
             cd.setText(r[1]);
             cd.setTextSize(10.5f);
             cd.setTypeface(Typeface.MONOSPACE);
-            cd.setTextColor(i == 0 ? accent : TimetableView.PALETTE_FG[cIdx]);
+            cd.setTextColor(i == 0 ? (night ? ClassWidget.ACCENT_ON_DARK : ClassWidget.ACCENT_ON_LIGHT) : chipFg);
             cd.setSingleLine(true);
             cd.setPadding(Math.round(8 * d), 0, 0, 0);
             chip.addView(cd);

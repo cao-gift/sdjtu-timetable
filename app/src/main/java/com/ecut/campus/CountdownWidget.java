@@ -117,6 +117,7 @@ public final class CountdownWidget extends AppWidgetProvider {
                 if (snap.livePercent >= 0) {
                     v.setViewVisibility(R.id.wc_progress, View.VISIBLE);
                     v.setProgressBar(R.id.wc_progress, 100, snap.livePercent, false);
+                    WidgetTheme.tintProgressBar(v, R.id.wc_progress, tr);
                 } else {
                     v.setViewVisibility(R.id.wc_progress, View.GONE);
                 }

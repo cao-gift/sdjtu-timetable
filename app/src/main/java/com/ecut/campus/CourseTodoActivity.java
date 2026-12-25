@@ -74,6 +74,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
     /** 非空表示正在为某条已有待办追加图片；为 null 表示给新待办草稿加图。 */
     private String photoTargetItemId;
     private File pendingCaptureFile;
+    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<>(24);
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -815,6 +816,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         for (CourseTodo.Item it : latest.items) {
             if (it != null && it.photos != null && it.photos.contains(filename)) return;
         }
+        thumbCache.remove(filename);
         TodoPhotoStore.delete(CourseTodoActivity.this, filename);
     }
 
@@ -829,14 +831,35 @@ public final class CourseTodoActivity extends AppCompatActivity {
         bg.setStroke(1, G.LINE);
         iv.setBackground(bg);
         iv.setClipToOutline(true);
-        Bitmap bmp = TodoPhotoStore.decodeThumb(this, filename, size * 2);
-        if (bmp != null) iv.setImageBitmap(bmp);
+        iv.setTag(filename);
+        Bitmap cached = thumbCache.get(filename);
+        if (cached != null && !cached.isRecycled()) {
+            iv.setImageBitmap(cached);
+        } else {
+            Context app = getApplicationContext();
+            int targetPx = size * 2;
+            Bg.io(() -> TodoPhotoStore.decodeThumb(app, filename, targetPx), bmp -> {
+                if (bmp == null) return;
+                if (isFinishing() || isDestroyed()) {
+                    bmp.recycle();
+                    return;
+                }
+                thumbCache.put(filename, bmp);
+                if (filename.equals(iv.getTag())) iv.setImageBitmap(bmp);
+            });
+        }
         iv.setContentDescription("作业图片附件，点击全屏缩放查看");
         iv.setOnClickListener(v -> TodoPhotoViewerDialog.show(this, allPhotos, index, onDelete));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
         lp.setMarginEnd(Ui.dp(this, 8));
         iv.setLayoutParams(lp);
         return iv;
+    }
+
+    @Override
+    protected void onDestroy() {
+        thumbCache.evictAll();
+        super.onDestroy();
     }
 
     private void showAttachDialog(String itemId) {

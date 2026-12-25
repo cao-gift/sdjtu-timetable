@@ -1,5 +1,6 @@
 package com.ecut.campus;
 
+import android.app.Dialog;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.HapticFeedbackConstants;
@@ -9,8 +10,6 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-
-import androidx.appcompat.app.AlertDialog;
 
 import com.ecut.campus.data.SemesterArchive;
 import com.ecut.campus.data.Timetable;
@@ -30,7 +29,7 @@ final class SemesterPicker {
         this.a = a;
     }
 
-    private AlertDialog dialog;
+    private Dialog dialog;
 
     private FlowLayout semesterFlow;
     private TextView pickerHint;
@@ -41,6 +40,13 @@ final class SemesterPicker {
 
     private static final String HINT_DEFAULT = "点击切换 · 长按拖动排序 · 长按不动松手删除";
 
+    void dismiss() {
+        if (dialog != null && dialog.isShowing()) {
+            try { dialog.dismiss(); } catch (Exception ignored) {}
+        }
+        dialog = null;
+    }
+
     /** 学期切换：半透明胶囊，点击切换、长按拖动排序、长按不动松手删除。 */
     void show() {
         if (dialog != null && dialog.isShowing()) return;
@@ -49,14 +55,11 @@ final class SemesterPicker {
         draggingSemesterId = null;
         dragMoved = false;
 
-        AlertDialog.Builder builder = new AlertDialog.Builder(a);
-        builder.setTitle("选择学期");
-
         LinearLayout content = new LinearLayout(a);
         content.setOrientation(LinearLayout.VERTICAL);
         float d = a.getResources().getDisplayMetrics().density;
         int pad = Math.round(18 * d);
-        content.setPadding(pad, pad / 2, pad, pad);
+        content.setPadding(pad, Math.round(6 * d), pad, Math.round(14 * d));
 
         TextView hint = new TextView(a);
         hint.setText(HINT_DEFAULT);
@@ -82,10 +85,8 @@ final class SemesterPicker {
 
         ScrollView scroll = new ScrollView(a);
         scroll.addView(content);
-        builder.setView(scroll);
-        builder.setNegativeButton("取消", null);
-        dialog = builder.create();
-        dialog.show();
+        dialog = GaugeDialog.centerCustom(a, "SEMESTER · 学期管理", "选择学期", null,
+                scroll, null, null, "关闭", null, true);
     }
 
 
@@ -135,6 +136,7 @@ final class SemesterPicker {
             if (idx < 0 || idx >= semesterEntries.size()) return false;
             draggingSemesterId = semesterEntries.get(idx).id;
             dragMoved = false;
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
             chip.setAlpha(0.55f);
             chip.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             SemesterArchive.Entry grabbed = semesterById(draggingSemesterId);
@@ -146,6 +148,7 @@ final class SemesterPicker {
         });
         chip.setOnTouchListener((v, ev) -> {
             if (draggingSemesterId == null) return false;
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE: {
                     int cur = semesterIndexOf(draggingSemesterId);
@@ -234,11 +237,9 @@ final class SemesterPicker {
 
     private void confirmDeleteSemester(SemesterArchive.Entry entry) {
         String name = entry.displayName() + (entry.custom ? "（自定义）" : "");
-        new AlertDialog.Builder(a)
-                .setTitle("删除学期")
-                .setMessage("删除「" + name + "」及其 " + entry.courseCount + " 门课程？不可恢复。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d2, w2) -> {
+        GaugeDialog.confirm(a, "DELETE · 删除学期", "删除学期",
+                "删除「" + name + "」及其 " + entry.courseCount + " 门课程？不可恢复。",
+                "删除", true, () -> {
                     boolean wasActive = entry.id.equals(SemesterArchive.activeSemesterId(a));
                     // 回退目标按显示顺序取删除后剩下的第一个学期
                     String fallback = "";
@@ -249,13 +250,20 @@ final class SemesterPicker {
                         GaugeNotice.show(a, "删除失败");
                         return;
                     }
-                    if (wasActive && !fallback.isEmpty()) switchToSemester(fallback);
+                    if (wasActive && !fallback.isEmpty()) {
+                        switchToSemester(fallback);
+                    } else if (wasActive) {
+                        android.content.Context app = a.getApplicationContext();
+                        ClassWidget.updateAll(app);
+                        ClassReminder.reschedule(app);
+                        NextClassNotice.update(app);
+                    }
                     a.refreshTimetableTab();
+                    a.refreshSettingsTab();
                     GaugeNotice.show(a, "已删除：" + name);
                     dismissSemesterPicker();
                     show();
-                })
-                .show();
+                });
     }
 
     private void switchToSemester(String semesterId) {
@@ -273,27 +281,35 @@ final class SemesterPicker {
             Prefs.setCurrentWeek(a, TimetableStats.busiestWeek(target));
         }
 
+        android.content.Context app = a.getApplicationContext();
+        ClassWidget.updateAll(app);
+        ClassReminder.reschedule(app);
+        NextClassNotice.update(app);
         a.refreshTimetableTab();
+        a.refreshSettingsTab();
         GaugeNotice.show(a, "已切换到 " + target.semester.name);
     }
 
     private void promptCreateSemester() {
         android.widget.EditText input = new android.widget.EditText(a);
         input.setHint("如 2025-2026 学年第1学期");
-        int pad = Math.round(24 * a.getResources().getDisplayMetrics().density);
-        input.setPadding(pad, pad / 2, pad, pad / 2);
-        new AlertDialog.Builder(a)
-                .setTitle("新建学期课表")
-                .setMessage("学期第一周默认为今天，可稍后在「课表设置」修改。")
-                .setView(input)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("创建", (d, w) -> {
-                    String name = input.getText().toString().trim();
+        input.setSingleLine(true);
+        input.setTextColor(G.INK);
+        input.setHintTextColor(G.MUTE);
+        input.setBackgroundResource(R.drawable.bg_gauge_input);
+        GaugeDialog.sheet(a, "NEW · 新建学期", "新建学期课表",
+                "学期第一周默认为今天，可稍后在「课表设置」修改。",
+                Ui.dialogBox(a, input, -2), "创建", () -> {
+                    String name = input.getText() == null ? "" : input.getText().toString().trim();
                     Timetable t = SemesterArchive.createCustomSemester(a, name);
                     Prefs.setCurrentWeek(a, 1);
+                    android.content.Context app = a.getApplicationContext();
+                    ClassWidget.updateAll(app);
+                    ClassReminder.reschedule(app);
+                    NextClassNotice.update(app);
                     a.refreshTimetableTab();
+                    a.refreshSettingsTab();
                     GaugeNotice.show(a, "已创建并切换：" + t.semester.name);
-                })
-                .show();
+                }, "取消", null, null);
     }
 }

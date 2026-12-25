@@ -152,22 +152,37 @@ public class TimetableView extends View {
         return G.NIGHT ? G.mix(PALETTE_GLASS[idx], 0xFFFFFFFF, 0.35f) : G.mix(LIGHT_FG[idx], 0xFF000000, 0.18f);
     }
 
-    /** 指定课程色在日/夜模式下的字色与色条色（供桌面小组件共用）。 */
-    public static int courseFgColor(int idx, boolean night) {
+    /** 指定课程色在日/夜模式下的背景色（只读无副作用，供后台小组件与预览线程安全调用）。 */
+    public static int paletteBg(int idx, boolean night) {
+        int i = Math.abs(idx) % LIGHT_BG.length;
+        return night ? G.mix(LIGHT_FG[i], 0xFF0E0E0D, 0.70f) : LIGHT_BG[i];
+    }
+
+    /** 指定课程色在日/夜模式下的文字与色条色（只读无副作用，供桌面小组件与预览线程安全调用）。 */
+    public static int paletteFg(int idx, boolean night) {
         int i = Math.abs(idx) % LIGHT_FG.length;
         return night ? G.mix(LIGHT_BG[i], 0xFFFFFFFF, 0.10f) : LIGHT_FG[i];
+    }
+
+    /** 指定课程色在纸墨浅色下的背景/文字色（供课表海报复用，确保 24 色与主课表严格一致）。 */
+    public static int lightBg(int idx) {
+        return LIGHT_BG[Math.abs(idx) % LIGHT_BG.length];
+    }
+
+    public static int lightFg(int idx) {
+        return LIGHT_FG[Math.abs(idx) % LIGHT_FG.length];
+    }
+
+    /** 指定课程色在日/夜模式下的字色与色条色（供桌面小组件共用）。 */
+    public static int courseFgColor(int idx, boolean night) {
+        return paletteFg(idx, night);
     }
 
     /** 深色模式下把暖色课块换成「深底 + 浅字」，色相保持一致。 */
     public static void applyPalette(boolean night) {
         for (int k = 0; k < PALETTE_BG.length; k++) {
-            if (night) {
-                PALETTE_BG[k] = G.mix(LIGHT_FG[k], 0xFF0E0E0D, 0.70f);
-                PALETTE_FG[k] = G.mix(LIGHT_BG[k], 0xFFFFFFFF, 0.10f);
-            } else {
-                PALETTE_BG[k] = LIGHT_BG[k];
-                PALETTE_FG[k] = LIGHT_FG[k];
-            }
+            PALETTE_BG[k] = paletteBg(k, night);
+            PALETTE_FG[k] = paletteFg(k, night);
         }
     }
 
@@ -594,8 +609,25 @@ public class TimetableView extends View {
             hitBlocks.clear();
             if (savedHits != null) hitBlocks.addAll(savedHits);
         } else {
-            a11yHelper.invalidateRoot();
+            int sig = computeA11ySignature();
+            if (sig != lastA11ySignature) {
+                lastA11ySignature = sig;
+                a11yHelper.invalidateRoot();
+            }
         }
+    }
+
+    private int lastA11ySignature = Integer.MIN_VALUE;
+
+    private int computeA11ySignature() {
+        int h = currentWeek * 31 + hitBlocks.size();
+        for (int i = 0; i < hitBlocks.size(); i++) {
+            HitBlock b = hitBlocks.get(i);
+            h = h * 31 + (b.course != null && b.course.key != null ? b.course.key.hashCode() : 0);
+            h = h * 31 + (b.exam != null ? b.exam.stableId().hashCode() : 0);
+            h = h * 31 + Math.round(b.rect.left) * 17 + Math.round(b.rect.top);
+        }
+        return h;
     }
 
     private boolean isViewingRealCurrentWeek() {
@@ -651,7 +683,7 @@ public class TimetableView extends View {
             if (dayLabel != null) {
                 // 放假 / 补课日：日期换成标签
                 subTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
-                subTextPaint.setColor(overlay.dayOff[d] ? ACCENT : INK);
+                subTextPaint.setColor(overlay.dayOff[d] ? G.alarm() : INK);
                 canvas.drawText(dayLabel.length() > 4 ? dayLabel.substring(0, 4) : dayLabel, cx, dp(39), subTextPaint);
             } else {
                 canvas.drawText(dateLabels[d - 1], cx, dp(39), subTextPaint);
@@ -1198,8 +1230,20 @@ public class TimetableView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (isShown()) {
+            removeCallbacks(ticker);
+            postDelayed(ticker, 15_000L);
+        }
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
         removeCallbacks(ticker);
-        postDelayed(ticker, 15_000L);
+        if (isVisible) {
+            invalidate();
+            postDelayed(ticker, 15_000L);
+        }
     }
 
     // ==================== 空白处画课 ====================
@@ -1594,9 +1638,15 @@ public class TimetableView extends View {
                     List<ConflictItem> mixed = collectExamConflicts(b);
                     if (mixed.size() > 1) listener.onConflictClick(mixed, b.course, currentWeek);
                     else listener.onExamClick(b.exam, b.replacedCourse, b.replacedSession);
+                } else if (b.mergedSessions.size() > 1 && b.label == null) {
+                    // 合并连堂块长按先展开时段选择，避免调课只撤首段产生重复课程或编辑无法定位时段索引
+                    List<ConflictItem> parts = new ArrayList<>();
+                    for (Timetable.Session ms : b.mergedSessions) {
+                        parts.add(new ConflictItem(b.course, ms, ms, null, "", false));
+                    }
+                    listener.onConflictClick(parts, b.course, currentWeek);
                 } else {
-                    Timetable.Session targetSession = b.mergedSessions.size() > 1 ? b.session : b.hitSession;
-                    listener.onSessionLongPress(b.course, targetSession, b.active, b.label,
+                    listener.onSessionLongPress(b.course, b.hitSession, b.active, b.label,
                             b.adjustId, b.extra, currentWeek);
                 }
                 return;

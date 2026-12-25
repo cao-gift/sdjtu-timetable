@@ -149,9 +149,24 @@ public final class XlsxWriter {
     private final List<Sheet> sheets = new ArrayList<>();
 
     public Sheet addSheet(String name) {
-        Sheet s = new Sheet(name);
+        String base = sanitizeSheetName(name);
+        String unique = base;
+        int suffix = 2;
+        while (hasSheetName(unique)) {
+            String tag = "_" + suffix++;
+            String head = base.length() + tag.length() > 31 ? base.substring(0, 31 - tag.length()) : base;
+            unique = head + tag;
+        }
+        Sheet s = new Sheet(unique);
         sheets.add(s);
         return s;
+    }
+
+    private boolean hasSheetName(String candidate) {
+        for (Sheet s : sheets) {
+            if (s.name.equalsIgnoreCase(candidate)) return true;
+        }
+        return false;
     }
 
     public byte[] toBytes() {
@@ -425,10 +440,16 @@ public final class XlsxWriter {
     private static String sanitizeXmlText(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         StringBuilder sb = new StringBuilder(raw.length());
-        for (int i = 0; i < raw.length(); i++) {
-            char ch = raw.charAt(i);
-            if (ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch <= 0xD7FF) || (ch >= 0xE000 && ch <= 0xFFFD)) {
-                sb.append(ch);
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            int len = Character.charCount(cp);
+            i += len;
+            // XML 1.0 合法字符（含 U+10000..U+10FFFF 生僻汉字与 Emoji 代理对，过滤孤立代理与非法控制字符）
+            if (cp == '\t' || cp == '\n' || cp == '\r'
+                    || (cp >= 0x20 && cp <= 0xD7FF)
+                    || (cp >= 0xE000 && cp <= 0xFFFD)
+                    || (cp >= 0x10000 && cp <= 0x10FFFF)) {
+                sb.appendCodePoint(cp);
             }
         }
         return sb.toString();

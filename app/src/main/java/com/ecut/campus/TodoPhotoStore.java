@@ -3,10 +3,15 @@ package com.ecut.campus;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 
 import androidx.core.content.FileProvider;
 
+import com.ecut.campus.data.ArchiveQuarantine;
+
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -56,6 +61,14 @@ final class TodoPhotoStore {
             }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
 
+            int orientation = ExifInterface.ORIENTATION_NORMAL;
+            try (InputStream is = c.getContentResolver().openInputStream(uri)) {
+                if (is != null) {
+                    orientation = new ExifInterface(is).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                }
+            } catch (Throwable ignored) {}
+
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_DIM);
             Bitmap bmp;
@@ -64,10 +77,12 @@ final class TodoPhotoStore {
                 bmp = BitmapFactory.decodeStream(is, null, opts);
             }
             if (bmp == null) return null;
+            Bitmap oriented = applyExif(bmp, orientation);
+            if (oriented != bmp) bmp.recycle();
             String name = newFilename();
             File dst = new File(dir(c), name);
-            boolean ok = writeScaled(bmp, dst);
-            bmp.recycle();
+            boolean ok = writeScaled(oriented, dst);
+            oriented.recycle();
             if (!ok) {
                 dst.delete();
                 return null;
@@ -79,10 +94,16 @@ final class TodoPhotoStore {
         }
     }
 
-    /** 拍照原图就地缩放压缩，减少存储占用。 */
+    /** 拍照原图就地缩放压缩（按 EXIF 旋正并原子替换，避免重命名失败丢图）。 */
     static boolean compressInPlace(File f) {
         if (f == null || !f.exists() || f.length() == 0) return false;
         try {
+            int orientation = ExifInterface.ORIENTATION_NORMAL;
+            try {
+                orientation = new ExifInterface(f.getAbsolutePath()).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            } catch (Throwable ignored) {}
+
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
@@ -91,17 +112,53 @@ final class TodoPhotoStore {
             opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_DIM);
             Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
             if (bmp == null) return false;
-            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
-            boolean ok = writeScaled(bmp, tmp);
-            bmp.recycle();
-            if (ok) {
-                if (f.exists()) f.delete();
-                return tmp.renameTo(f);
-            }
-            tmp.delete();
-            return false;
+            Bitmap oriented = applyExif(bmp, orientation);
+            if (oriented != bmp) bmp.recycle();
+            byte[] jpeg = encodeScaledBytes(oriented);
+            oriented.recycle();
+            if (jpeg == null || jpeg.length == 0) return false;
+            return ArchiveQuarantine.replaceFileSafely(f, jpeg,
+                    file -> file.isFile() && file.length() > 0, ArchiveQuarantine.DEFAULT_OPS);
         } catch (Throwable ignored) {
             return f.exists() && f.length() > 0;
+        }
+    }
+
+    private static Bitmap applyExif(Bitmap src, int orientation) {
+        Matrix m = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90: m.postRotate(90); break;
+            case ExifInterface.ORIENTATION_ROTATE_180: m.postRotate(180); break;
+            case ExifInterface.ORIENTATION_ROTATE_270: m.postRotate(270); break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL: m.postScale(-1, 1); break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL: m.postScale(1, -1); break;
+            case ExifInterface.ORIENTATION_TRANSPOSE: m.postRotate(90); m.postScale(-1, 1); break;
+            case ExifInterface.ORIENTATION_TRANSVERSE: m.postRotate(270); m.postScale(-1, 1); break;
+            default: return src;
+        }
+        try {
+            Bitmap rotated = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+            return rotated != null ? rotated : src;
+        } catch (Throwable ignored) {
+            return src;
+        }
+    }
+
+    private static byte[] encodeScaledBytes(Bitmap bmp) {
+        Bitmap out = bmp;
+        int max = Math.max(bmp.getWidth(), bmp.getHeight());
+        if (max > MAX_DIM) {
+            float scale = MAX_DIM / (float) max;
+            out = Bitmap.createScaledBitmap(bmp,
+                    Math.max(1, Math.round(bmp.getWidth() * scale)),
+                    Math.max(1, Math.round(bmp.getHeight() * scale)), true);
+        }
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (!out.compress(Bitmap.CompressFormat.JPEG, 82, bos)) return null;
+            return bos.toByteArray();
+        } finally {
+            if (out != bmp) out.recycle();
         }
     }
 

@@ -24,6 +24,7 @@ final class FreeRoomWidgetStore {
     private static final long MIN_REFRESH_COOLDOWN_MS = 15_000L;
     private static volatile long lastManualRequestAt = 0L;
     private static final AtomicLong EPOCH = new AtomicLong(0L);
+    private static final Object IO_LOCK = new Object();
 
     private FreeRoomWidgetStore() {}
 
@@ -74,77 +75,83 @@ final class FreeRoomWidgetStore {
                      String queryYmd, int queryWeek, int queryDay, String semesterId,
                      long expectedEpoch) {
         if (c == null || data == null) return;
-        if (expectedEpoch >= 0L && EPOCH.get() != expectedEpoch) return; // 在途请求已被清空/切号作废
-        try {
-            JSONObject root = new JSONObject();
-            root.put("queriedAt", Math.max(0L, queriedAtMs));
-            root.put("loginExpired", false);
-            root.put("queryYmd", queryYmd == null ? "" : queryYmd.trim());
-            root.put("queryWeek", queryWeek);
-            root.put("queryDay", queryDay);
-            root.put("semesterId", semesterId == null ? "" : semesterId.trim());
-            root.put("data", data);
-            writeRaw(c, root.toString());
-        } catch (Throwable ignored) {
+        synchronized (IO_LOCK) {
+            if (expectedEpoch >= 0L && EPOCH.get() != expectedEpoch) return; // 在途请求已被清空/切号作废
+            try {
+                JSONObject root = new JSONObject();
+                root.put("queriedAt", Math.max(0L, queriedAtMs));
+                root.put("loginExpired", false);
+                root.put("queryYmd", queryYmd == null ? "" : queryYmd.trim());
+                root.put("queryWeek", queryWeek);
+                root.put("queryDay", queryDay);
+                root.put("semesterId", semesterId == null ? "" : semesterId.trim());
+                root.put("data", data);
+                writeRaw(c, root.toString());
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     static void markLoginExpired(Context c) {
         if (c == null) return;
-        try {
-            Snapshot prev = load(c);
-            JSONObject root = new JSONObject();
-            root.put("queriedAt", prev.queriedAt);
-            root.put("loginExpired", true);
-            root.put("queryYmd", prev.queryYmd);
-            root.put("queryWeek", prev.queryWeek);
-            root.put("queryDay", prev.queryDay);
-            root.put("semesterId", prev.semesterId);
-            if (prev.data != null) root.put("data", prev.data);
-            writeRaw(c, root.toString());
-        } catch (Throwable ignored) {
+        synchronized (IO_LOCK) {
+            try {
+                Snapshot prev = load(c);
+                JSONObject root = new JSONObject();
+                root.put("queriedAt", prev.queriedAt);
+                root.put("loginExpired", true);
+                root.put("queryYmd", prev.queryYmd);
+                root.put("queryWeek", prev.queryWeek);
+                root.put("queryDay", prev.queryDay);
+                root.put("semesterId", prev.semesterId);
+                if (prev.data != null) root.put("data", prev.data);
+                writeRaw(c, root.toString());
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     static Snapshot load(Context c) {
         if (c == null) return new Snapshot(null, 0L, false, "", 0, 0, "");
-        File f = file(c);
-        if (!f.isFile()) return new Snapshot(null, 0L, false, "", 0, 0, "");
-        try (FileInputStream in = new FileInputStream(f);
-             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            JSONObject root = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
-            return new Snapshot(
-                    root.optJSONObject("data"),
-                    root.optLong("queriedAt", 0L),
-                    root.optBoolean("loginExpired", false),
-                    root.optString("queryYmd", ""),
-                    root.optInt("queryWeek", 0),
-                    root.optInt("queryDay", 0),
-                    root.optString("semesterId", ""));
-        } catch (Throwable ignored) {
-            return new Snapshot(null, 0L, false, "", 0, 0, "");
+        synchronized (IO_LOCK) {
+            File f = file(c);
+            com.ecut.campus.data.ArchiveQuarantine.recoverInterruptedReplace(
+                    f, null, com.ecut.campus.data.ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.isFile()) return new Snapshot(null, 0L, false, "", 0, 0, "");
+            try (FileInputStream in = new FileInputStream(f);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                JSONObject root = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                return new Snapshot(
+                        root.optJSONObject("data"),
+                        root.optLong("queriedAt", 0L),
+                        root.optBoolean("loginExpired", false),
+                        root.optString("queryYmd", ""),
+                        root.optInt("queryWeek", 0),
+                        root.optInt("queryDay", 0),
+                        root.optString("semesterId", ""));
+            } catch (Throwable ignored) {
+                return new Snapshot(null, 0L, false, "", 0, 0, "");
+            }
         }
     }
 
     static void clear(Context c) {
-        invalidate();
-        if (c == null) return;
-        try { file(c).delete(); } catch (Throwable ignored) {}
-        try { new File(file(c).getPath() + ".tmp").delete(); } catch (Throwable ignored) {}
+        synchronized (IO_LOCK) {
+            invalidate();
+            if (c == null) return;
+            try { file(c).delete(); } catch (Throwable ignored) {}
+            try { new File(file(c).getPath() + ".tmp").delete(); } catch (Throwable ignored) {}
+            try { new File(file(c).getPath() + ".bak").delete(); } catch (Throwable ignored) {}
+        }
     }
 
-    private static void writeRaw(Context c, String raw) throws Exception {
+    private static void writeRaw(Context c, String raw) {
         File dst = file(c);
-        File tmp = new File(dst.getPath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(raw.getBytes(StandardCharsets.UTF_8));
-        }
-        if (!tmp.renameTo(dst)) {
-            dst.delete();
-            tmp.renameTo(dst);
-        }
+        com.ecut.campus.data.ArchiveQuarantine.replaceFileSafely(
+                dst, raw.getBytes(StandardCharsets.UTF_8), null,
+                com.ecut.campus.data.ArchiveQuarantine.DEFAULT_OPS);
     }
 }

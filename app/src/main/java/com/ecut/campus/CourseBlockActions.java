@@ -637,13 +637,15 @@ final class CourseBlockActions {
     }
 
     private static void undoBar(Activity a, String msg, Timetable before, Runnable refresh) {
-        View root = a.findViewById(android.R.id.content);
-        if (root == null) return;
-        Snackbar.make(root, msg, 6000)
-                .setAction("撤销", v -> {
-                    if (before != null) TimetableStore.save(a, before);
-                    if (refresh != null) refresh.run();
-                })
-                .show();
+        GaugeNotice.showUndo(a, msg, "撤销", () -> {
+            if (before != null) {
+                TimetableStore.save(a, before);
+                android.content.Context app = a.getApplicationContext();
+                ClassWidget.updateAll(app);
+                ClassReminder.reschedule(app);
+                NextClassNotice.update(app);
+            }
+            if (refresh != null) refresh.run();
+        }, null);
     }
 }

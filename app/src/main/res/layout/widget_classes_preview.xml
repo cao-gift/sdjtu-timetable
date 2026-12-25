@@ -79,7 +79,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="检测与转换技术"
+                    android:text="高等数学 A"
                     android:textColor="@color/w_ink"
                     android:textSize="14.5sp"
                     android:textStyle="bold" />
@@ -137,7 +137,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="嵌入式实验"
+                    android:text="大学英语"
                     android:textColor="@color/w_ink"
                     android:textSize="14.5sp"
                     android:textStyle="bold" />

@@ -241,7 +241,8 @@ final class HistorySync {
         String xqm = historyCursorTerm == 1 ? "3" : (historyCursorTerm == 2 ? "12" : "16");
         String label = historyCursorYear + "-" + (historyCursorYear + 1) + " 第" + historyCursorTerm + "学期";
         updateProgressUi(label);
-        a.activeSync = CampusSyncClient.start(a.newWebViewForSync(),
+        a.activeSync = CampusSyncClient.startLazy(a,
+                () -> (a.isFinishing() || a.isDestroyed()) ? null : a.newWebViewForSync(),
                 CampusSyncClient.Kind.TIMETABLE, xnm, xqm,
                 new CampusSyncClient.Callback() {
                     @Override
@@ -257,7 +258,7 @@ final class HistorySync {
                     public void onLoginRequired(String message) {
                         a.activeSync = null;
                         dismissProgress();
-                        if (cancelled) return;
+                        if (cancelled || a.isFinishing() || a.isDestroyed()) return;
                         historyCursorYear = historyEndYear + 1;
                         GaugeDialog.info(a, "SESSION · 登录过期", "请登录统一门户",
                                 message + "\n\n请在登录后再次同步历史学期。",

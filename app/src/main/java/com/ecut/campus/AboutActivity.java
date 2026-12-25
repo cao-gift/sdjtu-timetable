@@ -49,10 +49,17 @@ public class AboutActivity extends AppCompatActivity {
             if (hasCached) setUpdate("发现新版本 " + cachedTag, "● NEW", G.alarm());
         }
         if (Updater.hasUpdateSource()) {
-            Ui.row(this, c1, rowIndex(idx++), "自动检查更新", "联网时静默检测新版本",
+            final View[] autoRow = new View[1];
+            autoRow[0] = Ui.row(this, c1, rowIndex(idx++), "自动检查更新", "联网时静默检测新版本",
                     Prefs.updateAutoCheck(this) ? "ON" : "OFF", v -> {
-                        Prefs.setUpdateAutoCheck(this, !Prefs.updateAutoCheck(this));
-                        recreate();
+                        boolean next = !Prefs.updateAutoCheck(this);
+                        Prefs.setUpdateAutoCheck(this, next);
+                        if (autoRow[0] instanceof LinearLayout) {
+                            LinearLayout r = (LinearLayout) autoRow[0];
+                            if (r.getChildCount() > 2 && r.getChildAt(2) instanceof TextView) {
+                                ((TextView) r.getChildAt(2)).setText(next ? "ON" : "OFF");
+                            }
+                        }
                     });
         }
         if (Updater.hasReleaseRepository()) {

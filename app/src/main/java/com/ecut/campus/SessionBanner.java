@@ -38,7 +38,7 @@ final class SessionBanner {
         TextView dot = new TextView(a);
         dot.setText("●");
         dot.setTextSize(10f);
-        dot.setTextColor(G.ACCENT);
+        dot.setTextColor(G.alarm());
         dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(-2, -2);
         dotLp.setMarginEnd(Ui.dp(a, 10));

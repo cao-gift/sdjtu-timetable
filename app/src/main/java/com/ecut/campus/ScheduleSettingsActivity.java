@@ -277,19 +277,16 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
         com.ecut.campus.view.RulerDialView dial = new com.ecut.campus.view.RulerDialView(this);
         dial.configure(duration ? 5 : 0, duration ? 180 : 300, cur, "分钟");
         LinearLayout box = new LinearLayout(this);
-        box.setPadding(dp(8), dp(4), dp(8), 0);
+        box.setPadding(dp(8), dp(4), dp(8), dp(8));
         box.addView(dial, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("第 " + (index + 1) + " 节 · " + (duration ? "上课时长" : "课后休息"))
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", (d, w) -> {
+        GaugeDialog.centerCustom(this, "SCHEDULE · 节次时间",
+                "第 " + (index + 1) + " 节 · " + (duration ? "上课时长" : "课后休息"),
+                null, box, "确定", () -> {
                     target.setText(String.valueOf(dial.value()));
                     syncInputsToModel();
                     refreshPreview();
-                })
-                .show();
+                }, "取消", null, true);
     }
 
     private void syncInputsToModel() {
@@ -328,7 +325,13 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
         applyFirstStart();
         syncInputsToModel();
         if (ScheduleSettingsStore.save(this, settings)) {
-            GaugeNotice.show(this, "上课时间已保存");
+            android.content.Context app = getApplicationContext();
+            ClassWidget.updateAll(app);
+            ClassReminder.reschedule(app);
+            ExamReminder.reschedule(app);
+            NextClassNotice.update(app);
+            CalendarSyncManager.syncIfEnabledAsync(app);
+            GaugeNotice.show(app, "上课时间已保存");
             setResult(RESULT_OK);
             finish();
         } else {

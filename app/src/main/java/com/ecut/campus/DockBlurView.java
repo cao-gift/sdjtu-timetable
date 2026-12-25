@@ -97,4 +97,15 @@ public class DockBlurView extends View {
         dstRect.set(0, 0, w, h);
         canvas.drawBitmap(snapshot, srcRect, dstRect, paint);
     }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (snapshot != null && !snapshot.isRecycled()) {
+            snapshot.recycle();
+        }
+        snapshot = null;
+        snapshotCanvas = null;
+        dirty = true;
+    }
 }

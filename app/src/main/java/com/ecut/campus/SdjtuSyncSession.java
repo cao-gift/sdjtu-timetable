@@ -322,7 +322,11 @@ final class SdjtuSyncSession {
     }
 
     void navigationError(String url, int status) {
-        if (!current() || url == null || !url.equals(web.getUrl())) return;
+        if (!current() || url == null) return;
+        String currentUrl = web.getUrl();
+        // 首跳断网时 web.getUrl() 可能仍为 null 或 about:blank，必须放行避免静默丢弃错误干等 65s 超时
+        if (currentUrl != null && !currentUrl.isEmpty() && !"about:blank".equals(currentUrl)
+                && !url.equals(currentUrl)) return;
         if (!portalOpened && !autoLogin.attempted() && !SdjtuPortal.academicBase(url).isEmpty()) {
             openPortal();
         } else if (status == 401 && SdjtuLoginForm.isLoginPage(url)) {

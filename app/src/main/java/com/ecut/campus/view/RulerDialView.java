@@ -50,6 +50,7 @@ public class RulerDialView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint big = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pointer = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF ptrRect = new RectF();
 
     public RulerDialView(Context c) {
         super(c);
@@ -234,8 +235,8 @@ public class RulerDialView extends View {
         }
         pointer.setColor(G.GLASS ? G.INK : G.ACCENT);
         float ptrTop = base - dp(compact ? 23 : 34);
-        RectF p = new RectF(cx - dp(1.2f), ptrTop, cx + dp(1.2f), base + dp(2));
-        c.drawRoundRect(p, dp(1.2f), dp(1.2f), pointer);
+        ptrRect.set(cx - dp(1.2f), ptrTop, cx + dp(1.2f), base + dp(2));
+        c.drawRoundRect(ptrRect, dp(1.2f), dp(1.2f), pointer);
         c.drawCircle(cx, ptrTop - dp(2), dp(compact ? 2.6f : 3.2f), pointer);
     }
 
@@ -245,7 +246,7 @@ public class RulerDialView extends View {
         tracker.addMovement(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (anim != null) anim.cancel();
+                cancelAnimSilently();
                 lastX = e.getX();
                 dragging = true;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
@@ -282,17 +283,42 @@ public class RulerDialView extends View {
         invalidate();
     }
 
+    private void cancelAnimSilently() {
+        if (anim != null) {
+            anim.removeAllListeners();
+            anim.cancel();
+            anim = null;
+        }
+    }
+
     private void animateTo(float target) {
+        cancelAnimSilently();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            moveTo(target);
+            if (settledListener != null) settledListener.onSettled(value);
+            return;
+        }
         anim = ValueAnimator.ofFloat(pos, target);
         anim.setDuration((long) Math.min(520, 120 + Math.abs(target - pos) * 18));
         anim.setInterpolator(new DecelerateInterpolator(1.8f));
         anim.addUpdateListener(a -> moveTo((float) a.getAnimatedValue()));
         anim.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                if (settledListener != null) settledListener.onSettled(value);
+            private boolean canceled;
+            @Override public void onAnimationCancel(android.animation.Animator animation) { canceled = true; }
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                if (!canceled && settledListener != null) settledListener.onSettled(value);
             }
         });
         anim.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelAnimSilently();
+        if (tracker != null) {
+            tracker.recycle();
+            tracker = null;
+        }
+        super.onDetachedFromWindow();
     }
 }

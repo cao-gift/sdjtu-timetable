@@ -827,7 +827,7 @@
                     <TextView
                         android:id="@+id/tv_widget_pin_sub"
                         style="@style/G.RowSub"
-                        android:text="8 款小组件实时预览 · 6 种外观 · 独立配置" />
+                        android:text="14 款小组件实时预览 · 6 种外观 · 独立配置" />
                 </LinearLayout>
 
                 <TextView
@@ -944,7 +944,7 @@
                         android:background="?attr/selectableItemBackground"
                         android:padding="6dp"
                         android:text="恢复默认"
-                        android:textColor="?attr/gAccent"
+                        android:textColor="?attr/gDanger"
                         android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
@@ -964,8 +964,10 @@
                 android:padding="18dp">
 
                 <LinearLayout
+                    android:id="@+id/row_grade_notify"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 

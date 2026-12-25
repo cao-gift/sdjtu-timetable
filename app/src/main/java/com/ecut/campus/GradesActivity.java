@@ -476,7 +476,7 @@ public class GradesActivity extends AppCompatActivity {
             String cleanName = displayCourseName(cg.name);
             if (isNew) {
                 android.text.SpannableString sp = new android.text.SpannableString("● " + cleanName);
-                sp.setSpan(new android.text.style.ForegroundColorSpan(G.ACCENT), 0, 1, 0);
+                sp.setSpan(new android.text.style.ForegroundColorSpan(G.alarm()), 0, 1, 0);
                 tvName.setText(sp);
             } else {
                 tvName.setText(cleanName);

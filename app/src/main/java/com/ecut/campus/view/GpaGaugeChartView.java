@@ -50,6 +50,7 @@ public class GpaGaugeChartView extends View {
     private final Paint dotStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path linePath = new Path();
+    private android.graphics.DashPathEffect meanDashEffect;
     private float[] xs = new float[0];
     private float[] ys = new float[0];
 
@@ -169,11 +170,16 @@ public class GpaGaugeChartView extends View {
         float meanY = bottom - chartH * Math.max(0f, Math.min(1f, meanNorm));
         meanPaint.setColor(G.alpha(G.MUTE, 0x99));
         meanPaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
-        meanPaint.setPathEffect(new android.graphics.DashPathEffect(new float[]{dp(3), dp(3)}, 0));
+        if (meanDashEffect == null) {
+            meanDashEffect = new android.graphics.DashPathEffect(new float[]{dp(3), dp(3)}, 0);
+        }
+        meanPaint.setPathEffect(meanDashEffect);
         canvas.drawLine(left, meanY, right, meanY, meanPaint);
 
-        xs = new float[n];
-        ys = new float[n];
+        if (xs == null || xs.length != n) {
+            xs = new float[n];
+            ys = new float[n];
+        }
         float spanX = Math.max(1f, right - left);
         float padX = dp(10);
         float innerSpan = Math.max(1f, spanX - padX * 2);

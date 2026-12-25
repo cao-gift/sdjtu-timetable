@@ -788,7 +788,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
             Item item = getItem(position);
             if (item.type == Item.TYPE_GROUP) return planRenderer.bindGroupRow(item, recycled);
             if (item.type == Item.TYPE_ROOM) {
-                return roomsRenderer.bindRoomCard(item, selectedPeriodFilter, targetStartSec, targetEndSec);
+                return roomsRenderer.bindRoomCard(item, recycled, selectedPeriodFilter, targetStartSec, targetEndSec);
             }
             return planRenderer.bindCourseCard(item, recycled);
         }

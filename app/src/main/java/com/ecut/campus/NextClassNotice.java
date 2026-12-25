@@ -40,8 +40,12 @@ public final class NextClassNotice {
                 return;
             }
             long now = System.currentTimeMillis();
+            if (!ClassReminder.canNotify(c)) {
+                cancel(c);
+                return;
+            }
             NextClassText.Notice n = notice(c, now);
-            if (n.kind == NextClassText.NONE || !ClassReminder.canNotify(c)) {
+            if (n.kind == NextClassText.NONE) {
                 NotificationManagerCompat.from(c).cancel(NOTIF_ID);
             } else {
                 post(c, n, now);
@@ -171,10 +175,27 @@ public final class NextClassNotice {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** 自己的刷新闹钟 + 开机 / 改时间 / 换时区 / 跨天 / 升级。开关关着时只是空跑一下。 */
+    /** 自己的刷新闹钟 + 开机 / 改时间 / 换时区 / 跨天 / 升级 / 精确闹钟权限变更。开关关着时只是空跑一下。 */
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
+            String act = intent == null ? null : intent.getAction();
+            if (act == null) return;
+            boolean exactPermChanged = Build.VERSION.SDK_INT >= 31
+                    && AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED.equals(act);
+            boolean known = ACTION_TICK.equals(act)
+                    || Intent.ACTION_BOOT_COMPLETED.equals(act)
+                    || Intent.ACTION_TIME_CHANGED.equals(act)
+                    || Intent.ACTION_TIMEZONE_CHANGED.equals(act)
+                    || Intent.ACTION_DATE_CHANGED.equals(act)
+                    || Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)
+                    || exactPermChanged;
+            if (!known) return;
+            if (exactPermChanged) {
+                ClassReminder.reschedule(c);
+                ExamReminder.reschedule(c);
+                TodoReminder.reschedule(c);
+            }
             // 顺带刷新桌面小组件（updateAll 里会先刷通知）：两边互为备份，开机 / 改时间 / 跨天 / 升级后小组件也跟着翻页
             if (ClassWidget.placedCount(c) > 0) Prefs.markWidgetBgRefresh(c);
             ClassWidget.updateAll(c);

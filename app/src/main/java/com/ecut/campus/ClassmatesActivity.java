@@ -23,12 +23,25 @@ public class ClassmatesActivity extends AppCompatActivity {
 
     private static final int REQ_PICK_QR = 501;
     private static final int REQ_CAPTURE_QR = 502;
+    private static final String STATE_PENDING_QR = "pending_qr_capture";
     private File pendingQrCapture;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         G.init(this);
+        if (savedInstanceState != null) {
+            String path = savedInstanceState.getString(STATE_PENDING_QR, "");
+            if (path != null && !path.isEmpty()) pendingQrCapture = new File(path);
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingQrCapture != null) {
+            outState.putString(STATE_PENDING_QR, pendingQrCapture.getAbsolutePath());
+        }
     }
 
     @Override

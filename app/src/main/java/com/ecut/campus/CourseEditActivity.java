@@ -555,14 +555,18 @@ public class CourseEditActivity extends AppCompatActivity {
     }
 
     private void onWeekChipClick(int week) {
-        int total = Prefs.totalWeeks(this);
+        int total = Prefs.storedTotalWeeks(this);
         if (weekMode == 0) {
             weekMode = 4;
             selectedWeeks.clear();
             selectedWeeks.add(week);
         } else if (weekMode == 2 || weekMode == 3) {
             weekMode = 4;
-            selectedWeeks.add(week);
+            if (selectedWeeks.contains(week) && selectedWeeks.size() > 1) {
+                selectedWeeks.remove(week);
+            } else {
+                selectedWeeks.add(week);
+            }
         } else if (weekMode == 1) {
             if (continuousStart == null) {
                 continuousStart = week;
@@ -747,7 +751,12 @@ public class CourseEditActivity extends AppCompatActivity {
                 }
             }
             dirty = false;
-            GaugeNotice.show(this, "已保存课程：" + name);
+            android.content.Context app = getApplicationContext();
+            ClassWidget.updateAll(app);
+            ClassReminder.reschedule(app);
+            NextClassNotice.update(app);
+            CalendarSyncManager.syncIfEnabledAsync(app);
+            GaugeNotice.show(app, "已保存课程：" + name);
             setResult(RESULT_OK);
             finish();
         } else {
@@ -760,31 +769,50 @@ public class CourseEditActivity extends AppCompatActivity {
             finish();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("放弃未保存的修改？")
-                .setMessage("返回后本次修改将不会保存。")
-                .setNegativeButton("继续编辑", null)
-                .setPositiveButton("放弃", (d, w) -> finish())
-                .show();
+        GaugeDialog.confirm(this, "COURSE · 未保存", "放弃未保存的修改？",
+                "返回后本次修改将不会保存。", "放弃", true, this::finish);
     }
 
     private void confirmDeleteCourse() {
         if (editingCourse == null) return;
-        new AlertDialog.Builder(this)
-                .setTitle("删除整门课程")
-                .setMessage("确定从本地课表中移除「" + editingCourse.name + "」及其全部时段吗？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> {
+        GaugeDialog.confirm(this, "DANGER · 删除课程", "删除整门课程",
+                "确定从本地课表中移除「" + editingCourse.name + "」及其全部时段吗？",
+                "删除", true, () -> {
+                    String removedKey = editingCourse.key;
+                    String removedName = editingCourse.name;
                     timetable.courses.remove(editingCourse);
+                    boolean anotherSameName = false;
+                    for (Timetable.Course c : timetable.courses) {
+                        if (removedName != null && removedName.equals(c.name)) {
+                            anotherSameName = true;
+                            break;
+                        }
+                    }
+                    if (timetable.adjusts != null) {
+                        for (int i = timetable.adjusts.size() - 1; i >= 0; i--) {
+                            Timetable.Adjust adj = timetable.adjusts.get(i);
+                            if (adj == null) continue;
+                            boolean keyHit = adj.courseKey != null && !adj.courseKey.isEmpty()
+                                    && adj.courseKey.equals(removedKey);
+                            boolean nameHit = (adj.courseKey == null || adj.courseKey.isEmpty())
+                                    && !anotherSameName && removedName != null && removedName.equals(adj.name);
+                            if (keyHit || nameHit) timetable.adjusts.remove(i);
+                        }
+                    }
                     if (TimetableStore.save(this, timetable)) {
                         dirty = false;
+                        android.content.Context app = getApplicationContext();
+                        ClassWidget.updateAll(app);
+                        ClassReminder.reschedule(app);
+                        NextClassNotice.update(app);
+                        CalendarSyncManager.syncIfEnabledAsync(app);
+                        GaugeNotice.show(app, "已删除课程：" + removedName);
                         setResult(RESULT_OK);
                         finish();
                     } else {
                         GaugeNotice.show(this, "删除失败，请重试");
                     }
-                })
-                .show();
+                });
     }
 
     private static Timetable.Session copySession(Timetable.Session src) {

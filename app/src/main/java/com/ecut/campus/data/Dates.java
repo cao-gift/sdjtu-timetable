@@ -78,8 +78,13 @@ public final class Dates {
 
     /** 2026-10-10 → 10月10日 */
     public static String md(String ymd) {
-        String[] p = ymd == null ? new String[0] : ymd.split("-");
-        if (p.length != 3) return ymd == null ? "" : ymd;
-        return Integer.parseInt(p[1]) + "月" + Integer.parseInt(p[2]) + "日";
+        if (ymd == null) return "";
+        String[] p = ymd.split("-");
+        if (p.length != 3) return ymd;
+        try {
+            return Integer.parseInt(p[1].trim()) + "月" + Integer.parseInt(p[2].trim()) + "日";
+        } catch (NumberFormatException e) {
+            return ymd;
+        }
     }
 }

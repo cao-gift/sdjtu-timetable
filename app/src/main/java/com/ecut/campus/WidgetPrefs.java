@@ -79,7 +79,7 @@ final class WidgetPrefs {
                 .putInt("g_room_target", cfg.freeRoomTarget)
                 .putString("g_grad_date", cfg.graduationDate == null ? "" : cfg.graduationDate.trim())
                 .putLong("ver", System.currentTimeMillis())
-                .commit();
+                .apply();
     }
 
     static long version(Context c) {
@@ -270,6 +270,93 @@ final class WidgetPrefs {
                 if (r != null && !r.trim().isEmpty()) clean.add(r.trim());
             }
         }
-        sp(c).edit().putStringSet("fav_rooms", clean).putLong("ver", System.currentTimeMillis()).commit();
+        sp(c).edit().putStringSet("fav_rooms", clean).putLong("ver", System.currentTimeMillis()).apply();
+    }
+
+    /** 导出全局小组件样式配置与收藏教室（不含本机实例 ID 与临时交互态），供全量备份使用。 */
+    static org.json.JSONObject exportGlobalJson(Context c) throws org.json.JSONException {
+        WidgetStyle.Config cfg = loadGlobal(c);
+        org.json.JSONObject o = new org.json.JSONObject();
+        o.put("hasExplicitStyle", hasExplicitStyle(c));
+        o.put("style", cfg.style);
+        o.put("followSystem", cfg.followSystem);
+        o.put("bgOpacity", cfg.bgOpacity);
+        o.put("cornerDp", cfg.cornerDp);
+        o.put("transparentTextTone", cfg.transparentTextTone);
+        o.put("density", cfg.density);
+        o.put("showRoom", cfg.showRoom);
+        o.put("showTeacher", cfg.showTeacher);
+        o.put("showCourseCode", cfg.showCourseCode);
+        o.put("showExams", cfg.showExams);
+        o.put("showTodos", cfg.showTodos);
+        o.put("hideFinished", cfg.hideFinished);
+        o.put("hideSeat", cfg.hideSeat);
+        o.put("autoTomorrowEvening", cfg.autoTomorrowEvening);
+        o.put("smartPriority", cfg.smartPriority);
+        o.put("todoCourseFilter", cfg.todoCourseFilter);
+        o.put("toolboxActions", cfg.toolboxActions);
+        o.put("freeRoomTarget", cfg.freeRoomTarget);
+        o.put("graduationDate", cfg.graduationDate);
+        org.json.JSONArray favs = new org.json.JSONArray();
+        for (String r : favoriteRooms(c)) favs.put(r);
+        o.put("favoriteRooms", favs);
+        return o;
+    }
+
+    /** 原子恢复全局小组件样式配置与收藏教室（同步 commit，便于恢复失败时一致回滚）。 */
+    static boolean restoreGlobalJson(Context c, org.json.JSONObject o) {
+        if (c == null || o == null) return true;
+        SharedPreferences.Editor ed = sp(c).edit();
+        if (o.optBoolean("hasExplicitStyle", true) && o.has("style")) {
+            ed.putInt("g_style", WidgetStyle.clampStyle(o.optInt("style", WidgetStyle.STYLE_PAPER_LIGHT)));
+        } else if (o.has("hasExplicitStyle") && !o.optBoolean("hasExplicitStyle", true)) {
+            ed.remove("g_style");
+        }
+        if (o.has("followSystem")) ed.putBoolean("g_follow_sys", o.optBoolean("followSystem", true));
+        if (o.has("bgOpacity")) ed.putInt("g_opacity", WidgetStyle.clampOpacity(o.optInt("bgOpacity", WidgetStyle.OPACITY_DEFAULT)));
+        if (o.has("cornerDp")) ed.putInt("g_corner", WidgetStyle.clampCorner(o.optInt("cornerDp", WidgetStyle.CORNER_DEFAULT)));
+        if (o.has("transparentTextTone")) ed.putInt("g_trans_tone", o.optInt("transparentTextTone", WidgetStyle.TEXT_TONE_AUTO));
+        if (o.has("density")) ed.putInt("g_density", o.optInt("density", WidgetStyle.DENSITY_NORMAL));
+        if (o.has("showRoom")) ed.putBoolean("g_show_room", o.optBoolean("showRoom", true));
+        if (o.has("showTeacher")) ed.putBoolean("g_show_teacher", o.optBoolean("showTeacher", false));
+        if (o.has("showCourseCode")) ed.putBoolean("g_show_code", o.optBoolean("showCourseCode", false));
+        if (o.has("showExams")) ed.putBoolean("g_show_exams", o.optBoolean("showExams", true));
+        if (o.has("showTodos")) ed.putBoolean("g_show_todos", o.optBoolean("showTodos", true));
+        if (o.has("hideFinished")) ed.putBoolean("g_hide_finished", o.optBoolean("hideFinished", true));
+        if (o.has("hideSeat")) ed.putBoolean("g_hide_seat", o.optBoolean("hideSeat", false));
+        if (o.has("autoTomorrowEvening")) ed.putBoolean("g_auto_tomorrow", o.optBoolean("autoTomorrowEvening", true));
+        if (o.has("smartPriority")) ed.putInt("g_smart_prio", WidgetStyle.clampSmartPriority(o.optInt("smartPriority", WidgetStyle.SMART_PRIO_AUTO)));
+        if (o.has("todoCourseFilter")) ed.putString("g_todo_course", o.optString("todoCourseFilter", "").trim());
+        if (o.has("toolboxActions")) ed.putString("g_toolbox_acts", o.optString("toolboxActions", com.ecut.campus.data.WidgetToolbox.DEFAULT_CSV).trim());
+        if (o.has("freeRoomTarget")) ed.putInt("g_room_target", o.optInt("freeRoomTarget", com.ecut.campus.data.WidgetFreeRoom.TARGET_NOW));
+        if (o.has("graduationDate")) ed.putString("g_grad_date", o.optString("graduationDate", "").trim());
+        if (o.has("favoriteRooms")) {
+            org.json.JSONArray arr = o.optJSONArray("favoriteRooms");
+            java.util.Set<String> clean = new java.util.LinkedHashSet<>();
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String r = arr.optString(i, "").trim();
+                    if (!r.isEmpty()) clean.add(r);
+                }
+            }
+            ed.putStringSet("fav_rooms", clean);
+        }
+        ed.putLong("ver", System.currentTimeMillis());
+        return ed.commit();
+    }
+
+    /** 仅清理各桌面实例的临时交互态（如待办撤销窗口、周偏移、今明偏移），保留用户外观配置。 */
+    static void clearTransientStates(Context c) {
+        SharedPreferences p = sp(c);
+        SharedPreferences.Editor ed = p.edit();
+        for (String key : p.getAll().keySet()) {
+            if (key != null && key.startsWith("st_")) ed.remove(key);
+        }
+        ed.putLong("ver", System.currentTimeMillis()).apply();
+    }
+
+    /** 清空全部桌面小组件配置、收藏教室与实例状态（供「清空本地数据」调用）。 */
+    static void clearAll(Context c) {
+        sp(c).edit().clear().apply();
     }
 }

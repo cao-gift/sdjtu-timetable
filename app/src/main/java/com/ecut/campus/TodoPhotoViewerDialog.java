@@ -58,14 +58,15 @@ final class TodoPhotoViewerDialog {
         photoView.setLayoutParams(new FrameLayout.LayoutParams(-1, -1));
         root.addView(photoView);
 
-        // 顶部深墨栏
+        // 顶部深墨栏（动态适配状态栏/刘海高度）
         LinearLayout topBar = new LinearLayout(a);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(0xAA0E0E0D);
         int padH = Ui.dp(a, 14);
-        int padTop = Ui.dp(a, 34);
-        topBar.setPadding(padH, padTop, padH, Ui.dp(a, 10));
+        int baseTop = Ui.dp(a, 10);
+        int baseBottom = Ui.dp(a, 10);
+        topBar.setPadding(padH, Ui.dp(a, 34), padH, baseBottom);
 
         TextView closeBtn = barButton(a, "‹ 关闭", 0xFFECEAE4);
         closeBtn.setOnClickListener(v -> d.dismiss());
@@ -79,12 +80,23 @@ final class TodoPhotoViewerDialog {
 
         root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        // 底部操作提示与翻页按钮（多图时显示）
+        // 底部操作提示与翻页按钮（多图时显示，动态适配底部导航栏）
         LinearLayout bottomBar = new LinearLayout(a);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setGravity(Gravity.CENTER);
         bottomBar.setPadding(padH, Ui.dp(a, 10), padH, Ui.dp(a, 24));
         bottomBar.setBackgroundColor(0x880E0E0D);
+
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            androidx.core.graphics.Insets sys = insets.getInsets(
+                    androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                            | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
+            topBar.setPadding(padH + sys.left, Math.max(baseTop, sys.top + Ui.dp(a, 6)),
+                    padH + sys.right, baseBottom);
+            bottomBar.setPadding(padH + sys.left, Ui.dp(a, 10),
+                    padH + sys.right, Math.max(Ui.dp(a, 16), sys.bottom + Ui.dp(a, 10)));
+            return insets;
+        });
 
         TextView prevBtn = barButton(a, "‹ 上一张", 0xFFECEAE4);
         TextView hint = new TextView(a);
@@ -99,6 +111,10 @@ final class TodoPhotoViewerDialog {
         bottomBar.addView(nextBtn);
         root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 
+        final int[] decodeSeq = {0};
+        final boolean[] dismissed = {false};
+        final Context appCtx = a.getApplicationContext();
+
         Runnable[] bind = new Runnable[1];
         bind[0] = () -> {
             if (list.isEmpty()) {
@@ -107,8 +123,7 @@ final class TodoPhotoViewerDialog {
             }
             cur[0] = Math.max(0, Math.min(list.size() - 1, cur[0]));
             String fn = list.get(cur[0]);
-            Bitmap bmp = TodoPhotoStore.decodeThumb(a, fn, 1920);
-            photoView.setImageBitmapReset(bmp);
+            int seq = ++decodeSeq[0];
             counter.setText((cur[0] + 1) + " / " + list.size());
             boolean multi = list.size() > 1;
             prevBtn.setVisibility(multi ? View.VISIBLE : View.INVISIBLE);
@@ -116,7 +131,20 @@ final class TodoPhotoViewerDialog {
             prevBtn.setAlpha(cur[0] > 0 ? 1f : 0.35f);
             nextBtn.setAlpha(cur[0] < list.size() - 1 ? 1f : 0.35f);
             hint.setText(multi ? "左右滑动切换 · 双指缩放" : "双指缩放 · 双击放大");
+            Bg.io(() -> TodoPhotoStore.decodeThumb(appCtx, fn, 1920), bmp -> {
+                if (dismissed[0] || seq != decodeSeq[0] || a.isFinishing() || a.isDestroyed()) {
+                    if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                    return;
+                }
+                photoView.setImageBitmapReset(bmp);
+            });
         };
+
+        d.setOnDismissListener(dialog -> {
+            dismissed[0] = true;
+            decodeSeq[0]++;
+            photoView.recycleBitmap();
+        });
 
         prevBtn.setOnClickListener(v -> {
             if (cur[0] > 0) { cur[0]--; bind[0].run(); }
@@ -176,7 +204,9 @@ final class TodoPhotoViewerDialog {
         private final GestureDetector gestureDetector;
         private float minScale = 1f, maxScale = 4f;
         private float lastX, lastY;
+        private int activePointerId = MotionEvent.INVALID_POINTER_ID;
         private boolean dragging;
+        private Bitmap currentBitmap;
         private OnSwipe swipeListener;
         private Runnable singleTapListener;
 
@@ -234,8 +264,22 @@ final class TodoPhotoViewerDialog {
         void setOnSingleTapListener(Runnable r) { singleTapListener = r; }
 
         void setImageBitmapReset(Bitmap bmp) {
+            Bitmap prev = currentBitmap;
+            currentBitmap = bmp;
             setImageBitmap(bmp);
+            if (prev != null && prev != bmp && !prev.isRecycled()) {
+                prev.recycle();
+            }
             post(this::fitCenter);
+        }
+
+        void recycleBitmap() {
+            Bitmap prev = currentBitmap;
+            currentBitmap = null;
+            setImageDrawable(null);
+            if (prev != null && !prev.isRecycled()) {
+                prev.recycle();
+            }
         }
 
         @Override
@@ -288,21 +332,45 @@ final class TodoPhotoViewerDialog {
             gestureDetector.onTouchEvent(e);
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    activePointerId = e.getPointerId(0);
                     lastX = e.getX();
                     lastY = e.getY();
                     dragging = true;
                     break;
-                case MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_POINTER_UP: {
+                    int idx = e.getActionIndex();
+                    if (e.getPointerId(idx) == activePointerId) {
+                        int newIdx = idx == 0 ? 1 : 0;
+                        if (newIdx < e.getPointerCount()) {
+                            activePointerId = e.getPointerId(newIdx);
+                            lastX = e.getX(newIdx);
+                            lastY = e.getY(newIdx);
+                        }
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    int ptrIdx = e.findPointerIndex(activePointerId);
+                    if (ptrIdx < 0) {
+                        ptrIdx = 0;
+                        activePointerId = e.getPointerId(0);
+                        lastX = e.getX(0);
+                        lastY = e.getY(0);
+                    }
+                    float x = e.getX(ptrIdx);
+                    float y = e.getY(ptrIdx);
                     if (dragging && !scaleDetector.isInProgress() && currentScale() > minScale * 1.05f) {
-                        matrix.postTranslate(e.getX() - lastX, e.getY() - lastY);
+                        matrix.postTranslate(x - lastX, y - lastY);
                         constrain();
                         setImageMatrix(matrix);
                     }
-                    lastX = e.getX();
-                    lastY = e.getY();
+                    lastX = x;
+                    lastY = y;
                     break;
+                }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
                     dragging = false;
                     break;
             }

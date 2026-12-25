@@ -113,8 +113,34 @@ public final class WeatherTravelWidget extends AppWidgetProvider {
                 v.setTextColor(R.id.wwt_temp, snap.needsUmbrella ? tr.accent : tr.ink);
                 v.setTextColor(R.id.wwt_refresh, tr.sub);
                 v.setTextColor(R.id.wwt_headline, tr.ink);
+                v.setTextColor(R.id.wwt_chrono, snap.urgent ? tr.accent : tr.ink);
                 v.setTextColor(R.id.wwt_course, tr.sub);
                 v.setTextColor(R.id.wwt_advisory, snap.urgent ? tr.accent : tr.sub);
+
+                boolean showChrono = false;
+                String displayHeadline = snap.headline;
+                if (snap.countdownMin >= 0) {
+                    long targetMs = ClassPlans.at(ClassPlans.midnight(now), snap.countdownMin);
+                    long remMs = targetMs - now;
+                    if (remMs > 0 && remMs <= 3L * 3600_000L) {
+                        long base = android.os.SystemClock.elapsedRealtime() + remMs;
+                        String fmt = snap.headline.startsWith("正在上课") ? "剩 %s" : "%s 后";
+                        v.setChronometer(R.id.wwt_chrono, base, fmt, true);
+                        v.setChronometerCountDown(R.id.wwt_chrono, true);
+                        v.setViewVisibility(R.id.wwt_chrono, android.view.View.VISIBLE);
+                        // 有动态走秒倒计时时去掉标题末尾的静态「（xx后）」，避免双倒计时随分钟流逝互相矛盾并挤占标题宽度
+                        int paren = displayHeadline.indexOf('（');
+                        if (paren > 0 && displayHeadline.endsWith("后）")) {
+                            displayHeadline = displayHeadline.substring(0, paren).trim();
+                        }
+                        showChrono = true;
+                    }
+                }
+                v.setTextViewText(R.id.wwt_headline, displayHeadline);
+                if (!showChrono) {
+                    v.setChronometer(R.id.wwt_chrono, android.os.SystemClock.elapsedRealtime(), null, false);
+                    v.setViewVisibility(R.id.wwt_chrono, android.view.View.GONE);
+                }
 
                 v.setOnClickPendingIntent(R.id.wwt_refresh, refreshPi);
                 v.setOnClickPendingIntent(android.R.id.background, openPi);

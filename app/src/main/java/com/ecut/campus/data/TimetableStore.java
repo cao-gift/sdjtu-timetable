@@ -46,19 +46,19 @@ public final class TimetableStore {
 
     /** 读取课表。文件不存在或损坏时返回空课表，不抛异常 */
     public static Timetable load(Context ctx) {
-        Timetable mirror = readMirror(ctx);
-        SemesterArchive.importLegacyMirror(ctx, mirror);
-        String activeId = SemesterArchive.activeSemesterId(ctx);
-        Timetable archived = activeId.isEmpty() ? null : SemesterArchive.loadSemester(ctx, activeId);
-        if (archived != null) {
-            CourseColorAssigner.assign(archived);
-            return archived;
+        synchronized (SemesterArchive.IO_LOCK) {
+            Timetable archived = SemesterArchive.loadActive(ctx);
+            if (archived != null) {
+                CourseColorAssigner.assign(archived);
+                return archived;
+            }
+            Timetable mirror = readMirror(ctx);
+            if (mirror != null) {
+                CourseColorAssigner.assign(mirror);
+                return mirror;
+            }
+            return new Timetable();
         }
-        if (mirror != null) {
-            CourseColorAssigner.assign(mirror);
-            return mirror;
-        }
-        return new Timetable();
     }
 
     /** 先写归档主源，成功后再刷新 timetable.json 镜像。 */
@@ -68,12 +68,26 @@ public final class TimetableStore {
 
     /** 归档主源刷新镜像；包内可见，避免 UI 绕开主源。 */
     static boolean writeMirrorFromArchive(Context ctx, Timetable t) {
-        return writeMirror(ctx, t);
+        synchronized (SemesterArchive.IO_LOCK) {
+            return writeMirror(ctx, t);
+        }
     }
 
     /** 读取当前学期镜像，仅供主源一致性校验。 */
     static Timetable readActiveMirror(Context ctx) {
-        return readMirror(ctx);
+        synchronized (SemesterArchive.IO_LOCK) {
+            return readMirror(ctx);
+        }
+    }
+
+    /** 仅删除只读镜像（归档为空或删除最后一学期时调用，防止旧镜像复活）。 */
+    static void clearMirrorOnly(Context ctx) {
+        synchronized (SemesterArchive.IO_LOCK) {
+            File dir = ctx.getApplicationContext().getFilesDir();
+            new File(dir, FILE_NAME).delete();
+            new File(dir, TMP_NAME).delete();
+            new File(dir, BAK_NAME).delete();
+        }
     }
 
     private static boolean writeMirror(Context ctx, Timetable t) {
@@ -95,19 +109,23 @@ public final class TimetableStore {
     }
 
     public static boolean exists(Context ctx) {
-        return new File(ctx.getFilesDir(), FILE_NAME).exists();
+        synchronized (SemesterArchive.IO_LOCK) {
+            return new File(ctx.getFilesDir(), FILE_NAME).exists();
+        }
     }
 
     /** 保存同步前完整课表快照，由课表存储模块统一管理生命周期（清空数据时一并删除）。 */
     public static boolean saveLastGoodSnapshot(Context ctx, Timetable t) {
         if (ctx == null || t == null) return false;
-        File snap = new File(ctx.getApplicationContext().getFilesDir(), LAST_GOOD_FILE);
-        try {
-            byte[] bytes = t.toJson().toString().getBytes(StandardCharsets.UTF_8);
-            return ArchiveQuarantine.replaceFileSafely(snap, bytes, null, ArchiveQuarantine.DEFAULT_OPS);
-        } catch (Throwable e) {
-            Log.w(TAG, "保存历史课表快照失败", e);
-            return false;
+        synchronized (SemesterArchive.IO_LOCK) {
+            File snap = new File(ctx.getApplicationContext().getFilesDir(), LAST_GOOD_FILE);
+            try {
+                byte[] bytes = t.toJson().toString().getBytes(StandardCharsets.UTF_8);
+                return ArchiveQuarantine.replaceFileSafely(snap, bytes, null, ArchiveQuarantine.DEFAULT_OPS);
+            } catch (Throwable e) {
+                Log.w(TAG, "保存历史课表快照失败", e);
+                return false;
+            }
         }
     }
 
@@ -120,12 +138,14 @@ public final class TimetableStore {
     }
 
     public static void clear(Context ctx) {
-        File dir = ctx.getApplicationContext().getFilesDir();
-        new File(dir, FILE_NAME).delete();
-        new File(dir, TMP_NAME).delete();
-        new File(dir, BAK_NAME).delete();
-        clearLastGoodSnapshotInDir(dir);
-        SemesterArchive.clear(ctx);
+        synchronized (SemesterArchive.IO_LOCK) {
+            File dir = ctx.getApplicationContext().getFilesDir();
+            new File(dir, FILE_NAME).delete();
+            new File(dir, TMP_NAME).delete();
+            new File(dir, BAK_NAME).delete();
+            clearLastGoodSnapshotInDir(dir);
+            SemesterArchive.clear(ctx);
+        }
     }
 
     // ---------- 同步合并 ----------
@@ -139,7 +159,11 @@ public final class TimetableStore {
      */
     public static Timetable merge(Timetable local, Timetable remote) {
         Timetable out = new Timetable();
-        out.semester = remote.semester.id.isEmpty() ? local.semester : remote.semester;
+        Timetable.Semester srcSem = (remote != null && remote.semester != null
+                && remote.semester.id != null && !remote.semester.id.isEmpty())
+                ? remote.semester
+                : (local != null && local.semester != null ? local.semester : new Timetable.Semester());
+        out.semester = copySemester(srcSem);
         // 同一学期的元数据由归档主源持有；教务结果只补空字段，
         // 不能把用户设置的日期或总周数洗回默认值。
         if (local != null && sameSemester(local, out)) {
@@ -154,10 +178,12 @@ public final class TimetableStore {
             out.semester.sortOrder = local.semester.sortOrder;
         }
         // 停课/调课/放假补课：保留本地记录，同时合并单课表导入文件里携带的调整（去重）
-        if (local != null && (sameSemester(local, out) || remote.semester.id.isEmpty())) {
+        if (local != null && (sameSemester(local, out)
+                || remote == null || remote.semester == null
+                || remote.semester.id == null || remote.semester.id.isEmpty())) {
             out.adjusts.addAll(local.adjusts);
         }
-        if (remote.adjusts != null && !remote.adjusts.isEmpty()) {
+        if (remote != null && remote.adjusts != null && !remote.adjusts.isEmpty()) {
             for (Timetable.Adjust ra : remote.adjusts) {
                 if (ra == null) continue;
                 boolean dup = false;
@@ -182,22 +208,24 @@ public final class TimetableStore {
                 colorByName.putIfAbsent(CourseColorAssigner.normalizeName(c.name), c.colorIndex);
             }
         }
-        for (Timetable.Course rc : remote.courses) {
-            Timetable.Course existing = localByKey.remove(rc.key);
-            if (existing != null) {
-                // 重新导入旧备份时，沿用同一学期同一门课已经取得的课程号和真实课名。
-                if (rc.code.isEmpty() && !existing.code.isEmpty() && sameSemester(local, out)) {
-                    if (existing.hadCodeAsName() && existing.code.equals(rc.name)) rc.name = existing.name;
-                    rc.code = existing.code;
+        if (remote != null) {
+            for (Timetable.Course rc : remote.courses) {
+                Timetable.Course existing = localByKey.remove(rc.key);
+                if (existing != null) {
+                    // 重新导入旧备份时，沿用同一学期同一门课已经取得的课程号和真实课名。
+                    if (rc.code.isEmpty() && !existing.code.isEmpty() && sameSemester(local, out)) {
+                        if (existing.hadCodeAsName() && existing.code.equals(rc.name)) rc.name = existing.name;
+                        rc.code = existing.code;
+                    }
+                    rc.note = existing.note;
+                    rc.colorIndex = existing.colorIndex;
+                    if (existing.colorTouched) rc.colorTouched = true;
+                } else {
+                    Integer known = colorByName.get(CourseColorAssigner.normalizeName(rc.name));
+                    if (known != null) rc.colorIndex = known;
                 }
-                rc.note = existing.note;
-                rc.colorIndex = existing.colorIndex;
-                if (existing.colorTouched) rc.colorTouched = true;
-            } else {
-                Integer known = colorByName.get(CourseColorAssigner.normalizeName(rc.name));
-                if (known != null) rc.colorIndex = known;
+                out.courses.add(rc);
             }
-            out.courses.add(rc);
         }
 
         // 2. 本地剩下的：custom / import 保留，jwglxt 删除
@@ -210,6 +238,18 @@ public final class TimetableStore {
         }
 
         return out;
+    }
+
+    private static Timetable.Semester copySemester(Timetable.Semester s) {
+        Timetable.Semester copy = new Timetable.Semester();
+        if (s == null) return copy;
+        copy.id = s.id == null ? "" : s.id;
+        copy.name = s.name == null ? "" : s.name;
+        copy.startDate = s.startDate == null ? "" : s.startDate;
+        copy.totalWeeks = s.totalWeeks;
+        copy.startDateTouched = s.startDateTouched;
+        copy.sortOrder = s.sortOrder;
+        return copy;
     }
 
     private static boolean sameSemester(Timetable a, Timetable b) {
@@ -259,7 +299,12 @@ public final class TimetableStore {
                 }
                 int startSec = so.optInt("startSection", 0);
                 int endSec = so.optInt("endSection", startSec);
-                if (startSec < 1 || endSec < startSec || endSec > 16) {
+                String ts = so.optString("timeStart", "").trim();
+                String te = so.optString("timeEnd", "").trim();
+                int sm = Timetable.Session.minutesOf(ts);
+                int em = Timetable.Session.minutesOf(te);
+                boolean hasValidCustomTime = sm >= 0 && em > sm;
+                if (!hasValidCustomTime && (startSec < 1 || endSec < startSec || endSec > 30)) {
                     throw new JSONException("课程「" + name + "」节次范围非法（第" + startSec + "-" + endSec + "节）");
                 }
                 org.json.JSONArray wa = so.optJSONArray("weeks");

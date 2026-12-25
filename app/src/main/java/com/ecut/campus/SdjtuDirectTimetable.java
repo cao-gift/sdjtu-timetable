@@ -27,6 +27,7 @@ final class SdjtuDirectTimetable {
     enum Status {
         SUCCESS,
         EXPIRED,
+        IP_BLOCKED,
         FALLBACK
     }
 
@@ -87,18 +88,19 @@ final class SdjtuDirectTimetable {
         if (!wantTerm.isEmpty()) {
             String payload = "xnxq01id=" + urlEncode(wantTerm);
             resp = request(baseUrl, referer, payload.getBytes(StandardCharsets.UTF_8), cancelled);
-            if (!cancelled.get() && !resp.expired && (resp.body == null || !hasTable(resp.body))) {
+            if (!cancelled.get() && !resp.ipBlocked && !resp.expired && (resp.body == null || !hasTable(resp.body))) {
                 String getUrl = baseUrl + "?xnxq01id=" + urlEncode(wantTerm);
                 resp = request(getUrl, referer, null, cancelled);
             }
         } else {
             resp = request(baseUrl + "?Ves632DSdyV=NEW_XSD_PYGL", referer, null, cancelled);
-            if (!cancelled.get() && !resp.expired && (resp.body == null || !hasTable(resp.body))) {
+            if (!cancelled.get() && !resp.ipBlocked && !resp.expired && (resp.body == null || !hasTable(resp.body))) {
                 resp = request(baseUrl, referer, null, cancelled);
             }
         }
 
         if (cancelled.get()) return new Outcome(Status.FALLBACK, null, "", "cancelled");
+        if (resp.ipBlocked) return new Outcome(Status.IP_BLOCKED, null, "", resp.reason);
         if (resp.expired) return new Outcome(Status.EXPIRED, null, "", resp.reason);
         if (resp.body == null) return new Outcome(Status.FALLBACK, null, "", resp.reason);
 
@@ -160,11 +162,17 @@ final class SdjtuDirectTimetable {
     private static final class PageResponse {
         final String body;
         final boolean expired;
+        final boolean ipBlocked;
         final String reason;
 
         PageResponse(String body, boolean expired, String reason) {
+            this(body, expired, false, reason);
+        }
+
+        PageResponse(String body, boolean expired, boolean ipBlocked, String reason) {
             this.body = body;
             this.expired = expired;
+            this.ipBlocked = ipBlocked;
             this.reason = reason;
         }
     }
@@ -192,6 +200,9 @@ final class SdjtuDirectTimetable {
             if (resp.missingCookie) return new PageResponse(null, true, "no_cookie");
             if (resp.redirectBlocked) return new PageResponse(null, true, "redirect_login");
             if (resp.tooManyRedirects) return new PageResponse(null, true, "too_many_redirects");
+            if (resp.code == 403 && com.ecut.campus.data.PortalError.isIpBlocked(resp.body)) {
+                return new PageResponse(null, false, true, "http_403_ip_blocked");
+            }
             if (resp.code == 401 || resp.code == 403) {
                 return new PageResponse(null, true, "http_" + resp.code);
             }

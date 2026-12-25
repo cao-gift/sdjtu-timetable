@@ -104,13 +104,25 @@ public final class ToolboxWidget extends AppWidgetProvider {
                 v.setViewVisibility(R.id.wtb_row_mode, gridMode ? View.GONE : View.VISIBLE);
                 v.setViewVisibility(R.id.wtb_grid_mode, gridMode ? View.VISIBLE : View.GONE);
 
+                boolean urgentTodo = !CourseTodoStore.load(c).urgentCourseKeys(System.currentTimeMillis()).isEmpty();
+                boolean examSoon = false;
+                long nowMs = System.currentTimeMillis();
+                for (com.ecut.campus.data.ExamCountdown.Entry ex : ExamReminder.loadEntries(c)) {
+                    if (ex != null && ex.hasExactStart() && ex.startMillis > nowMs
+                            && ex.startMillis - nowMs <= 24L * 3600_000L) {
+                        examSoon = true;
+                        break;
+                    }
+                }
                 if (gridMode) {
                     List<WidgetToolbox.Action> actions = WidgetToolbox.resolve(tr.config.toolboxActions, 6);
                     for (int i = 0; i < GRID_BOX.length && i < actions.size(); i++) {
                         WidgetToolbox.Action a = actions.get(i);
+                        boolean highlight = (urgentTodo && WidgetToolbox.ACT_TODOS.equals(a.key))
+                                || (examSoon && WidgetToolbox.ACT_EXAMS.equals(a.key));
                         v.setTextViewText(GRID_GLYPH[i], a.glyph);
                         v.setTextViewText(GRID_TEXT[i], a.fullLabel);
-                        v.setTextColor(GRID_GLYPH[i], i == 0 ? tr.accent : tr.ink);
+                        v.setTextColor(GRID_GLYPH[i], highlight ? tr.accent : tr.ink);
                         v.setTextColor(GRID_TEXT[i], tr.ink);
                         v.setOnClickPendingIntent(GRID_BOX[i], actionIntent(c, a.key, 8300 + (id & 0x3F) * 10 + i));
                     }
@@ -118,9 +130,11 @@ public final class ToolboxWidget extends AppWidgetProvider {
                     List<WidgetToolbox.Action> actions = WidgetToolbox.resolve(tr.config.toolboxActions, 4);
                     for (int i = 0; i < ROW_BOX.length && i < actions.size(); i++) {
                         WidgetToolbox.Action a = actions.get(i);
+                        boolean highlight = (urgentTodo && WidgetToolbox.ACT_TODOS.equals(a.key))
+                                || (examSoon && WidgetToolbox.ACT_EXAMS.equals(a.key));
                         v.setTextViewText(ROW_GLYPH[i], a.glyph);
                         v.setTextViewText(ROW_TEXT[i], a.shortLabel);
-                        v.setTextColor(ROW_GLYPH[i], i == 0 ? tr.accent : tr.ink);
+                        v.setTextColor(ROW_GLYPH[i], highlight ? tr.accent : tr.ink);
                         v.setTextColor(ROW_TEXT[i], tr.sub);
                         v.setOnClickPendingIntent(ROW_BOX[i], actionIntent(c, a.key, 8300 + (id & 0x3F) * 10 + i));
                     }

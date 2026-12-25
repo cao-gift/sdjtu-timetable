@@ -83,13 +83,11 @@ public class WebShellActivity extends AppCompatActivity {
     /** 设置页「手动登录」：先弹框提示操作步骤与隐私说明，再打开统一门户。 */
     static void openManualPortal(Activity caller) {
         if (caller.isFinishing() || caller.isDestroyed()) return;
-        new androidx.appcompat.app.AlertDialog.Builder(caller)
-                .setTitle("登录提示")
-                .setMessage(MANUAL_PORTAL_PROMPT + "\n\n登录后数据仅保存在本机，继续即表示您已阅读并同意《隐私政策》。")
-                .setNeutralButton("隐私政策", (dialog, which) -> PrivacyConsent.showFullPolicy(caller))
-                .setNegativeButton("取消", null)
-                .setPositiveButton("前往登录", (dialog, which) -> openManualPortalDirect(caller))
-                .show();
+        GaugeDialog.info(caller, "PORTAL · 统一门户", "登录提示",
+                MANUAL_PORTAL_PROMPT + "\n\n登录后数据仅保存在本机，继续即表示您已阅读并同意《隐私政策》。",
+                "前往登录", () -> openManualPortalDirect(caller),
+                "取消",
+                "隐私政策", () -> PrivacyConsent.showFullPolicy(caller));
     }
 
     /** 直接打开统一门户进行手动登录/验证（禁用该页面自动填密，避免错误密码重复提交触发验证码）。 */
@@ -219,10 +217,40 @@ public class WebShellActivity extends AppCompatActivity {
         progress = findViewById(R.id.progress);
         webTitle = findViewById(R.id.web_title);
         toggleFitBtn = findViewById(R.id.btn_toggle_fit);
-        academicFeature = SdjtuAcademicPages.Feature.fromTarget(getIntent().getStringExtra(EXTRA_TARGET_KEY));
-        loginForStudySync = getIntent().getBooleanExtra(EXTRA_RETURN_AFTER_SDJTU_LOGIN, false);
-        locatingStudy = isAcademicLookup() && getIntent().getBooleanExtra(EXTRA_LOCATE_STUDY, false);
-        boolean manualAuth = getIntent().getBooleanExtra(EXTRA_MANUAL_AUTH, false);
+
+        View backBtn = findViewById(R.id.btn_web_back);
+        if (backBtn != null) {
+            backBtn.setOnClickListener(v -> finish());
+        }
+        View refreshBtn = findViewById(R.id.btn_web_refresh);
+        if (refreshBtn != null) {
+            refreshBtn.setOnClickListener(v -> {
+                if (webView != null) webView.reload();
+            });
+        }
+        View importBtn = findViewById(R.id.btn_import_page);
+        importBtn.setOnClickListener(v -> importThisPage());
+
+        configureWebView();
+        bindIntent(getIntent(), savedInstanceState == null);
+    }
+
+    private void bindIntent(Intent intent, boolean showPrompt) {
+        if (intent == null) return;
+        if (sdjtuPages != null) {
+            sdjtuPages.destroy();
+            sdjtuPages = null;
+        }
+        academicNotified = false;
+        ipBlockDialogShown = false;
+        retryCount = 0;
+
+        String key = intent.getStringExtra(EXTRA_TARGET_KEY);
+        academicFeature = SdjtuAcademicPages.Feature.fromTarget(key);
+        loginForStudySync = intent.getBooleanExtra(EXTRA_RETURN_AFTER_SDJTU_LOGIN, false);
+        locatingStudy = isAcademicLookup() && intent.getBooleanExtra(EXTRA_LOCATE_STUDY, false);
+        boolean manualAuth = intent.getBooleanExtra(EXTRA_MANUAL_AUTH, false);
+
         sdjtuPages = new SdjtuAcademicPages(webView, academicFeature, loginForStudySync, locatingStudy, manualAuth, new SdjtuAcademicPages.Listener() {
             @Override public void onAcademic() {
                 CookieManager.getInstance().flush();
@@ -256,61 +284,63 @@ public class WebShellActivity extends AppCompatActivity {
                 }
             }
         });
-        String key = getIntent().getStringExtra(EXTRA_TARGET_KEY);
+
         String title = loginForStudySync ? "山东交通学院统一门户"
                 : isAcademicLookup() ? academicFeature.title : SdjtuPortal.NAME;
-        webTitle.setText(title);
+        if (webTitle != null) webTitle.setText(title);
         targetUrl = initialUrl(key);
-        String hint = getIntent().getStringExtra(EXTRA_HINT);
+
+        String hint = intent.getStringExtra(EXTRA_HINT);
         View hintBox = findViewById(R.id.web_hint);
-        if (hint != null && !hint.isEmpty() && hintBox != null) {
-            ((android.widget.TextView) findViewById(R.id.web_hint_text)).setText(hint);
-            hintBox.setVisibility(View.VISIBLE);
-            hintBox.setTranslationY(dpPx(120));
-            hintBox.animate().translationY(0f).setStartDelay(400).setDuration(320)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start();
-            findViewById(R.id.web_hint_close).setOnClickListener(v ->
-                    hintBox.animate().translationY(hintBox.getHeight() + dpPx(32)).alpha(0f)
-                            .setStartDelay(0).setDuration(220)
-                            .withEndAction(() -> hintBox.setVisibility(View.GONE)).start());
+        if (hintBox != null) {
+            if (hint != null && !hint.isEmpty()) {
+                ((android.widget.TextView) findViewById(R.id.web_hint_text)).setText(hint);
+                hintBox.setAlpha(1f);
+                hintBox.setVisibility(View.VISIBLE);
+                hintBox.setTranslationY(dpPx(120));
+                hintBox.animate().translationY(0f).setStartDelay(400).setDuration(320)
+                        .setInterpolator(new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start();
+                findViewById(R.id.web_hint_close).setOnClickListener(v ->
+                        hintBox.animate().translationY(hintBox.getHeight() + dpPx(32)).alpha(0f)
+                                .setStartDelay(0).setDuration(220)
+                                .withEndAction(() -> hintBox.setVisibility(View.GONE)).start());
+            } else {
+                hintBox.setVisibility(View.GONE);
+            }
         }
 
-        View backBtn = findViewById(R.id.btn_web_back);
-        if (backBtn != null) {
-            backBtn.setOnClickListener(v -> finish());
-        }
-        View refreshBtn = findViewById(R.id.btn_web_refresh);
-        if (refreshBtn != null) {
-            refreshBtn.setOnClickListener(v -> {
-                if (webView != null) webView.reload();
-            });
-        }
         if (locatingStudy) {
+            toggleFitBtn.setVisibility(View.VISIBLE);
             toggleFitBtn.setText("读取此页");
             toggleFitBtn.setOnClickListener(v -> captureStudy());
         } else if (isAcademicLookup()) {
+            toggleFitBtn.setVisibility(View.VISIBLE);
             toggleFitBtn.setText(academicFeature == SdjtuAcademicPages.Feature.ROOMS ? "定位查询" : "定位方案");
             toggleFitBtn.setOnClickListener(v -> sdjtuPages.start(true));
         } else {
             toggleFitBtn.setVisibility(View.GONE);
+            toggleFitBtn.setOnClickListener(null);
         }
-        View importBtn = findViewById(R.id.btn_import_page);
-        importBtn.setVisibility(View.GONE);
-        importBtn.setOnClickListener(v -> importThisPage());
+        findViewById(R.id.btn_import_page).setVisibility(View.GONE);
 
-        configureWebView();
-        webView.loadUrl(targetUrl);
+        if (webView != null && targetUrl != null && !targetUrl.isEmpty()) {
+            webView.loadUrl(targetUrl);
+        }
 
-        if (savedInstanceState == null) {
-            String loginPrompt = getIntent().getStringExtra(EXTRA_LOGIN_PROMPT);
+        if (showPrompt) {
+            String loginPrompt = intent.getStringExtra(EXTRA_LOGIN_PROMPT);
             if (loginPrompt != null && !loginPrompt.isEmpty()) {
-                new androidx.appcompat.app.AlertDialog.Builder(this)
-                        .setTitle("登录提示")
-                        .setMessage(loginPrompt)
-                        .setPositiveButton("知道了", null)
-                        .show();
+                GaugeDialog.info(this, "PORTAL · 登录提示", "登录提示", loginPrompt, "知道了", null, null);
             }
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        setIntent(intent);
+        bindIntent(intent, true);
     }
 
     private void captureStudy() {
@@ -321,6 +351,11 @@ public class WebShellActivity extends AppCompatActivity {
             boolean hasEntry = SdjtuStudyRoute.remember(this, academicFeature, result.optString("entryPage"));
             if ("done".equals(result.optString("stage"))) {
                 if (SdjtuStudyStore.save(this, academicFeature, result.optJSONObject("data"), System.currentTimeMillis())) {
+                    if (academicFeature == SdjtuAcademicPages.Feature.EXAMS) {
+                        ExamReminder.reschedule(getApplicationContext());
+                        ClassWidget.updateAll(getApplicationContext());
+                        CalendarSyncManager.syncExamsIfEnabledAsync(getApplicationContext());
+                    }
                     setResult(RESULT_OK, new Intent().putExtra(EXTRA_STUDY_SAVED, true));
                     finish();
                 } else GaugeNotice.show(this, "本次结果未能保存，请重试。");
@@ -418,6 +453,15 @@ public class WebShellActivity extends AppCompatActivity {
                 if (request.isForMainFrame()) {
                     Log.w(TAG, "main frame error: " + error.getDescription());
                     retryOnce();
+                }
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler handler,
+                                           android.net.http.SslError error) {
+                handler.cancel();
+                if (!isFinishing() && !isDestroyed()) {
+                    GaugeNotice.showLong(WebShellActivity.this, "学校页面证书校验失败，已拦截不安全连接");
                 }
             }
         });
@@ -559,45 +603,43 @@ public class WebShellActivity extends AppCompatActivity {
                 ? "没从教务读到，导入后请在课表设置里选一下" : start);
         if (otherSemester) msg.append("\n\n这不是当前学期，会存到历史学期里，当前课表不变。");
         msg.append("\n\n导入会替换之前从教务导入的课程，你自己添加的课程会保留。");
-        androidx.appcompat.app.AlertDialog.Builder preview = new androidx.appcompat.app.AlertDialog.Builder(this);
-        if (offerLog) preview.setNeutralButton("反馈上游", (d, w) -> exportPageSample());
-        preview
-                .setTitle("导入这份课表？")
-                .setMessage(msg.toString())
-                .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> {
-                    boolean saved = otherSemester
-                            ? SemesterArchive.saveSemester(this, merged, false)
-                            : TimetableStore.save(this, merged);
-                    if (!saved) {
-                        GaugeNotice.showLong(this, "课表写入本地失败");
-                        return;
-                    }
-                    SemesterArchive.unifyColors(this);
-                    Prefs.setLastSyncTime(this, new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date()));
-                    Prefs.setTimetableSyncedAt(this, System.currentTimeMillis());
-                    Prefs.setPortalSession(this, true);
-                    Prefs.setSessionExpired(this, false);
-                    ClassWidget.updateAll(getApplicationContext());
-                    ClassReminder.reschedule(getApplicationContext());
-                    NextClassNotice.update(getApplicationContext());
-                    DiagLog.log(this, "import", "已导入 " + merged.courses.size() + " 门");
-                    GaugeNotice.show(this, "已导入 " + res.courseCount + " 门课");
-                })
-                .show();
+        Runnable doImport = () -> {
+            boolean saved = otherSemester
+                    ? SemesterArchive.saveSemester(this, merged, false)
+                    : TimetableStore.save(this, merged);
+            if (!saved) {
+                GaugeNotice.showLong(this, "课表写入本地失败");
+                return;
+            }
+            CampusSyncClient.invalidateInFlightSyncs();
+            SemesterArchive.unifyColors(this);
+            Prefs.setLastSyncTime(this, new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date()));
+            Prefs.setTimetableSyncedAt(this, System.currentTimeMillis());
+            Prefs.setPortalSession(this, true);
+            Prefs.setSessionExpired(this, false);
+            ClassWidget.updateAll(getApplicationContext());
+            ClassReminder.reschedule(getApplicationContext());
+            NextClassNotice.update(getApplicationContext());
+            if (!otherSemester) CalendarSyncManager.syncIfEnabledAsync(getApplicationContext());
+            DiagLog.log(this, "import", "已导入 " + merged.courses.size() + " 门");
+            GaugeNotice.show(this, "已导入 " + res.courseCount + " 门课");
+        };
+        if (offerLog) {
+            GaugeDialog.info(this, "IMPORT · 课表预览", "导入这份课表？", msg.toString(),
+                    "导入", doImport, "取消", "反馈上游", this::exportPageSample);
+        } else {
+            GaugeDialog.info(this, "IMPORT · 课表预览", "导入这份课表？", msg.toString(),
+                    "导入", doImport, "取消");
+        }
     }
 
     private void showUnsupported() {
-        if (isFinishing()) return;
+        if (isFinishing() || isDestroyed()) return;
         String msg = QiangzhiSource.EMPTY_HINT + "\n\n"
                 + "可点「反馈上游」向原项目维护者提交适配反馈：会附一份页面结构样本，"
                 + "只记网页用了哪些标签和字段名，不含姓名、学号等文字。";
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("没读到课表")
-                .setMessage(msg)
-                .setNegativeButton("关闭", null)
-                .setPositiveButton("反馈上游", (d, w) -> exportPageSample())
-                .show();
+        GaugeDialog.info(this, "IMPORT · 无法识别", "没读到课表", msg,
+                "反馈上游", this::exportPageSample, "关闭");
     }
 
     private void exportPageSample() {

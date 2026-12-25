@@ -322,7 +322,8 @@ public final class ClassReminder {
         if (!Notify.canNotifyChannel(c, CH)) return;
         long start = data.getLongExtra(EX_START, 0), end = data.getLongExtra(EX_END, 0);
         long now = System.currentTimeMillis();
-        if (start <= 0 || now > end) return;
+        // Doze 延迟超过开课后宽限窗口（3 分钟）时不再中途补发「快上课了」提醒
+        if (start <= 0 || now > end || now > start + LATE_GRACE_MS) return;
 
         List<String> incomingKeys = new ArrayList<>();
         String[] arr = data.getStringArrayExtra(EX_KEYS);

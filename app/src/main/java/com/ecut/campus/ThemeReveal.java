@@ -42,7 +42,9 @@ public final class ThemeReveal {
                 pendingX = root.getWidth() / 2f;
                 pendingY = root.getHeight() / 2f;
             }
+            Bitmap old = pending;
             pending = bmp;
+            if (old != null && old != bmp && !old.isRecycled()) old.recycle();
             pendingAt = android.os.SystemClock.uptimeMillis();
             restoreTab = tab;
             restorePage = page;
@@ -74,10 +76,22 @@ public final class ThemeReveal {
         anim.setInterpolator(new DecelerateInterpolator(1.6f));
         anim.addUpdateListener(v -> hole.setRadius((float) v.getAnimatedValue()));
         anim.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                decor.removeView(hole);
-                bmp.recycle();
+            private boolean cleaned;
+            private void cleanup() {
+                if (cleaned) return;
+                cleaned = true;
+                if (hole.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) hole.getParent()).removeView(hole);
+                }
+                if (!bmp.isRecycled()) bmp.recycle();
+            }
+            @Override public void onAnimationEnd(Animator animation) { cleanup(); }
+            @Override public void onAnimationCancel(Animator animation) { cleanup(); }
+        });
+        hole.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+            @Override public void onViewDetachedFromWindow(View v) {
+                anim.cancel();
             }
         });
         anim.start();

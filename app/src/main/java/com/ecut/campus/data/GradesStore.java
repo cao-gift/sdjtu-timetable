@@ -24,6 +24,7 @@ public final class GradesStore {
     private static final String FILE_NAME = "grades.json";
     private static final String TMP_NAME = "grades.json.tmp";
     private static final String BAK_NAME = "grades.json.bak";
+    private static final Object IO_LOCK = new Object();
 
     private GradesStore() {}
 
@@ -37,43 +38,51 @@ public final class GradesStore {
     }
 
     public static Grades load(Context ctx) {
-        File f = new File(ctx.getFilesDir(), FILE_NAME);
-        ArchiveQuarantine.recoverInterruptedReplace(f, GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
-        if (!f.exists()) return new Grades();
-        try {
-            String json = readAll(new FileInputStream(f));
-            return Grades.fromJson(json);
-        } catch (JSONException e) {
-            Log.e(TAG, "grades.json 损坏，返回空成绩", e);
-            return new Grades();
-        } catch (Exception e) {
-            Log.e(TAG, "读取成绩失败", e);
-            return new Grades();
+        synchronized (IO_LOCK) {
+            File f = new File(ctx.getFilesDir(), FILE_NAME);
+            ArchiveQuarantine.recoverInterruptedReplace(f, GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.exists()) return new Grades();
+            try {
+                String json = readAll(new FileInputStream(f));
+                return Grades.fromJson(json);
+            } catch (JSONException e) {
+                Log.e(TAG, "grades.json 损坏，返回空成绩", e);
+                return new Grades();
+            } catch (Exception e) {
+                Log.e(TAG, "读取成绩失败", e);
+                return new Grades();
+            }
         }
     }
 
     public static boolean save(Context ctx, Grades g) {
         if (ctx == null || g == null) return false;
-        File dst = new File(ctx.getFilesDir(), FILE_NAME);
-        try {
-            byte[] bytes = g.toJson().toString().getBytes(StandardCharsets.UTF_8);
-            return ArchiveQuarantine.replaceFileSafely(dst, bytes,
-                    GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
-        } catch (Exception e) {
-            Log.e(TAG, "保存成绩失败", e);
-            return false;
+        synchronized (IO_LOCK) {
+            File dst = new File(ctx.getFilesDir(), FILE_NAME);
+            try {
+                byte[] bytes = g.toJson().toString().getBytes(StandardCharsets.UTF_8);
+                return ArchiveQuarantine.replaceFileSafely(dst, bytes,
+                        GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            } catch (Exception e) {
+                Log.e(TAG, "保存成绩失败", e);
+                return false;
+            }
         }
     }
 
     public static boolean exists(Context ctx) {
-        return new File(ctx.getFilesDir(), FILE_NAME).exists();
+        synchronized (IO_LOCK) {
+            return new File(ctx.getFilesDir(), FILE_NAME).exists();
+        }
     }
 
     public static void clear(Context ctx) {
-        File dir = ctx.getFilesDir();
-        new File(dir, FILE_NAME).delete();
-        new File(dir, TMP_NAME).delete();
-        new File(dir, BAK_NAME).delete();
+        synchronized (IO_LOCK) {
+            File dir = ctx.getFilesDir();
+            new File(dir, FILE_NAME).delete();
+            new File(dir, TMP_NAME).delete();
+            new File(dir, BAK_NAME).delete();
+        }
     }
 
     /**
@@ -104,12 +113,10 @@ public final class GradesStore {
                 }
                 Map<String, Grades.CourseGrade> courseMap = new LinkedHashMap<>();
                 for (Grades.CourseGrade c : target.courses) {
-                    String key = (c.code != null && !c.code.isEmpty()) ? c.code : c.name;
-                    courseMap.put(key, c);
+                    courseMap.put(GradeDiff.key(target.id, c), c);
                 }
                 for (Grades.CourseGrade rc : rs.courses) {
-                    String key = (rc.code != null && !rc.code.isEmpty()) ? rc.code : rc.name;
-                    courseMap.put(key, rc);
+                    courseMap.put(GradeDiff.key(target.id, rc), rc);
                 }
                 target.courses.clear();
                 target.courses.addAll(courseMap.values());

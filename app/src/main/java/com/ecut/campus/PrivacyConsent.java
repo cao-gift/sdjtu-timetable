@@ -24,15 +24,36 @@ final class PrivacyConsent {
 
     static final String PRIVACY_URL = "https://lvlv.freeblock.cn/privacy.html";
 
-    private static boolean showingFirstLaunch;
+    private static java.lang.ref.WeakReference<AlertDialog> activeFirstLaunch;
+    private static java.lang.ref.WeakReference<Activity> activeHost;
 
     private PrivacyConsent() {}
 
+    static void dismissIfShowing(Activity activity) {
+        if (activeHost != null && activeHost.get() == activity && activeFirstLaunch != null) {
+            AlertDialog dlg = activeFirstLaunch.get();
+            if (dlg != null && dlg.isShowing()) {
+                try { dlg.dismiss(); } catch (Exception ignored) {}
+            }
+            activeFirstLaunch = null;
+            activeHost = null;
+        }
+    }
+
     static void showFirstLaunchIfNeeded(Activity activity, @Nullable Runnable onAccepted) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (Prefs.isPrivacyAccepted(activity) || showingFirstLaunch) return;
+        if (Prefs.isPrivacyAccepted(activity)) return;
+        if (activeFirstLaunch != null) {
+            AlertDialog prev = activeFirstLaunch.get();
+            Activity prevHost = activeHost == null ? null : activeHost.get();
+            if (prev != null && prev.isShowing() && prevHost == activity) return;
+            if (prev != null && prev.isShowing()) {
+                try { prev.dismiss(); } catch (Exception ignored) {}
+            }
+            activeFirstLaunch = null;
+            activeHost = null;
+        }
 
-        showingFirstLaunch = true;
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
         int hPad = Ui.dp(activity, 24);
@@ -56,17 +77,26 @@ final class PrivacyConsent {
                 .setView(sv)
                 .setCancelable(false)
                 .setNegativeButton("不同意并退出", (d, w) -> {
-                    showingFirstLaunch = false;
+                    activeFirstLaunch = null;
+                    activeHost = null;
                     activity.finishAffinity();
                 })
                 .setPositiveButton("同意并继续", (d, w) -> {
-                    showingFirstLaunch = false;
+                    activeFirstLaunch = null;
+                    activeHost = null;
                     Prefs.setPrivacyAccepted(activity, true);
                     if (onAccepted != null) onAccepted.run();
                 })
                 .create();
         dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnDismissListener(d -> showingFirstLaunch = false);
+        dialog.setOnDismissListener(d -> {
+            if (activeFirstLaunch != null && activeFirstLaunch.get() == dialog) {
+                activeFirstLaunch = null;
+                activeHost = null;
+            }
+        });
+        activeFirstLaunch = new java.lang.ref.WeakReference<>(dialog);
+        activeHost = new java.lang.ref.WeakReference<>(activity);
         dialog.show();
     }
 

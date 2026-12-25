@@ -57,6 +57,9 @@ public class InkEmptyView extends View {
         setMeasuredDimension(resolveSize(s, widthMeasureSpec), resolveSize(s, heightMeasureSpec));
     }
 
+    private final RectF boxRect = new RectF();
+    private DashPathEffect dashEffect;
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -68,7 +71,10 @@ public class InkEmptyView extends View {
         mute.setStrokeWidth(dp(1f));
         dash.setColor(G.MUTE);
         dash.setStrokeWidth(dp(1f));
-        dash.setPathEffect(new DashPathEffect(new float[]{dp(3), dp(3)}, 0));
+        if (dashEffect == null) {
+            dashEffect = new DashPathEffect(new float[]{dp(3), dp(3)}, 0);
+        }
+        dash.setPathEffect(dashEffect);
         accent.setColor(G.alarm());
 
         if (kind == KIND_EXAMS) {
@@ -87,14 +93,16 @@ public class InkEmptyView extends View {
         } else if (kind == KIND_ROOMS) {
             // 教室平面图草线 + 门弧 + 朱砂标记
             float hw = w * 0.35f, hh = h * 0.28f;
-            canvas.drawRoundRect(new RectF(cx - hw, cy - hh, cx + hw, cy + hh), dp(4), dp(4), ink);
+            boxRect.set(cx - hw, cy - hh, cx + hw, cy + hh);
+            canvas.drawRoundRect(boxRect, dp(4), dp(4), ink);
             canvas.drawLine(cx - hw * 0.15f, cy - hh, cx - hw * 0.15f, cy + hh * 0.2f, mute);
             canvas.drawLine(cx - hw, cy + hh * 0.1f, cx + hw * 0.25f, cy + hh * 0.1f, dash);
             canvas.drawCircle(cx + hw * 0.48f, cy - hh * 0.35f, dp(2.8f), accent);
         } else if (kind == KIND_PLAN) {
             // 书页刻度与目录线
             float hw = w * 0.30f, hh = h * 0.34f;
-            canvas.drawRoundRect(new RectF(cx - hw, cy - hh, cx + hw, cy + hh), dp(4), dp(4), ink);
+            boxRect.set(cx - hw, cy - hh, cx + hw, cy + hh);
+            canvas.drawRoundRect(boxRect, dp(4), dp(4), ink);
             canvas.drawLine(cx - hw + dp(7), cy - hh, cx - hw + dp(7), cy + hh, mute);
             canvas.drawLine(cx - hw + dp(13), cy - dp(8), cx + hw - dp(7), cy - dp(8), ink);
             canvas.drawLine(cx - hw + dp(13), cy, cx + hw - dp(11), cy, mute);
@@ -103,7 +111,8 @@ public class InkEmptyView extends View {
         } else {
             // 成绩刻度尺 + 空折线槽
             float hw = w * 0.36f, hh = h * 0.30f;
-            canvas.drawRoundRect(new RectF(cx - hw, cy - hh, cx + hw, cy + hh), dp(4), dp(4), ink);
+            boxRect.set(cx - hw, cy - hh, cx + hw, cy + hh);
+            canvas.drawRoundRect(boxRect, dp(4), dp(4), ink);
             for (int i = 0; i < 5; i++) {
                 float x = cx - hw + dp(8) + i * ((hw * 2 - dp(16)) / 4f);
                 canvas.drawLine(x, cy + hh, x, cy + hh - dp(i % 2 == 0 ? 6 : 3.5f), mute);

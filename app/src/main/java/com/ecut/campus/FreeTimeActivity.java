@@ -220,7 +220,8 @@ public class FreeTimeActivity extends AppCompatActivity {
     }
 
     private void shiftWeek(int delta) {
-        int next = Math.max(1, week + delta);
+        int maxWeek = Math.max(25, Prefs.totalWeeks(this));
+        int next = Math.max(1, Math.min(maxWeek, week + delta));
         if (next == week) return;
         week = next;
         render();
@@ -284,6 +285,7 @@ public class FreeTimeActivity extends AppCompatActivity {
         private final int[][] busy;
         private final int days, sections, people;
         private final Paint line = new Paint(), fill = new Paint(), bar = new Paint(), text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF cellRect = new RectF();
         private final float d;
         private final GestureDetector detector;
 
@@ -291,6 +293,13 @@ public class FreeTimeActivity extends AppCompatActivity {
              OnCellTap onCellTap, OnWeekSwipe onWeekSwipe) {
             super(c);
             this.busy = busy; this.days = days; this.sections = sections; this.people = people;
+            int freeCells = 0;
+            for (int x = 0; x < days; x++) {
+                for (int y = 0; y < sections; y++) {
+                    if (busy[x][y] == 0) freeCells++;
+                }
+            }
+            setContentDescription("共同空闲网格，" + people + " 人比对，本周共有 " + freeCells + " 个全员空闲节次");
             d = c.getResources().getDisplayMetrics().density;
             line.setColor(G.LINE);
             line.setStrokeWidth(Math.max(1f, d * 0.6f));
@@ -351,17 +360,17 @@ public class FreeTimeActivity extends AppCompatActivity {
                 c.drawText(String.format("%02d", y + 1), left / 2, top + ch * y + ch / 2 + 4 * d, text);
                 c.drawLine(left, top + ch * y, getWidth(), top + ch * y, line);
                 for (int x = 0; x < days; x++) {
-                    RectF r = new RectF(left + cw * x + 2 * d, top + ch * y + 2 * d,
+                    cellRect.set(left + cw * x + 2 * d, top + ch * y + 2 * d,
                             left + cw * (x + 1) - 2 * d, top + ch * (y + 1) - 2 * d);
                     int b = busy[x][y];
                     if (b == 0) {
-                        c.drawRoundRect(r, 3 * d, 3 * d, fill);
-                        c.drawRect(r.left, r.top, r.left + 2 * d, r.bottom, bar);
+                        c.drawRoundRect(cellRect, 3 * d, 3 * d, fill);
+                        c.drawRect(cellRect.left, cellRect.top, cellRect.left + 2 * d, cellRect.bottom, bar);
                         text.setColor(G.INK);
-                        c.drawText("空", r.centerX(), r.centerY() + 4 * d, text);
+                        c.drawText("空", cellRect.centerX(), cellRect.centerY() + 4 * d, text);
                     } else if (people > 2) {
                         text.setColor(G.MUTE);
-                        c.drawText(b + "/" + people, r.centerX(), r.centerY() + 4 * d, text);
+                        c.drawText(b + "/" + people, cellRect.centerX(), cellRect.centerY() + 4 * d, text);
                     }
                 }
             }

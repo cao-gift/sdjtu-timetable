@@ -11,11 +11,33 @@ import java.io.File;
 public final class ShareFiles {
     private ShareFiles() {}
 
-    /** getExternalFilesDir/export/&lt;name&gt;，目录不存在就建。 */
+    /** getExternalFilesDir/export/&lt;name&gt;（外部存储暂不可用时回退至私有 filesDir/export/），目录不存在就建。 */
     public static File exportFile(Context c, String name) {
-        File dir = new File(c.getExternalFilesDir(null), "export");
+        File base = c.getExternalFilesDir(null);
+        if (base == null) base = c.getFilesDir();
+        File dir = new File(base, "export");
         if (!dir.exists()) dir.mkdirs();
         return new File(dir, name);
+    }
+
+    /** 清理全部历史导出缓存（备份包、ICS、XLSX、诊断包等），供「清空本地数据」调用。 */
+    public static void clearExportDir(Context c) {
+        if (c == null) return;
+        File ext = c.getExternalFilesDir(null);
+        if (ext != null) deleteChildren(new File(ext, "export"));
+        deleteChildren(new File(c.getFilesDir(), "export"));
+    }
+
+    private static void deleteChildren(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f != null && f.isFile()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
     }
 
     /** 弹系统分享面板分享文件（含 ClipData 权限授予，兼容微信文件传输助手与 Android 10–15）。subject 可为 null。 */

@@ -77,6 +77,7 @@ public final class DayProgressWidget extends AppWidgetProvider {
                 }
                 v.setTextViewText(R.id.wp_ratio, ratio);
                 v.setProgressBar(R.id.wp_bar, 100, snap.dayPercent, false);
+                WidgetTheme.tintProgressBar(v, R.id.wp_bar, tr);
 
                 String detail = snap.detail;
                 if (!snap.dayEndTime.isEmpty() && snap.totalCount > 0) {

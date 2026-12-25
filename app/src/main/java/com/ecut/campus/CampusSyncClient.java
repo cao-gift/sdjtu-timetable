@@ -183,6 +183,15 @@ public final class CampusSyncClient {
         return client;
     }
 
+    /** 同步历史指定学期的延迟 WebView 入口：优先走直连 HTTP，仅在会话过期或解析回退时才创建 WebView。 */
+    public static CampusSyncClient startLazy(Context ctx, java.util.function.Supplier<WebView> webViewFactory,
+                                             Kind kind, String xnm, String xqm, Callback callback) {
+        CampusSyncClient client = new CampusSyncClient(ctx, null, webViewFactory, kind, xnm, xqm, false, callback);
+        DiagLog.log(ctx, "sync", "开始同步 " + kind.label + " (" + xnm + "/" + xqm + ") · " + SdjtuPortal.NAME);
+        client.load();
+        return client;
+    }
+
     /** 后台静默同步入口（如定时调课检查）：课表发生时间/地点变动时自动发通知并刷新小组件与提醒。 */
     public static CampusSyncClient startLazyBackground(Context ctx, java.util.function.Supplier<WebView> webViewFactory,
                                                        Kind kind, Callback callback) {
@@ -342,6 +351,9 @@ public final class CampusSyncClient {
                 case NO_PERMISSION:
                     fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步", false);
                     return;
+                case IP_BLOCKED:
+                    fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                    return;
                 case EXPIRED:
                     if (isSessionSuperseded()) {
                         finishSuperseded("忽略乱序迟到的登录失效响应 seq=" + requestSeq);
@@ -376,6 +388,9 @@ public final class CampusSyncClient {
                         case SUCCESS:
                             timing.mark("direct", android.os.SystemClock.elapsedRealtime());
                             handleDirectTimetable(outcome);
+                            return;
+                        case IP_BLOCKED:
+                            fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
                             return;
                         case EXPIRED:
                             if (isSessionSuperseded()) {
@@ -642,7 +657,10 @@ public final class CampusSyncClient {
         }
         String activeBase = sdjtu != null ? sdjtu.currentBase() : Prefs.sdjtuAcademicBase(appContext);
         SdjtuDirectGrades.fetchAsync(appContext, activeBase, directCancelled, outcome -> {
-            if (finished || (sdjtu != null && !sdjtu.current())) return;
+            if (isStale() || isSessionSuperseded()) {
+                finishSuperseded("忽略已过期的登录后直连成绩响应 seq=" + requestSeq);
+                return;
+            }
             dlog("GRADE_DIRECT(post): " + outcome.status + " " + outcome.detail);
             switch (outcome.status) {
                 case SUCCESS:
@@ -657,6 +675,9 @@ public final class CampusSyncClient {
                 case PARTIAL:
                     fail("成绩记录异常或超出上限，已保留上次完整成绩，请稍后重试", false);
                     return;
+                case IP_BLOCKED:
+                    fail(com.ecut.campus.data.PortalError.IP_BLOCKED_MESSAGE, false);
+                    return;
                 default:
                     handler.removeCallbacks(timeout);
                     handler.postDelayed(timeout, DATA_TIMEOUT_MS);
@@ -666,9 +687,16 @@ public final class CampusSyncClient {
     }
 
     private void extractGradesViaWebView() {
-        if (isStale() || webView == null) return;
+        if (isStale() || isSessionSuperseded()) {
+            finishSuperseded("忽略已过期的 WebView 成绩同步 seq=" + requestSeq);
+            return;
+        }
+        if (webView == null) return;
         webView.evaluateJavascript(QiangzhiGrades.extractionJs(), raw -> {
-            if (isStale()) { cancel(); return; }
+            if (isStale() || isSessionSuperseded()) {
+                finishSuperseded("忽略已过期的 WebView 成绩响应 seq=" + requestSeq);
+                return;
+            }
             String html = WebShellActivity.unwrapJsString(raw);
             if ("__NOPERM__".equals(html)) {
                 fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步");

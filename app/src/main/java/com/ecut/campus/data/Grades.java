@@ -205,7 +205,10 @@ public final class Grades {
                     passed++;
                     totalCredit += cr;
                 } else {
-                    failed++;
+                    DisplayStatus st = classifyStatus(c);
+                    if (st == DisplayStatus.FAILED || st == DisplayStatus.ABSENT) {
+                        failed++;
+                    }
                 }
                 if (c.gradePoint != null && cr > 0) {
                     gpWeightSum += c.gradePoint * cr;

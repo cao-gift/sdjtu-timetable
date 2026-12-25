@@ -379,8 +379,11 @@ final class SdjtuStudyPlanRenderer {
 
     /** 轻量 ViewHolder：复用培养方案课程卡片视图树，避免高年级 80+ 门课滚动时频繁 new View。 */
     private static final class CourseHolder {
-        final LinearLayout wrap, box, tagRow, rightBox;
+        final LinearLayout wrap, box, rightBox;
+        final com.ecut.campus.view.FlowLayout tagRow;
         final GradientDrawable boxBg;
+        final android.graphics.drawable.LayerDrawable boxLayer;
+        final int strokePx;
         final View hair;
         final TextView titleTv, metaTv, creditNumTv;
         final TextView[] badgePool = new TextView[4];
@@ -392,10 +395,12 @@ final class SdjtuStudyPlanRenderer {
 
             box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
+            strokePx = Math.max(1, dp2 / 2);
             boxBg = new GradientDrawable();
             boxBg.setColor(G.CARD);
-            boxBg.setStroke(Math.max(1, dp2 / 2), G.CARD_STROKE);
-            box.setBackground(boxBg);
+            boxBg.setStroke(strokePx, G.CARD_STROKE);
+            boxLayer = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{boxBg});
+            box.setBackground(boxLayer);
 
             hair = new View(a);
             hair.setBackgroundColor(G.LINE);
@@ -424,8 +429,7 @@ final class SdjtuStudyPlanRenderer {
             metaTv.setPadding(0, dp3, 0, 0);
             left.addView(metaTv);
 
-            tagRow = new LinearLayout(a);
-            tagRow.setOrientation(LinearLayout.HORIZONTAL);
+            tagRow = new com.ecut.campus.view.FlowLayout(a);
             tagRow.setPadding(0, dp6, 0, 0);
             for (int i = 0; i < badgePool.length; i++) {
                 TextView pill = new TextView(a);
@@ -435,13 +439,11 @@ final class SdjtuStudyPlanRenderer {
                 GradientDrawable pbg = new GradientDrawable();
                 pbg.setCornerRadius(dp4);
                 pill.setBackground(pbg);
-                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-                plp.setMarginEnd(dp6);
-                tagRow.addView(pill, plp);
+                tagRow.addView(pill, new ViewGroup.LayoutParams(-2, -2));
                 badgePool[i] = pill;
                 badgeBgs[i] = pbg;
             }
-            left.addView(tagRow);
+            left.addView(tagRow, new LinearLayout.LayoutParams(-1, -2));
 
             row.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -482,8 +484,10 @@ final class SdjtuStudyPlanRenderer {
         float topR = item.firstInCard ? rad : 0f;
         float botR = item.lastInCard ? rad : 0f;
         h.boxBg.setColor(G.CARD);
-        h.boxBg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
+        h.boxBg.setStroke(h.strokePx, G.CARD_STROKE);
         h.boxBg.setCornerRadii(new float[]{topR, topR, topR, topR, botR, botR, botR, botR});
+        h.boxLayer.setLayerInset(0, 0, item.firstInCard ? 0 : -h.strokePx, 0, item.lastInCard ? 0 : -h.strokePx);
+        h.box.setBackground(h.boxLayer);
         h.hair.setVisibility(item.firstInCard ? View.GONE : View.VISIBLE);
 
         h.titleTv.setText(c.name);

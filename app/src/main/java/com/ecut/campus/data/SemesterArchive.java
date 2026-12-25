@@ -44,6 +44,15 @@ public final class SemesterArchive {
     private static final String QUARANTINE_REL_DIR = "diag/archive_quarantine";
     private static final String KEY_ACTIVE = "activeSemesterId";
     private static final String SDJTU_START_CHECKED = "sdjtuFall2026StartChecked";
+    /** 课表归档主源与只读镜像共用读写互斥锁，杜绝并发读写/自愈竞态。 */
+    static final Object IO_LOCK = new Object();
+
+    /** 供全量备份/恢复在同一个归档互斥锁下安全读写主源与镜像，避免与后台同步或小组件并发竞态。 */
+    public static <T> T withArchiveLock(java.util.concurrent.Callable<T> action) throws Exception {
+        synchronized (IO_LOCK) {
+            return action.call();
+        }
+    }
 
     private SemesterArchive() {}
 
@@ -95,6 +104,7 @@ public final class SemesterArchive {
     // ---------- 读取 ----------
 
     public static List<Entry> listSemesters(Context ctx) {
+        synchronized (IO_LOCK) {
         List<Entry> out = new ArrayList<>();
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
@@ -116,6 +126,7 @@ public final class SemesterArchive {
         }
         sortEntries(out);
         return out;
+        }
     }
 
     /**
@@ -140,6 +151,7 @@ public final class SemesterArchive {
     /** 持久化用户拖动后的学期顺序（按传入顺序写 sortOrder，其余字段不动）。 */
     public static void reorderSave(Context ctx, List<String> orderedIds) {
         if (orderedIds == null || orderedIds.isEmpty()) return;
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) return;
@@ -159,24 +171,61 @@ public final class SemesterArchive {
             }
         }
         writeRoot(ctx, root);
+        }
+    }
+
+    /** 单次加锁读取当前激活学期（仅在归档尚未建立时才迁移旧镜像），替代原先 4 次重复读盘。 */
+    static Timetable loadActive(Context ctx) {
+        synchronized (IO_LOCK) {
+            File archiveFile = new File(ctx.getFilesDir(), FILE_NAME);
+            File archiveBak = new File(ctx.getFilesDir(), BAK_NAME);
+            if (!archiveFile.exists() && !archiveBak.exists()) {
+                Timetable mirror = TimetableStore.readActiveMirror(ctx);
+                if (mirror != null) {
+                    importLegacyMirror(ctx, mirror);
+                }
+            }
+            JSONObject root = readRoot(ctx);
+            String activeId = root.optString(KEY_ACTIVE, "");
+            if (!activeId.isEmpty()) {
+                JSONArray arr = root.optJSONArray("timetables");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        JSONObject sem = o.optJSONObject("semester");
+                        if (sem == null || !activeId.equals(sem.optString("id", ""))) continue;
+                        Timetable t = parseEntryOrQuarantine(ctx, "loadActive", i, o, null);
+                        if (t != null) return t;
+                    }
+                }
+            }
+            return null;
+        }
     }
 
     public static Timetable loadSemester(Context ctx, String semesterId) {
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
+                JSONObject sem = o.optJSONObject("semester");
+                if (sem != null && semesterId != null && !semesterId.equals(sem.optString("id", ""))) continue;
                 Timetable t = parseEntryOrQuarantine(ctx, "loadSemester", i, o, null);
                 if (t != null && t.semester.id.equals(semesterId)) return t;
             }
         }
         return null;
+        }
     }
 
     public static String activeSemesterId(Context ctx) {
-        return readRoot(ctx).optString(KEY_ACTIVE, "");
+        synchronized (IO_LOCK) {
+            return readRoot(ctx).optString(KEY_ACTIVE, "");
+        }
     }
 
     public static boolean contains(Context ctx, String semesterId) {
@@ -185,6 +234,7 @@ public final class SemesterArchive {
 
     /** 只读检查归档与旧镜像里的教务课程来源，不触发任何写盘或迁移。 */
     public static int inspectJwglxtOrigin(Context ctx) {
+        synchronized (IO_LOCK) {
         int flags = SemesterMetaPolicy.ORIGIN_NONE;
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
@@ -199,6 +249,7 @@ public final class SemesterArchive {
         Timetable mirror = TimetableStore.readActiveMirror(ctx);
         if (mirror != null) flags |= SemesterMetaPolicy.inspectJwglxtOrigin(mirror);
         return flags;
+        }
     }
 
     // ---------- 写入 ----------
@@ -213,6 +264,7 @@ public final class SemesterArchive {
             Log.w(TAG, "semester.id 为空，跳过归档");
             return false;
         }
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) arr = new JSONArray();
@@ -274,6 +326,7 @@ public final class SemesterArchive {
             syncActiveMirrors(ctx, t);
         }
         return true;
+        }
     }
 
     /**
@@ -286,41 +339,48 @@ public final class SemesterArchive {
             Log.w(TAG, "semester.id 为空，跳过归档");
             return false;
         }
-        JSONObject root = readRoot(ctx);
-        JSONArray arr = root.optJSONArray("timetables");
-        String activeId = root.optString(KEY_ACTIVE, "");
-        boolean hasValidActive = arr != null && contains(arr, activeId);
-        if (!hasValidActive) return saveSemester(ctx, t, true);
-        if (activeId.equals(t.semester.id)) return saveSemester(ctx, t, true);
-        Log.w(TAG, "保存对象不是当前学期，拒绝覆盖当前镜像");
-        return false;
+        synchronized (IO_LOCK) {
+            JSONObject root = readRoot(ctx);
+            JSONArray arr = root.optJSONArray("timetables");
+            String activeId = root.optString(KEY_ACTIVE, "");
+            boolean hasValidActive = arr != null && contains(arr, activeId);
+            if (!hasValidActive) return saveSemester(ctx, t, true);
+            if (activeId.equals(t.semester.id)) return saveSemester(ctx, t, true);
+            Log.w(TAG, "保存对象不是当前学期，拒绝覆盖当前镜像");
+            return false;
+        }
     }
 
     public static void setActiveSemester(Context ctx, String semesterId) {
-        JSONObject root = readRoot(ctx);
-        try {
-            root.put(KEY_ACTIVE, semesterId == null ? "" : semesterId);
-        } catch (JSONException e) {
-            recordMutationError(ctx, "setActiveSemester", e);
-            return;
+        synchronized (IO_LOCK) {
+            JSONObject root = readRoot(ctx);
+            try {
+                root.put(KEY_ACTIVE, semesterId == null ? "" : semesterId);
+            } catch (JSONException e) {
+                recordMutationError(ctx, "setActiveSemester", e);
+                return;
+            }
+            writeRoot(ctx, root);
         }
-        writeRoot(ctx, root);
     }
 
     /** 新建一个空的自定义学期并设为当前。 */
     public static Timetable createCustomSemester(Context ctx, String name) {
-        Timetable t = new Timetable();
-        t.semester.id = "custom_" + System.currentTimeMillis();
-        t.semester.name = (name == null || name.trim().isEmpty())
-                ? "自定义学期" : name.trim();
-        t.semester.startDate = todayDate();
-        t.semester.totalWeeks = SemesterMetaPolicy.DEFAULT_WEEKS;
-        t.semester.startDateTouched = true;
-        saveSemester(ctx, t, true);
-        return t;
+        synchronized (IO_LOCK) {
+            Timetable t = new Timetable();
+            t.semester.id = "custom_" + System.currentTimeMillis();
+            t.semester.name = (name == null || name.trim().isEmpty())
+                    ? "自定义学期" : name.trim();
+            t.semester.startDate = todayDate();
+            t.semester.totalWeeks = SemesterMetaPolicy.DEFAULT_WEEKS;
+            t.semester.startDateTouched = true;
+            saveSemester(ctx, t, true);
+            return t;
+        }
     }
 
     public static boolean deleteSemester(Context ctx, String semesterId) {
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) return false;
@@ -338,10 +398,11 @@ public final class SemesterArchive {
             out.put(o);
         }
         if (!removed) return false;
+        boolean activeChanged = semesterId != null && semesterId.equals(root.optString(KEY_ACTIVE, ""));
+        String fallback = "";
         try {
             root.put("timetables", out);
-            if (semesterId != null && semesterId.equals(root.optString(KEY_ACTIVE, ""))) {
-                String fallback = "";
+            if (activeChanged) {
                 if (out.length() > 0) {
                     JSONObject first = out.optJSONObject(0);
                     if (first != null) {
@@ -355,7 +416,24 @@ public final class SemesterArchive {
             Log.e(TAG, "删除学期序列化失败", e);
             return false;
         }
-        return writeRoot(ctx, root);
+        if (!writeRoot(ctx, root)) return false;
+        // 同步清理或刷新只读镜像，防止删除最后一学期后陈旧 timetable.json 在下次加载时把已删课表“复活”。
+        if (out.length() == 0) {
+            clearActiveMirrors(ctx);
+        } else if (activeChanged && !fallback.isEmpty()) {
+            syncActiveMirror(ctx, fallback);
+        }
+        return true;
+        }
+    }
+
+    /** 清空只读镜像与学期元数据缓存（用于归档为空或恢复空归档时）。 */
+    public static void clearActiveMirrors(Context ctx) {
+        synchronized (IO_LOCK) {
+            TimetableStore.clearMirrorOnly(ctx);
+            Prefs.setSemesterStartDate(ctx, "");
+            Prefs.setCurrentWeek(ctx, 1);
+        }
     }
 
     /**
@@ -364,16 +442,18 @@ public final class SemesterArchive {
      */
     public static boolean updateActiveSemesterMeta(
             Context ctx, String startDate, int totalWeeks) {
-        String activeId = activeSemesterId(ctx);
-        if (activeId == null || activeId.isEmpty()) return false;
-        Timetable t = loadSemester(ctx, activeId);
-        if (t == null) return false;
-        String normalized = WeekMath.normalizeToMonday(startDate);
-        if (normalized.isEmpty()) return false;
-        t.semester.startDate = normalized;
-        t.semester.totalWeeks = SemesterMetaPolicy.clampWeeks(totalWeeks);
-        t.semester.startDateTouched = true;
-        return saveSemester(ctx, t, true);
+        synchronized (IO_LOCK) {
+            String activeId = activeSemesterId(ctx);
+            if (activeId == null || activeId.isEmpty()) return false;
+            Timetable t = loadSemester(ctx, activeId);
+            if (t == null) return false;
+            String normalized = WeekMath.normalizeToMonday(startDate);
+            if (normalized.isEmpty()) return false;
+            t.semester.startDate = normalized;
+            t.semester.totalWeeks = SemesterMetaPolicy.clampWeeks(totalWeeks);
+            t.semester.startDateTouched = true;
+            return saveSemester(ctx, t, true);
+        }
     }
 
     /**
@@ -381,21 +461,23 @@ public final class SemesterArchive {
      * 返回最终镜像是否与主源一致。
      */
     public static boolean ensureActiveMirror(Context ctx) {
-        String activeId = activeSemesterId(ctx);
-        if (activeId == null || activeId.isEmpty()) return false;
-        Timetable t = loadSemester(ctx, activeId);
-        if (t == null) return false;
-        syncActiveMirrors(ctx, t);
-        Timetable mirror = TimetableStore.readActiveMirror(ctx);
-        if (mirror == null || !activeId.equals(mirror.semester.id)) return false;
-        String expectedStart = SemesterMetaPolicy.resolveStartDate(t.semester.startDate);
-        int expectedWeeks = SemesterMetaPolicy.resolveTotalWeeks(t.semester.totalWeeks);
-        return expectedStart.equals(SemesterMetaPolicy.resolveStartDate(
-                        mirror.semester.startDate))
-                && expectedWeeks == SemesterMetaPolicy.resolveTotalWeeks(
-                        mirror.semester.totalWeeks)
-                && expectedStart.equals(Prefs.semesterStartDate(ctx))
-                && expectedWeeks == Prefs.storedTotalWeeks(ctx);
+        synchronized (IO_LOCK) {
+            String activeId = activeSemesterId(ctx);
+            if (activeId == null || activeId.isEmpty()) return false;
+            Timetable t = loadSemester(ctx, activeId);
+            if (t == null) return false;
+            syncActiveMirrors(ctx, t);
+            Timetable mirror = TimetableStore.readActiveMirror(ctx);
+            if (mirror == null || !activeId.equals(mirror.semester.id)) return false;
+            String expectedStart = SemesterMetaPolicy.resolveStartDate(t.semester.startDate);
+            int expectedWeeks = SemesterMetaPolicy.resolveTotalWeeks(t.semester.totalWeeks);
+            return expectedStart.equals(SemesterMetaPolicy.resolveStartDate(
+                            mirror.semester.startDate))
+                    && expectedWeeks == SemesterMetaPolicy.resolveTotalWeeks(
+                            mirror.semester.totalWeeks)
+                    && expectedStart.equals(Prefs.semesterStartDate(ctx))
+                    && expectedWeeks == Prefs.storedTotalWeeks(ctx);
+        }
     }
 
     /**
@@ -403,6 +485,7 @@ public final class SemesterArchive {
      * 让各学期回到「未设置 → 显示第 1 周」的状态，等用户按需设置。
      */
     public static void clearUnsetStartDates(Context ctx) {
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) return;
@@ -428,11 +511,13 @@ public final class SemesterArchive {
             }
         }
         if (changed) writeRoot(ctx, root);
+        }
     }
 
     /** 修复旧交院课表中跨校写入的第一周；标记与日期同一次写入，允许用户以后再改。 */
     public static boolean migrateSdjtuStartDate(Context ctx) {
         if (Prefs.preserveLegacySemesterDates(ctx)) return true;
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         if (root.optBoolean(SDJTU_START_CHECKED, false)) return true;
         JSONArray entries = root.optJSONArray("timetables");
@@ -469,6 +554,7 @@ public final class SemesterArchive {
             }
         }
         return true;
+        }
     }
 
     /**
@@ -476,29 +562,35 @@ public final class SemesterArchive {
      * 此方法只读主源、只写镜像，绝不反向写归档。
      */
     public static void reconcileActiveMeta(Context ctx) {
-        String activeId = activeSemesterId(ctx);
-        if (activeId == null || activeId.isEmpty()) return;
-        Timetable t = loadSemester(ctx, activeId);
-        if (t == null) return;
-        Prefs.setCurrentWeek(ctx, t.semester.startDate == null || t.semester.startDate.isEmpty()
-                ? 1 : WeekMath.currentWeek(t.semester.startDate,
-                        WeekMath.openWeekSpan(t.semester.startDate)));
-        syncActiveMirrors(ctx, t);
+        synchronized (IO_LOCK) {
+            String activeId = activeSemesterId(ctx);
+            if (activeId == null || activeId.isEmpty()) return;
+            Timetable t = loadSemester(ctx, activeId);
+            if (t == null) return;
+            Prefs.setCurrentWeek(ctx, t.semester.startDate == null || t.semester.startDate.isEmpty()
+                    ? 1 : WeekMath.currentWeek(t.semester.startDate,
+                            WeekMath.openWeekSpan(t.semester.startDate)));
+            syncActiveMirrors(ctx, t);
+        }
     }
 
     public static void clear(Context ctx) {
-        new File(ctx.getFilesDir(), FILE_NAME).delete();
-        new File(ctx.getFilesDir(), TMP_NAME).delete();
-        new File(ctx.getFilesDir(), BAK_NAME).delete();
-        ArchiveQuarantine.clearQuarantineDir(quarantineDir(ctx));
+        synchronized (IO_LOCK) {
+            new File(ctx.getFilesDir(), FILE_NAME).delete();
+            new File(ctx.getFilesDir(), TMP_NAME).delete();
+            new File(ctx.getFilesDir(), BAK_NAME).delete();
+            ArchiveQuarantine.clearQuarantineDir(quarantineDir(ctx));
+        }
     }
 
     // ---------- timetable.json 镜像同步 ----------
 
     /** 活动学期发生变化时，把归档中该学期写回 timetable.json 与 Prefs 镜像。 */
     public static void syncActiveMirror(Context ctx, String semesterId) {
-        Timetable t = loadSemester(ctx, semesterId);
-        if (t != null) syncActiveMirrors(ctx, t);
+        synchronized (IO_LOCK) {
+            Timetable t = loadSemester(ctx, semesterId);
+            if (t != null) syncActiveMirrors(ctx, t);
+        }
     }
 
     /** 主源 → 只读镜像。除这里和 TimetableStore 内部外，不应有其他写入路径。 */
@@ -519,6 +611,7 @@ public final class SemesterArchive {
     public static void importLegacyMirror(Context ctx, Timetable mirror) {
         if (mirror == null || mirror.semester == null
                 || mirror.semester.id == null || mirror.semester.id.isEmpty()) return;
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) arr = new JSONArray();
@@ -573,6 +666,7 @@ public final class SemesterArchive {
             changed = true;
         }
         if (changed) saveSemester(ctx, existing, false);
+        }
     }
 
     /**
@@ -580,6 +674,7 @@ public final class SemesterArchive {
      */
     public static void propagateColors(Context ctx, Map<String, Integer> knownColors) {
         if (knownColors == null || knownColors.isEmpty()) return;
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) return;
@@ -613,6 +708,7 @@ public final class SemesterArchive {
             String activeId = root.optString(KEY_ACTIVE, "");
             if (!activeId.isEmpty()) syncActiveMirror(ctx, activeId);
         }
+        }
     }
 
     /**
@@ -620,6 +716,7 @@ public final class SemesterArchive {
      * 手动课程（custom/import）不参与自动分配。
      */
     public static void unifyColors(Context ctx) {
+        synchronized (IO_LOCK) {
         JSONObject root = readRoot(ctx);
         JSONArray arr = root.optJSONArray("timetables");
         if (arr == null) return;
@@ -673,6 +770,7 @@ public final class SemesterArchive {
             // 当前学期镜像也要刷新
             activeId = root.optString(KEY_ACTIVE, "");
             if (!activeId.isEmpty()) syncActiveMirror(ctx, activeId);
+        }
         }
     }
 

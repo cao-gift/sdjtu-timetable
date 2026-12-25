@@ -308,6 +308,13 @@ final class SdjtuDirectStudy {
                 String earlyTerm = bEarly.data.optString("term");
                 if (!finalTerm.isEmpty() && !finalTerm.equals(earlyTerm)) {
                     bEarly = fetchExamBranch(ctx, earlyCands, referer, true, finalTerm, cancelled);
+                    if (cancelled.get()) return new Outcome(Status.FALLBACK, null, "", "cancelled");
+                    if (bEarly.ipBlocked) {
+                        return new Outcome(Status.IP_BLOCKED, null, PortalError.IP_BLOCKED_MESSAGE, "early_retry_403");
+                    }
+                    if (bEarly.expired) {
+                        return new Outcome(Status.EXPIRED, null, "", "early_retry_expired");
+                    }
                 }
             }
             if (bFinal.data == null || bEarly.data == null) {

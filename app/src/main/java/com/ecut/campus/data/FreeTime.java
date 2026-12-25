@@ -26,9 +26,7 @@ public final class FreeTime {
         }
         String monday = Dates.dateOf(myStart, myWeek, 1);
         if (!Dates.valid(monday) || !Dates.valid(theirStart)) return myWeek;
-        long diffDays = Dates.epochDay(monday) - Dates.epochDay(theirStart);
-        if (diffDays < 0) return 0; // 尚未开学
-        return (int) (diffDays / 7) + 1;
+        return Math.max(0, Dates.weekOf(theirStart, monday));
     }
 
     /** 计算某个时段的真实分钟区间 [startMin, endMin]：自定义时间优先于节次号。 */

@@ -320,7 +320,10 @@ final class SdjtuStudySync {
         }
 
         private void navigationFailed(WebResourceRequest request, String message, boolean login) {
-            if (finished || !request.getUrl().toString().equals(web.getUrl())) return;
+            if (finished) return;
+            String curUrl = web == null ? null : web.getUrl();
+            if (curUrl != null && !curUrl.isEmpty() && !"about:blank".equals(curUrl)
+                    && !request.getUrl().toString().equals(curUrl)) return;
             if (entry != Entry.PORTAL && !submitted) {
                 if (login) loadEntry(Entry.PORTAL, SdjtuPortal.LOGIN);
                 else useNextEntry();

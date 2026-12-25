@@ -18,6 +18,11 @@ import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 
+import androidx.annotation.NonNull;
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+
 import com.ecut.campus.G;
 
 /**
@@ -61,6 +66,37 @@ public class WeekDialView extends View {
         ruler.setStyle(Paint.Style.STROKE);
         ruler.setStrokeCap(Paint.Cap.ROUND);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        setFocusable(true);
+        ViewCompat.setAccessibilityDelegate(this, new AccessibilityDelegateCompat() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(@NonNull View host,
+                                                          @NonNull AccessibilityNodeInfoCompat info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName("android.widget.SeekBar");
+                info.setContentDescription("周次滚轮，当前第 " + week + " 周，共 " + totalWeeks + " 周"
+                        + (week == actualWeek ? "，本周" : ""));
+                info.setRangeInfo(AccessibilityNodeInfoCompat.RangeInfoCompat.obtain(
+                        AccessibilityNodeInfoCompat.RangeInfoCompat.RANGE_TYPE_INT, 1, totalWeeks, week));
+                info.setScrollable(totalWeeks > 1);
+                if (week < totalWeeks) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD);
+                if (week > 1) info.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD);
+            }
+
+            @Override
+            public boolean performAccessibilityAction(@NonNull View host, int action, android.os.Bundle args) {
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD && week < totalWeeks) {
+                    setWeek(week + 1);
+                    announceForAccessibility("第 " + week + " 周");
+                    return true;
+                }
+                if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD && week > 1) {
+                    setWeek(week - 1);
+                    announceForAccessibility("第 " + week + " 周");
+                    return true;
+                }
+                return super.performAccessibilityAction(host, action, args);
+            }
+        });
     }
 
     @Override
@@ -172,7 +208,7 @@ public class WeekDialView extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-                if (fling != null) { fling.cancel(); fling = null; }
+                cancelFlingSilently();
                 dragging = true;
                 dragMoved = false;
                 downY = lastY = event.getY();
@@ -245,8 +281,16 @@ public class WeekDialView extends View {
         }
     }
 
+    private void cancelFlingSilently() {
+        if (fling != null) {
+            fling.removeAllListeners();
+            fling.cancel();
+            fling = null;
+        }
+    }
+
     private void animateTo(float target, boolean bounce) {
-        if (fling != null) fling.cancel();
+        cancelFlingSilently();
         if (!ValueAnimator.areAnimatorsEnabled()) {
             scrollPos = target;
             updateWeek(false);
@@ -265,13 +309,26 @@ public class WeekDialView extends View {
             invalidate();
         });
         fling.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean canceled;
+            @Override public void onAnimationCancel(android.animation.Animator a) { canceled = true; }
             @Override public void onAnimationEnd(android.animation.Animator a) {
                 fling = null;
+                if (canceled) return;
                 scrollPos = target;
                 updateWeek(false);
                 invalidate();
             }
         });
         fling.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelFlingSilently();
+        if (velocityTracker != null) {
+            velocityTracker.recycle();
+            velocityTracker = null;
+        }
+        super.onDetachedFromWindow();
     }
 }

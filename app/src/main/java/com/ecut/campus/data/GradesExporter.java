@@ -135,6 +135,12 @@ public final class GradesExporter {
             XlsxWriter.Cell gpCell = c.gradePoint != null
                     ? XlsxWriter.Cell.number(c.gradePoint, XlsxWriter.STYLE_NUM_2)
                     : XlsxWriter.Cell.text("", XlsxWriter.STYLE_CELL);
+            Grades.DisplayStatus st = Grades.classifyStatus(c);
+            String stLabel = Grades.statusLabel(c);
+            int stStyle = (st == Grades.DisplayStatus.PASSED || st == Grades.DisplayStatus.EXEMPT)
+                    ? XlsxWriter.STYLE_STATUS_OK
+                    : ((st == Grades.DisplayStatus.FAILED || st == Grades.DisplayStatus.ABSENT)
+                    ? XlsxWriter.STYLE_STATUS_FAIL : XlsxWriter.STYLE_CELL);
             sheet.addRow(20.0, false,
                     XlsxWriter.Cell.text(tc.semesterId, XlsxWriter.STYLE_CELL),
                     XlsxWriter.Cell.text(safe(c.code), XlsxWriter.STYLE_CELL),
@@ -144,8 +150,7 @@ public final class GradesExporter {
                     scoreCell,
                     gpCell,
                     XlsxWriter.Cell.text(safe(c.examType), XlsxWriter.STYLE_CELL),
-                    XlsxWriter.Cell.text(c.isPassed ? "通过" : "未通过",
-                            c.isPassed ? XlsxWriter.STYLE_STATUS_OK : XlsxWriter.STYLE_STATUS_FAIL));
+                    XlsxWriter.Cell.text(stLabel, stStyle));
         }
         return wb.toBytes();
     }
@@ -195,7 +200,7 @@ public final class GradesExporter {
                     safe(c.score),
                     c.gradePoint != null ? fmt2(c.gradePoint) : "",
                     safe(c.examType),
-                    c.isPassed ? "通过" : "未通过");
+                    Grades.statusLabel(c));
         }
         return sb.toString();
     }
@@ -269,7 +274,10 @@ public final class GradesExporter {
                 .append("  |  绩点 ").append(gp)
                 .append("  |  ").append(fmtCredit(c.credit)).append(" 学分");
         if (!nature.isEmpty()) sb.append("  |  ").append(nature);
-        if (!c.isPassed) sb.append("  |  未通过");
+        Grades.DisplayStatus st = Grades.classifyStatus(c);
+        if (st != Grades.DisplayStatus.PASSED && st != Grades.DisplayStatus.EXEMPT) {
+            sb.append("  |  ").append(Grades.statusLabel(c));
+        }
         if (semTag != null && !semTag.isEmpty()) sb.append("  [").append(semTag).append(']');
         sb.append('\n');
     }
@@ -306,7 +314,10 @@ public final class GradesExporter {
                 if (c == null) continue;
                 rows.add(new TaggedCourse(s.id, c));
                 if (c.isPassed) passed++;
-                else failed++;
+                else {
+                    Grades.DisplayStatus st = Grades.classifyStatus(c);
+                    if (st == Grades.DisplayStatus.FAILED || st == Grades.DisplayStatus.ABSENT) failed++;
+                }
             }
         }
         if (rows.isEmpty()) return null;
@@ -356,6 +367,13 @@ public final class GradesExporter {
 
     private static String csvCell(String raw) {
         String s = raw == null ? "" : raw;
+        // 防止 Excel/WPS 将以 =/+/-/@/Tab/CR 开头的字段（含真实待出分占位符 "-" / "--"）误解析为公式
+        if (!s.isEmpty()) {
+            char first = s.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                s = "'" + s;
+            }
+        }
         if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
             return "\"" + s.replace("\"", "\"\"") + "\"";
         }
