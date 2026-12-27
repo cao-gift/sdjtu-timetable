@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wc_bg"
@@ -28,9 +28,9 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="NEXT · 下一节"
+            android:text="@string/label_wc_badge"
             android:textColor="@color/w_accent"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <FrameLayout
@@ -59,7 +59,7 @@
                 android:fontFamily="monospace"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="--:--"
+                android:text="@string/label_wc_readout"
                 android:textColor="@color/w_ink"
                 android:textSize="28sp"
                 android:textStyle="bold" />
@@ -82,7 +82,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="2"
-            android:text="驴驴课表"
+            android:text="@string/label_wc_title"
             android:textColor="@color/w_ink"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -95,7 +95,7 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="点击查看今日课程"
+            android:text="@string/label_wc_detail"
             android:textColor="@color/w_sub"
             android:textSize="11sp" />
     </LinearLayout>

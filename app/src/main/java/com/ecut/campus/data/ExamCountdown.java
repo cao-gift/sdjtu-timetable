@@ -51,10 +51,35 @@ public final class ExamCountdown {
         /** 是否有确切的起止时刻区间（排除无时刻或仅知开始时刻的估算）。 */
         public boolean hasClock() { return hasDate() && startMin >= 0 && endMin > startMin && !endEstimated; }
 
+        /** 只以明确的考试时间替代课程。日期由调用方按课表或调课后的实际日期核对。 */
+        public boolean replaces(String courseCode, String courseName, int start, int end) {
+            if (!hasClock() || end <= start || startMin >= end || endMin <= start) return false;
+            String c = courseCode == null ? "" : courseCode.trim();
+            if (!c.isEmpty() && !code.trim().isEmpty()) return c.equalsIgnoreCase(code.trim());
+            String normalized = CourseTodo.normalizeCourseKey(courseName);
+            return !normalized.isEmpty() && normalized.equals(CourseTodo.normalizeCourseKey(name));
+        }
+
+        /** 组件与倒计时使用同一结束边界，推算时间不参与课程替代。 */
+        public int displayEndMin() {
+            if (hasClock()) return endMin;
+            if (!hasExactStart() || endMillis <= startMillis) return -1;
+            return startMin + (int) ((endMillis - startMillis) / 60_000L);
+        }
+
         /** 稳定唯一标识（用于提醒去重与重查）。 */
         public String stableId() {
             return (code.isEmpty() ? name : code) + "|" + date + "|" + startMin + "|" + room;
         }
+    }
+
+    public static boolean replacesClass(List<Entry> exams, String ymd, String code, String name,
+                                        int start, int end) {
+        if (exams == null) return false;
+        for (Entry ex : exams) {
+            if (ex != null && ex.date.equals(ymd) && ex.replaces(code, name, start, end)) return true;
+        }
+        return false;
     }
 
     public static final class ReminderTrigger {
@@ -120,7 +145,7 @@ public final class ExamCountdown {
         String tail = e.timeRaw.substring(dm.end());
         Matcher cm = ANY_CLOCK.matcher(tail);
         List<Integer> clocks = new ArrayList<>();
-        boolean invalidClock = false;
+        boolean invalidClock = e.timeRaw.contains("开考待定");
         while (cm.find()) {
             int hh = Integer.parseInt(cm.group(1));
             int mm = Integer.parseInt(cm.group(2));

@@ -36,7 +36,9 @@ final class SemesterPicker {
     private List<SemesterArchive.Entry> semesterEntries;
     private String draggingSemesterId;
     private boolean dragMoved;
-    private boolean semesterOrderChanged;
+    private List<SemesterArchive.Entry> beforeDrag;
+    private String displayedActiveId;
+    private final int[] chipLocation = new int[2];
 
     private static final String HINT_DEFAULT = "点击切换 · 长按拖动排序 · 长按不动松手删除";
 
@@ -51,7 +53,7 @@ final class SemesterPicker {
     void show() {
         if (dialog != null && dialog.isShowing()) return;
         semesterEntries = SemesterArchive.listSemesters(a);
-        semesterOrderChanged = false;
+        beforeDrag = null;
         draggingSemesterId = null;
         dragMoved = false;
 
@@ -95,7 +97,23 @@ final class SemesterPicker {
     }
 
     private TextView newCapsule(String text, boolean active, int textColor) {
-        TextView tv = new TextView(a);
+        TextView tv = new androidx.appcompat.widget.AppCompatTextView(a) {
+            @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (draggingSemesterId != null && getParent() == semesterFlow) {
+                    boolean consumed = dragSemester(this, ev);
+                    if (consumed && (ev.getActionMasked() == MotionEvent.ACTION_UP
+                            || ev.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+                        // 结束长按后清理原始按压状态，不能再触发普通切换。
+                        MotionEvent cancel = MotionEvent.obtain(ev);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                    }
+                    if (consumed) return true;
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+        };
         tv.setText(text);
         tv.setTextSize(13.5f);
         tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
@@ -111,9 +129,9 @@ final class SemesterPicker {
 
     private void rebuildSemesterChips() {
         semesterFlow.removeAllViews();
-        String activeId = SemesterArchive.activeSemesterId(a);
+        displayedActiveId = SemesterArchive.activeSemesterId(a);
         for (int i = 0; i < semesterEntries.size(); i++) {
-            semesterFlow.addView(buildSemesterChip(semesterEntries.get(i), activeId));
+            semesterFlow.addView(buildSemesterChip(semesterEntries.get(i), displayedActiveId));
         }
     }
 
@@ -134,6 +152,12 @@ final class SemesterPicker {
             if (draggingSemesterId != null) return false;
             int idx = semesterFlow.indexOfChild(v);
             if (idx < 0 || idx >= semesterEntries.size()) return false;
+            if (!v.isPressed()) {
+                // 键盘或读屏长按没有后续拖动事件，直接进入原有的二次确认。
+                confirmDeleteSemester(semesterEntries.get(idx));
+                return true;
+            }
+            beforeDrag = new ArrayList<>(semesterEntries);
             draggingSemesterId = semesterEntries.get(idx).id;
             dragMoved = false;
             if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -141,65 +165,70 @@ final class SemesterPicker {
             chip.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
             SemesterArchive.Entry grabbed = semesterById(draggingSemesterId);
             if (grabbed != null && pickerHint != null) {
-                pickerHint.setText("已抓起「" + grabbed.displayName() + "」：拖到其他胶囊交换位置，原地松手删除");
+                pickerHint.setText(pickerHint.getContext().getString(R.string.text_semester_picker_picker_hint, grabbed.displayName()));
                 pickerHint.setTextColor(G.INK);
             }
             return true;
         });
-        chip.setOnTouchListener((v, ev) -> {
-            if (draggingSemesterId == null) return false;
-            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_MOVE: {
-                    int cur = semesterIndexOf(draggingSemesterId);
-                    int target = capsuleIndexUnder(ev.getRawX(), ev.getRawY());
-                    if (cur >= 0 && target >= 0 && target != cur) {
-                        Collections.swap(semesterEntries, cur, target);
-                        dragMoved = true;
-                        semesterOrderChanged = true;
-                        refreshChipVisualsInPlace();
-                    }
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL: {
-                    boolean moved = dragMoved;
-                    String dragId = draggingSemesterId;
-                    draggingSemesterId = null;
-                    dragMoved = false;
-                    v.setAlpha(1f);
-                    if (pickerHint != null) {
-                        pickerHint.setText(HINT_DEFAULT);
-                        pickerHint.setTextColor(G.MUTE);
-                    }
-                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                        if (moved) {
-                            persistSemesterOrder();
-                            rebuildSemesterChips();
-                        } else {
-                            SemesterArchive.Entry e = dragId == null ? null : semesterById(dragId);
-                            if (e != null) confirmDeleteSemester(e);
-                        }
-                    } else {
-                        rebuildSemesterChips();
-                    }
-                    return true;
-                }
-            }
-            return false;
-        });
         return chip;
+    }
+
+    private boolean dragSemester(View v, MotionEvent ev) {
+        if (draggingSemesterId == null) return false;
+        if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_MOVE: {
+                int cur = semesterIndexOf(draggingSemesterId);
+                int target = capsuleIndexUnder(ev.getRawX(), ev.getRawY());
+                if (cur >= 0 && target >= 0 && target != cur) {
+                    Collections.swap(semesterEntries, cur, target);
+                    dragMoved = true;
+                    refreshChipVisualsInPlace();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                boolean moved = dragMoved;
+                String dragId = draggingSemesterId;
+                draggingSemesterId = null;
+                dragMoved = false;
+                v.setAlpha(1f);
+                if (pickerHint != null) {
+                    pickerHint.setText(HINT_DEFAULT);
+                    pickerHint.setTextColor(G.MUTE);
+                }
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                    if (moved) {
+                        persistSemesterOrder();
+                        rebuildSemesterChips();
+                    } else {
+                        SemesterArchive.Entry e = dragId == null ? null : semesterById(dragId);
+                        if (e != null) confirmDeleteSemester(e);
+                    }
+                } else {
+                    if (beforeDrag != null) semesterEntries = beforeDrag;
+                    refreshChipVisualsInPlace();
+                }
+                beforeDrag = null;
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(false);
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 拖动换位时原地刷新胶囊内容，不重建 view，保证触摸流不中断。 */
     private void refreshChipVisualsInPlace() {
-        String activeId = SemesterArchive.activeSemesterId(a);
+        String activeId = displayedActiveId;
         for (int i = 0; i < semesterFlow.getChildCount() && i < semesterEntries.size(); i++) {
             TextView chip = (TextView) semesterFlow.getChildAt(i);
             SemesterArchive.Entry e = semesterEntries.get(i);
             boolean isActive = e.id.equals(activeId);
-            chip.setText(e.displayName() + (e.custom ? "（自定义）" : "")
-                    + " · " + e.courseCount + " 门");
+            chip.setText(chip.getContext().getString(R.string.text_semester_picker_chip,
+                    e.displayName(),
+                    (e.custom ? "（自定义）" : ""),
+                    e.courseCount));
             Ui.choice(chip, isActive, false);
             if (!isActive) chip.setTextColor(G.SUB2);
             chip.setAlpha(e.id.equals(draggingSemesterId) ? 0.55f : 1f);
@@ -221,7 +250,7 @@ final class SemesterPicker {
     private int capsuleIndexUnder(float rawX, float rawY) {
         for (int i = 0; i < semesterFlow.getChildCount(); i++) {
             View c = semesterFlow.getChildAt(i);
-            int[] loc = new int[2];
+            int[] loc = chipLocation;
             c.getLocationOnScreen(loc);
             if (rawX >= loc[0] && rawX < loc[0] + c.getWidth()
                     && rawY >= loc[1] && rawY < loc[1] + c.getHeight()) return i;

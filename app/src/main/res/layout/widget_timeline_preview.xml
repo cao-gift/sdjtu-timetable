@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -23,7 +23,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="TIMELINE · 今日时间轴"
+            android:text="@string/label_widget_timeline_preview"
             android:textColor="@color/w_sub"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -33,7 +33,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:fontFamily="monospace"
-            android:text="08:20  ○  高等数学 A · 3-201"
+            android:text="@string/label_widget_timeline_preview_2"
             android:textColor="@color/w_sub"
             android:textSize="12.5sp" />
 
@@ -42,7 +42,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:fontFamily="monospace"
-            android:text="10:20  ●  大学英语 · 2-408（正在上）"
+            android:text="@string/label_widget_timeline_preview_3"
             android:textColor="@color/w_accent"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -52,7 +52,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:fontFamily="monospace"
-            android:text="12:00  ·  午休 2 小时"
+            android:text="@string/label_widget_timeline_preview_4"
             android:textColor="@color/w_sub"
             android:textSize="11.5sp" />
 
@@ -61,7 +61,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:fontFamily="monospace"
-            android:text="14:00  ○  线性代数 · 1-105"
+            android:text="@string/label_widget_timeline_preview_5"
             android:textColor="@color/w_ink"
             android:textSize="12.5sp"
             android:textStyle="bold" />

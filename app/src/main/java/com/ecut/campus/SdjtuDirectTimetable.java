@@ -55,7 +55,7 @@ final class SdjtuDirectTimetable {
     static void fetchAsync(Context ctx, String academicBase, String targetXnm, String targetXqm,
                            boolean needStartProbe, AtomicBoolean cancelled, Consumer<Outcome> onResult) {
         Context app = ctx.getApplicationContext();
-        Bg.run(() -> {
+        Bg.network(() -> {
             Outcome out;
             try {
                 out = fetchBlocking(app, academicBase, targetXnm, targetXqm, needStartProbe, cancelled);

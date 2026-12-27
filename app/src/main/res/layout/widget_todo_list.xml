@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wt_bg"
@@ -38,7 +38,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="待办作业"
+                android:text="@string/label_wt_title"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -53,7 +53,7 @@
                 android:paddingTop="3dp"
                 android:paddingEnd="6dp"
                 android:paddingBottom="3dp"
-                android:text="撤销"
+                android:text="@string/label_wt_undo"
                 android:textColor="@color/w_accent"
                 android:textSize="11sp"
                 android:textStyle="bold"
@@ -66,7 +66,7 @@
                 android:layout_marginStart="6dp"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:text="0 项"
+                android:text="@string/label_wt_count"
                 android:textColor="@color/w_sub"
                 android:textSize="11.5sp" />
 
@@ -75,13 +75,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:contentDescription="快速添加作业"
+                android:contentDescription="@string/label_wt_add_content_description"
                 android:fontFamily="monospace"
                 android:paddingStart="6dp"
                 android:paddingTop="2dp"
                 android:paddingEnd="4dp"
                 android:paddingBottom="2dp"
-                android:text="＋"
+                android:text="@string/label_fragment_settings_39"
                 android:textColor="@color/w_ink"
                 android:textSize="17sp"
                 android:textStyle="bold" />
@@ -106,7 +106,7 @@
                 android:layout_gravity="center_vertical"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:text="当前没有未完成作业 · 点击 ＋ 快速添加"
+                android:text="@string/label_wt_empty"
                 android:textColor="@color/w_sub"
                 android:textSize="12.5sp"
                 android:visibility="gone" />

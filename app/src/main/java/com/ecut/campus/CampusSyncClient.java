@@ -78,6 +78,13 @@ public final class CampusSyncClient {
     private static volatile long LAST_SESSION_VALID_SEQ = 0L;
     private static final Object COMMIT_LOCK = new Object();
 
+    // 保持与同步提交相同的加锁顺序，避免编辑插入同步的读取与写入之间。
+    static <T> T commitCourseEdit(java.util.concurrent.Callable<T> edit) throws Exception {
+        synchronized (COMMIT_LOCK) {
+            return SemesterArchive.withArchiveLock(edit);
+        }
+    }
+
     public static void invalidateInFlightSyncs() {
         DATA_EPOCH.incrementAndGet();
         FreeRoomWidgetStore.invalidate();
@@ -692,12 +699,25 @@ public final class CampusSyncClient {
             return;
         }
         if (webView == null) return;
-        webView.evaluateJavascript(QiangzhiGrades.extractionJs(), raw -> {
+        evaluateGradeScript(QiangzhiGrades.extractionJs());
+    }
+
+    private void evaluateGradeScript(String script) {
+        if (webView == null || isStale()) return;
+        if (isSessionSuperseded()) {
+            finishSuperseded("成绩会话已更新");
+            return;
+        }
+        webView.evaluateJavascript(script, raw -> {
             if (isStale() || isSessionSuperseded()) {
                 finishSuperseded("忽略已过期的 WebView 成绩响应 seq=" + requestSeq);
                 return;
             }
             String html = WebShellActivity.unwrapJsString(raw);
+            if ("__LOADING__".equals(html)) {
+                handler.postDelayed(() -> evaluateGradeScript(QiangzhiGrades.pollJs()), 100);
+                return;
+            }
             if ("__NOPERM__".equals(html)) {
                 fail("教务系统没开放成绩查询（可能评教没做完或查询未开放），在教务网页里能查到后再同步");
                 return;
@@ -713,6 +733,10 @@ public final class CampusSyncClient {
                 return;
             }
             QiangzhiGrades.ParseResult pr = QiangzhiGrades.parseHtmlDetailed(html);
+            if (pr.malformed) {
+                fail("成绩表列结构异常，已保留上次完整成绩", false);
+                return;
+            }
             if (pr.truncated) {
                 dlog("GRADE_TRUNCATED: >" + QiangzhiGrades.MAX_ROWS);
                 fail("成绩记录超出单次解析上限（" + QiangzhiGrades.MAX_ROWS + " 条），已保留上次完整成绩", false);

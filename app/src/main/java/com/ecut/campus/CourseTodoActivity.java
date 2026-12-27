@@ -74,6 +74,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
     /** 非空表示正在为某条已有待办追加图片；为 null 表示给新待办草稿加图。 */
     private String photoTargetItemId;
     private File pendingCaptureFile;
+    private PhotoImport photoImport;
     private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<>(24);
 
     @Override
@@ -106,6 +107,21 @@ public final class CourseTodoActivity extends AppCompatActivity {
         loadCorrupted = loaded.corrupted;
         loadQuarantineFile = loaded.quarantineFile;
         loadCourseMeta();
+        photoImport = new androidx.lifecycle.ViewModelProvider(this).get(PhotoImport.class);
+        photoImport.result.observe(this, result -> {
+            if (result == null) return;
+            photoImport.result.setValue(null);
+            photoImport.busy = false;
+            if (result.error != null) {
+                GaugeNotice.showLong(this, result.error);
+            } else if (result.updated != null) {
+                book = result.updated;
+                renderList();
+            } else {
+                draftPhotos.add(result.draft.getName());
+                renderDraft();
+            }
+        });
 
         LinearLayout col = Ui.page(this, globalMode ? "返回" : "课表",
                 globalMode ? "作业与待办" : courseName,
@@ -323,7 +339,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
                 coursePickLabel.setText("所属课程：通用待办（不限课程）");
                 coursePickLabel.setTextColor(G.MUTE);
             } else {
-                coursePickLabel.setText("所属课程：" + draftCourse);
+                coursePickLabel.setText(coursePickLabel.getContext().getString(R.string.text_course_todo_activity_course_pick_label, draftCourse));
                 coursePickLabel.setTextColor(G.INK);
             }
         }
@@ -331,7 +347,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             dueLabelView.setText("截止日期：未设置");
             dueLabelView.setTextColor(G.MUTE);
         } else {
-            dueLabelView.setText("截止：" + draftDue + "（自动提醒）");
+            dueLabelView.setText(dueLabelView.getContext().getString(R.string.text_course_todo_activity_due_label_view, draftDue));
             dueLabelView.setTextColor(G.INK);
         }
         draftPhotoRow.removeAllViews();
@@ -348,6 +364,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
     }
 
     private void addDraftTodo() {
+        if (photoBusy()) return;
         String title = titleInput.getText().toString().trim();
         if (title.isEmpty()) {
             GaugeNotice.show(this, "请先填写作业或待办内容");
@@ -445,7 +462,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             cell.setBackground(cbg);
 
             TextView dowTv = new TextView(this);
-            dowTv.setText("周" + d.weekdayShort);
+            dowTv.setText(dowTv.getContext().getString(R.string.text_course_todo_activity_dow_tv, d.weekdayShort));
             dowTv.setTextSize(10.5f);
             dowTv.setTypeface(Typeface.MONOSPACE, d.isToday || selected ? Typeface.BOLD : Typeface.NORMAL);
             dowTv.setTextColor(d.isToday ? G.alarm() : (selected ? G.INK : G.SUB));
@@ -487,10 +504,13 @@ public final class CourseTodoActivity extends AppCompatActivity {
             detail.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 12));
 
             TextView head = new TextView(this);
-            head.setText(Dates.md(sel.dateYmd) + " 周" + sel.weekdayShort
-                    + (sel.isToday ? "（今天）" : "")
-                    + "  ·  " + sel.classSections + " 节课 · "
-                    + sel.examCount + " 场考试 · " + sel.dueTodoCount + " 项截止");
+            head.setText(head.getContext().getString(R.string.text_course_todo_activity_head,
+                    Dates.md(sel.dateYmd),
+                    sel.weekdayShort,
+                    (sel.isToday ? "（今天）" : ""),
+                    sel.classSections,
+                    sel.examCount,
+                    sel.dueTodoCount));
             head.setTextSize(12f);
             head.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
             head.setTextColor(G.INK);
@@ -523,7 +543,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
 
     private TextView loadCounterLine(String tag, int count, int color) {
         TextView tv = new TextView(this);
-        tv.setText(tag + (count > 0 ? String.valueOf(count) : "·"));
+        tv.setText(tv.getContext().getString(R.string.text_course_block_actions_name_tv, tag, (count > 0 ? String.valueOf(count) : "·")));
         tv.setTextSize(11f);
         tv.setTypeface(Typeface.create(Typeface.MONOSPACE, count > 0 ? Typeface.BOLD : Typeface.NORMAL));
         tv.setTextColor(color);
@@ -542,7 +562,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         parent.addView(cap);
         for (String line : rows) {
             TextView tv = new TextView(this);
-            tv.setText("· " + line);
+            tv.setText(tv.getContext().getString(R.string.text_course_todo_activity_tv, line));
             tv.setTextSize(12.5f);
             tv.setTypeface(Typeface.MONOSPACE);
             tv.setTextColor(G.INK);
@@ -575,9 +595,8 @@ public final class CourseTodoActivity extends AppCompatActivity {
             warnBox.setOrientation(LinearLayout.VERTICAL);
             warnBox.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
             TextView warnTv = new TextView(this);
-            warnTv.setText("本地待办文件读取异常"
-                    + (loadQuarantineFile.isEmpty() ? "" : "（原始文件已隔离至 " + loadQuarantineFile + "）")
-                    + "。请先前往设置恢复备份或导出诊断包检查，避免直接覆盖原记录。");
+            warnTv.setText(warnTv.getContext().getString(R.string.text_course_todo_activity_warn_tv,
+                    (loadQuarantineFile.isEmpty() ? "" : "（原始文件已隔离至 " + loadQuarantineFile + "）")));
             warnTv.setTextSize(12.5f);
             warnTv.setTextColor(G.WARN);
             warnBox.addView(warnTv);
@@ -872,13 +891,15 @@ public final class CourseTodoActivity extends AppCompatActivity {
     }
 
     private void startPickPhoto() {
+        if (photoBusy()) return;
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.setType("image/*");
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(Intent.createChooser(i, "选择作业图片"), REQ_PICK_PHOTO);
+        ShareFiles.launch(this, Intent.createChooser(i, "选择作业图片"), REQ_PICK_PHOTO);
     }
 
     private void startTakePhoto() {
+        if (photoBusy()) return;
         // 不声明 CAMERA 权限，直接调用系统相机拍照并回写到应用私有 FileProvider 路径。
         try {
             pendingCaptureFile = new File(TodoPhotoStore.dir(this), TodoPhotoStore.newFilename());
@@ -895,30 +916,23 @@ public final class CourseTodoActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK) {
-            if (requestCode == REQ_TAKE_PHOTO && pendingCaptureFile != null) {
-                pendingCaptureFile.delete();
-                pendingCaptureFile = null;
-            }
+        if (requestCode != REQ_PICK_PHOTO && requestCode != REQ_TAKE_PHOTO) return;
+        String target = photoTargetItemId;
+        photoTargetItemId = null;
+        File capture = requestCode == REQ_TAKE_PHOTO ? pendingCaptureFile : null;
+        if (requestCode == REQ_TAKE_PHOTO) pendingCaptureFile = null;
+        if (resultCode != RESULT_OK || photoBusy()) {
+            if (capture != null) Bg.run(capture::delete);
             return;
         }
-        if (requestCode == REQ_PICK_PHOTO && data != null && data.getData() != null) {
-            String saved = TodoPhotoStore.importFromUri(this, data.getData());
-            if (saved == null) {
-                GaugeNotice.show(this, "图片读取失败");
-                return;
-            }
-            attachSavedPhoto(saved);
-        } else if (requestCode == REQ_TAKE_PHOTO && pendingCaptureFile != null) {
-            File f = pendingCaptureFile;
-            pendingCaptureFile = null;
-            if (!TodoPhotoStore.compressInPlace(f)) {
-                f.delete();
-                GaugeNotice.show(this, "拍照保存失败");
-                return;
-            }
-            attachSavedPhoto(f.getName());
-        }
+        Uri uri = requestCode == REQ_PICK_PHOTO && data != null ? data.getData() : null;
+        photoImport.start(getApplicationContext(), target, capture, uri);
+    }
+
+    private boolean photoBusy() {
+        if (!photoImport.busy) return false;
+        GaugeNotice.show(this, "图片处理中，请稍候");
+        return true;
     }
 
     @Override
@@ -935,22 +949,55 @@ public final class CourseTodoActivity extends AppCompatActivity {
         if (pendingCaptureFile != null) outState.putString("pending_capture_path", pendingCaptureFile.getAbsolutePath());
     }
 
-    private void attachSavedPhoto(String filename) {
-        if (photoTargetItemId != null) {
-            String targetId = photoTargetItemId;
-            CourseTodoStore.MutateResult res = CourseTodoStore.mutate(this,
-                    latest -> latest.addPhoto(targetId, filename));
-            if (!res.saved || !res.changed) {
-                TodoPhotoStore.delete(this, filename);
-                GaugeNotice.showLong(this, "附图保存失败，请重试");
-                return;
+    private record PhotoResult(File draft, CourseTodo updated, String error) {}
+
+    /** 跨配置变化保留一次导入。只持有应用上下文，按启动时的待办 ID 保存。 */
+    public static final class PhotoImport extends androidx.lifecycle.ViewModel {
+        private final androidx.lifecycle.MutableLiveData<PhotoResult> result =
+                new androidx.lifecycle.MutableLiveData<>();
+        private boolean busy;
+        private boolean cleared;
+
+        void start(Context context, String target, File capture, Uri uri) {
+            Context app = context.getApplicationContext();
+            busy = true;
+            Bg.io(() -> importPhoto(app, target, capture, uri), value -> {
+                if (cleared) discardDraft(value);
+                else result.setValue(value);
+            });
+        }
+
+        @Override protected void onCleared() {
+            cleared = true;
+            discardDraft(result.getValue());
+        }
+
+        private void discardDraft(PhotoResult value) {
+            if (value != null && value.draft != null) {
+                Bg.run(value.draft::delete);
             }
-            book = res.book;
-            photoTargetItemId = null;
-            renderList();
-        } else {
-            draftPhotos.add(filename);
-            renderDraft();
+        }
+
+        private static PhotoResult importPhoto(Context app, String target, File capture, Uri uri) {
+            String name;
+            if (capture != null) {
+                if (!TodoPhotoStore.compressInPlace(capture)) {
+                    capture.delete();
+                    return new PhotoResult(null, null, "拍照保存失败");
+                }
+                name = capture.getName();
+            } else {
+                name = TodoPhotoStore.importFromUri(app, uri);
+                if (name == null) return new PhotoResult(null, null, "图片读取失败");
+            }
+            if (target == null) return new PhotoResult(TodoPhotoStore.fileOf(app, name), null, null);
+            CourseTodoStore.MutateResult res = CourseTodoStore.mutate(app,
+                    latest -> latest.addPhoto(target, name));
+            if (!res.saved || !res.changed) {
+                TodoPhotoStore.delete(app, name);
+                return new PhotoResult(null, null, "附图保存失败，请重试");
+            }
+            return new PhotoResult(null, res.book, null);
         }
     }
 

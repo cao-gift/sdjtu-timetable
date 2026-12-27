@@ -142,7 +142,9 @@ final class SdjtuStudyRoomsRenderer {
         TextView place = text(16, G.INK);
         place.setTypeface(Typeface.DEFAULT_BOLD);
         place.setPadding(0, dp(6), 0, dp(2));
-        place.setText(campusLabel + (buildingLabel.isEmpty() ? "" : "  ·  " + buildingLabel));
+        place.setText(place.getContext().getString(R.string.text_course_block_actions_name_tv,
+                campusLabel,
+                (buildingLabel.isEmpty() ? "" : "  ·  " + buildingLabel)));
         heroCard.addView(place);
 
         String dateLabel = SdjtuStudyFormat.formatQueryDate(

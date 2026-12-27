@@ -25,14 +25,15 @@ public final class CourseTodoStore {
         return new File(new File(ctx.getApplicationContext().getFilesDir(), "diag"), "archive_quarantine");
     }
 
+    private static CourseTodo parseStored(JSONObject obj) throws org.json.JSONException {
+        return com.ecut.campus.data.AppBackup.validateTodos(obj);
+    }
+
     private static boolean verifyFile(File file) {
         try {
             String raw = new String(ArchiveQuarantine.readAllBytes(file), StandardCharsets.UTF_8);
             JSONObject obj = new JSONObject(raw);
-            if (obj.has("items") && !obj.isNull("items") && obj.optJSONArray("items") == null) {
-                return false;
-            }
-            CourseTodo.fromJson(obj);
+            parseStored(obj);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -51,7 +52,7 @@ public final class CourseTodoStore {
         }
     }
 
-    private static final Object IO_LOCK = new Object();
+    static final Object IO_LOCK = new Object();
     private static volatile boolean lastCorrupted;
     private static volatile String lastQuarantineFile = "";
 
@@ -75,7 +76,9 @@ public final class CourseTodoStore {
 
     public static MutateResult mutate(Context ctx, Mutator mutator) {
         synchronized (IO_LOCK) {
-            CourseTodo latest = load(ctx);
+            LoadResult read = loadDetailed(ctx);
+            CourseTodo latest = read.book;
+            if (read.corrupted) return new MutateResult(false, false, latest);
             if (mutator == null) return new MutateResult(true, false, latest);
             boolean changed = mutator.mutate(latest);
             if (!changed) return new MutateResult(true, false, latest);
@@ -109,10 +112,7 @@ public final class CourseTodoStore {
                 while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                 raw = bos.toString("UTF-8");
                 JSONObject obj = new JSONObject(raw);
-                if (!obj.has("items") || obj.isNull("items") || obj.optJSONArray("items") == null) {
-                    throw new org.json.JSONException("course_todos items 字段损坏");
-                }
-                CourseTodo parsed = CourseTodo.fromJson(obj);
+                CourseTodo parsed = parseStored(obj);
                 lastCorrupted = false;
                 lastQuarantineFile = "";
                 return new LoadResult(parsed, false, "");

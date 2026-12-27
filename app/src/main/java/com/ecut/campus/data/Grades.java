@@ -102,7 +102,14 @@ public final class Grades {
             c.teacher = o.optString("teacher", "");
             c.college = o.optString("college", "");
             c.category = o.optString("category", "");
-            c.isPassed = o.optBoolean("isPassed", evaluatePassed(c.score, c.scoreValue));
+            boolean passed = evaluatePassed(c.score, c.scoreValue);
+            c.isPassed = o.optBoolean("isPassed", passed)
+                    || (c.scoreValue == null && passed && (c.score.startsWith("已")
+                    || c.score.contains("(") || c.score.contains("（")));
+            if (isScorePending(c.score, c.scoreValue)) {
+                c.isPassed = false;
+                c.gradePoint = null;
+            }
             return c;
         }
     }
@@ -286,7 +293,7 @@ public final class Grades {
         if (cg == null) return DisplayStatus.PENDING;
         String raw = cg.score == null ? "" : cg.score.trim();
         if (raw.contains("免修")) return DisplayStatus.EXEMPT;
-        if (raw.contains("缓考") || raw.contains("暂缓")) return DisplayStatus.DEFERRED;
+        if (raw.replace("缓考通过", "").contains("缓考") || raw.contains("暂缓")) return DisplayStatus.DEFERRED;
         if (isScorePending(raw, cg.scoreValue)) return DisplayStatus.PENDING;
         if (raw.contains("缺考") || raw.contains("旷考")) return DisplayStatus.ABSENT;
         if (cg.scoreValue != null) {
@@ -316,8 +323,10 @@ public final class Grades {
         if (s.isEmpty() || "-".equals(s) || "--".equals(s) || "—".equals(s) || "无".equals(s)) {
             return true;
         }
-        return s.contains("缓考") || s.contains("待考") || s.contains("待公布")
-                || s.contains("未公布") || s.contains("暂缓") || s.contains("未录入");
+        return s.replace("缓考通过", "").contains("缓考") || s.contains("待考") || s.contains("待公布")
+                || s.contains("未公布") || s.contains("暂缓") || s.contains("未录入")
+                || s.contains("待审核") || s.contains("未发布") || s.contains("未出分")
+                || s.endsWith("中") && !s.equals("中");
     }
 
     public static boolean evaluatePassed(String scoreText, Double scoreVal) {
@@ -332,8 +341,9 @@ public final class Grades {
                 || "F".equals(upper) || "E".equals(upper) || "NP".equals(upper) || "FAIL".equals(upper)) {
             return false;
         }
-        if (s.contains("优") || s.contains("良") || s.contains("中") || s.contains("及格")
-                || s.contains("合格") || s.contains("通过") || s.contains("免修")
+        s = s.replaceFirst("\\s*[（(](?:补考|重修|缓考通过|正考|重考)[）)]$", "").trim();
+        upper = s.toUpperCase(Locale.ROOT);
+        if (s.matches("缓考通过|已通过|已合格|优|优秀|良|良好|中|中等|及格|合格|通过|免修")
                 || "P".equals(upper) || "PASS".equals(upper)
                 || upper.matches("[ABCD][+-]?")) {
             return true;

@@ -66,7 +66,7 @@ public final class SemesterArchive {
                                                     JSONObject rawObj, List<JSONObject> preserveBroken) {
         if (rawObj == null) return null;
         try {
-            return Timetable.fromJson(rawObj);
+            return Timetable.fromJsonStrict(rawObj);
         } catch (JSONException e) {
             if (preserveBroken != null) preserveBroken.add(rawObj);
             File saved = ArchiveQuarantine.quarantineRaw(
@@ -222,6 +222,27 @@ public final class SemesterArchive {
         }
     }
 
+    /** 日历会替换旧日程，不能把缺字段或损坏的归档当成空课表。 */
+    public static Timetable loadForCalendar(Context ctx, String semesterId) {
+        synchronized (IO_LOCK) {
+            JSONObject root = readRoot(ctx);
+            String id = semesterId.isEmpty() ? root.optString(KEY_ACTIVE, "") : semesterId;
+            JSONArray tables = root.optJSONArray("timetables");
+            if (id.isEmpty() || tables == null) return null;
+            for (int i = 0; i < tables.length(); i++) {
+                JSONObject raw = tables.optJSONObject(i);
+                JSONObject term = raw == null ? null : raw.optJSONObject("semester");
+                if (term == null || !id.equals(term.optString("id"))) continue;
+                try {
+                    return Timetable.fromJsonStrict(raw);
+                } catch (JSONException broken) {
+                    return null;
+                }
+            }
+            return null;
+        }
+    }
+
     public static String activeSemesterId(Context ctx) {
         synchronized (IO_LOCK) {
             return readRoot(ctx).optString(KEY_ACTIVE, "");
@@ -273,22 +294,17 @@ public final class SemesterArchive {
             return false;
         }
 
-        List<Timetable> all = new ArrayList<>();
-        List<JSONObject> preservedBroken = new ArrayList<>();
+        // 除目标学期外保留原条目和顺序，避免重写未知字段或把损坏记录归一化为空表。
+        int targetIndex = -1;
         for (int i = 0; i < arr.length(); i++) {
-            JSONObject o = arr.optJSONObject(i);
-            if (o == null) continue;
-            Timetable parsed = parseEntryOrQuarantine(ctx, "saveSemester", i, o, preservedBroken);
-            if (parsed != null) all.add(parsed);
+            JSONObject entry = arr.optJSONObject(i);
+            JSONObject semester = entry == null ? null : entry.optJSONObject("semester");
+            if (semester == null || !t.semester.id.equals(semester.optString("id"))) continue;
+            if (targetIndex >= 0 || parseEntryOrQuarantine(ctx, "saveSemester", i, entry, null) == null)
+                return false;
+            targetIndex = i;
         }
-        boolean replaced = false;
-        for (int i = 0; i < all.size(); i++) {
-            if (all.get(i).semester.id.equals(t.semester.id)) {
-                all.set(i, t);
-                replaced = true;
-                break;
-            }
-        }
+        boolean replaced = targetIndex >= 0;
         if (!Prefs.preserveLegacySemesterDates(ctx) && SemesterMetaPolicy.isSdjtuFall2026(t)) {
             SemesterMetaPolicy.repairSdjtuStartDate(t.semester, false);
             // 新建学期不会包含旧版写入的日期，之后的明确设置无需再迁移。
@@ -299,20 +315,12 @@ public final class SemesterArchive {
                 }
             }
         }
-        if (!replaced) all.add(t);
-
-        JSONArray out = new JSONArray();
-        for (Timetable item : all) {
-            try { out.put(item.toJson()); } catch (JSONException e) {
-                recordMutationError(ctx, "saveSemester.item", e);
-                return false;
-            }
-        }
-        for (JSONObject broken : preservedBroken) {
-            out.put(broken);
-        }
         try {
-            root.put("timetables", out);
+            JSONObject item = t.toJson();
+            Timetable.fromJsonStrict(item);
+            if (replaced) arr.put(targetIndex, item);
+            else arr.put(item);
+            root.put("timetables", arr);
             if (makeActive) {
                 root.put(KEY_ACTIVE, t.semester.id);
             }
@@ -403,13 +411,11 @@ public final class SemesterArchive {
         try {
             root.put("timetables", out);
             if (activeChanged) {
-                if (out.length() > 0) {
-                    JSONObject first = out.optJSONObject(0);
-                    if (first != null) {
-                        fallback = first.optJSONObject("semester") == null
-                                ? "" : first.optJSONObject("semester").optString("id", "");
-                    }
+                for (int i = 0; i < out.length() && fallback.isEmpty(); i++) {
+                    Timetable next = parseEntryOrQuarantine(ctx, "deleteFallback", i, out.optJSONObject(i), null);
+                    if (next != null) fallback = next.semester.id;
                 }
+                if (out.length() > 0 && fallback.isEmpty()) return false;
                 root.put(KEY_ACTIVE, fallback);
             }
         } catch (JSONException e) {
@@ -534,7 +540,7 @@ public final class SemesterArchive {
             JSONObject entry = entries.optJSONObject(i);
             if (entry == null) continue;
             try {
-                Timetable t = Timetable.fromJson(entry);
+                Timetable t = Timetable.fromJsonStrict(entry);
                 if (!SemesterMetaPolicy.isSdjtuFall2026(t)) continue;
                 boolean changed = SemesterMetaPolicy.repairSdjtuStartDate(t.semester, oldMigrationRan);
                 if (changed) {
@@ -795,7 +801,12 @@ public final class SemesterArchive {
         String raw = null;
         try (InputStream is = new FileInputStream(f)) {
             raw = readAll(is);
-            return new JSONObject(raw);
+            JSONObject root = new JSONObject(raw);
+            if (root.has("active")) {
+                if (root.optString(KEY_ACTIVE, "").isEmpty()) root.put(KEY_ACTIVE, root.optString("active", ""));
+                root.remove("active");
+            }
+            return root;
         } catch (Exception e) {
             File saved = ArchiveQuarantine.quarantineRaw(
                     quarantineDir(ctx), "root", raw != null ? raw : "", System.currentTimeMillis());
@@ -833,6 +844,17 @@ public final class SemesterArchive {
 
     private static boolean writeRoot(Context ctx, JSONObject root) {
         File dst = new File(ctx.getFilesDir(), FILE_NAME);
+        // 不能把损坏的主源当作新安装的空归档写回。
+        if (dst.isFile()) {
+            try {
+                JSONObject original = new JSONObject(new String(ArchiveQuarantine.readAllBytes(dst), StandardCharsets.UTF_8));
+                JSONArray tables = original.getJSONArray("timetables");
+                for (int i = 0; i < tables.length(); i++) tables.getJSONObject(i);
+            } catch (Exception invalid) {
+                recordMutationError(ctx, "writeRoot", invalid);
+                return false;
+            }
+        }
         byte[] payload = root.toString().getBytes(StandardCharsets.UTF_8);
         boolean ok = ArchiveQuarantine.replaceFileSafely(dst, payload, file -> {
             try {

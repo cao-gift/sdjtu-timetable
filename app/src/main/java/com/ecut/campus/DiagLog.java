@@ -87,9 +87,10 @@ public final class DiagLog {
     /** 去掉 URL 查询参数（可能带 ticket/token）和像学号的长数字。 */
     static String scrub(String s) {
         if (s == null) return "";
-        return s.replaceAll("(?i);jsessionid=[^\\s\"'?#/]*", ";…")
+        return s.replaceAll("(?i)\\b(authorization|cookie|set-cookie)\\s*[:=][^\\r\\n]*", "$1: …")
+                .replaceAll("(?i);jsessionid=[^\\s\"'?#/]*", ";…")
                 .replaceAll("\\?[^\\s\"']*", "?…")
-                .replaceAll("(?<![0-9])[0-9]{9,}(?![0-9])", "#########");
+                .replaceAll("(?<![0-9])[0-9]{8,}(?![0-9])", "#########");
     }
 
     /** 保存最近一次教务课表接口返回的 kbList，只留排课相关字段（不含学生信息）。 */
@@ -98,7 +99,7 @@ public final class DiagLog {
         try {
             JSONArray src = new JSONObject(json).optJSONArray("kbList");
             if (src == null) return;
-            String[] keep = {"kcmc", "xm", "jxb_id", "jxbmc", "xqj", "jcor", "jc", "zcd",
+            String[] keep = {"kcmc", "xqj", "jcor", "jc", "zcd",
                     "cdmc", "xqmc", "kcxz", "khfsmc"};
             JSONArray out = new JSONArray();
             for (int i = 0; i < src.length(); i++) {
@@ -426,17 +427,15 @@ public final class DiagLog {
             x.append("已添加同学: ").append(FriendStore.load(ctx).size()).append('\n');
         });
 
-        sb.append("== 最近一次教务原始课表（已去除学生信息）==\n");
-        sb.append(readText(new File(dir(ctx), KB), "(还没有同步过)")).append("\n\n");
-        File sample = new File(dir(ctx), PAGE_SAMPLE);
-        if (sample.exists()) {
+        byte[] sample = readBytesOrNull(new File(dir(ctx), PAGE_SAMPLE));
+        if (sample != null) {
             sb.append("== 页面结构样本（只含标签和字段名）==\n");
-            sb.append(readText(sample, "(空)")).append("\n\n");
+            sb.append(new String(sample, StandardCharsets.UTF_8)).append("\n\n");
         }
-        File parseSnap = new File(dir(ctx), PARSE_SNAPSHOT);
-        if (parseSnap.exists()) {
-            sb.append("== 解析失败快照（已脱敏，可直接转为测试用例）==\n");
-            sb.append(readText(parseSnap, "(空)")).append("\n\n");
+        byte[] parseSnap = readBytesOrNull(new File(dir(ctx), PARSE_SNAPSHOT));
+        if (parseSnap != null) {
+            sb.append("== 解析失败快照（已脱敏）==\n");
+            sb.append(new String(parseSnap, StandardCharsets.UTF_8)).append("\n\n");
         }
         List<String> history = snapshotNames(ctx);
         if (!history.isEmpty()) {
@@ -492,6 +491,12 @@ public final class DiagLog {
      * 只收录 diag/ 目录下已脱敏的文件。
      */
     public static void export(Activity a) {
+        GaugeDialog.confirm(a, "DIAG · 诊断", "导出诊断包",
+                "诊断包可能包含课程名称、地点、时间和设备信息，请只分享给可信任的人。",
+                "继续导出", false, () -> exportConfirmed(a));
+    }
+
+    private static void exportConfirmed(Activity a) {
         try {
             Date now = new Date();
             String name = "lvlv-diag-" + new SimpleDateFormat("MMdd-HHmm", Locale.US).format(now) + ".zip";
@@ -500,11 +505,10 @@ public final class DiagLog {
             entries.put("README.txt", DiagBundle.readme(BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                     snaps.size(), new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now))
                     .getBytes(StandardCharsets.UTF_8));
-            entries.put("report.txt", buildReport(a).getBytes(StandardCharsets.UTF_8));
+            entries.put("report.txt", scrub(buildReport(a)).getBytes(StandardCharsets.UTF_8));
             File snapDir = snapshotDir(a);
             for (String s : snaps) entries.put("snapshots/" + s, readBytesOrNull(new File(snapDir, s)));
             entries.put("page_sample.json", readBytesOrNull(new File(dir(a), PAGE_SAMPLE)));
-            entries.put("kblist.json", readBytesOrNull(new File(dir(a), KB)));
             File out = ShareFiles.exportFile(a, name);
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 DiagBundle.writeZip(fos, entries);
@@ -516,9 +520,41 @@ public final class DiagLog {
         }
     }
 
+    // 在 JSON 值层面脱敏，避免直接替换串破坏引号、数字和大括号。
+    static void scrubFields(Object value, int depth) throws org.json.JSONException {
+        if (depth > 16) throw new org.json.JSONException("诊断快照层级过多");
+        if (value instanceof JSONObject) {
+            JSONObject obj = (JSONObject) value;
+            java.util.Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object child = obj.get(key);
+                if (key.matches("(?i)cookie|set-cookie|authorization|password|token|xm|xh|jxbmc")) {
+                    obj.put(key, "…");
+                } else if (child instanceof JSONArray || child instanceof JSONObject) {
+                    scrubFields(child, depth + 1);
+                } else if (child instanceof String || child instanceof Number && child.toString().matches("[0-9]{8,}")) {
+                    obj.put(key, scrub(child.toString()));
+                }
+            }
+        } else if (value instanceof JSONArray) {
+            JSONArray rows = (JSONArray) value;
+            for (int i = 0; i < rows.length(); i++) {
+                Object child = rows.get(i);
+                if (child instanceof JSONArray || child instanceof JSONObject) scrubFields(child, depth + 1);
+                else if (child instanceof String || child instanceof Number && child.toString().matches("[0-9]{8,}"))
+                    rows.put(i, scrub(child.toString()));
+            }
+        }
+    }
+
     private static byte[] readBytesOrNull(File f) {
         try {
-            return f.exists() && f.length() > 0 ? readBytes(f) : null;
+            if (!f.exists() || f.length() == 0) return null;
+            String raw = new String(readBytes(f), StandardCharsets.UTF_8);
+            JSONObject object = new JSONObject(raw);
+            scrubFields(object, 0);
+            return object.toString().getBytes(StandardCharsets.UTF_8);
         } catch (Throwable e) {
             return null;
         }

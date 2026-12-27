@@ -64,7 +64,7 @@ public final class SmartCampusWidget extends AppWidgetProvider {
         List<DayPlan.Item> today = semState == WidgetDay.OK ? ClassPlans.day(x, ymd) : null;
         List<DayPlan.Item> tomorrow = semState == WidgetDay.OK
                 ? ClassPlans.day(x, Dates.addDays(ymd, 1)) : null;
-        List<ExamCountdown.Entry> exams = ExamReminder.loadEntries(c);
+        List<ExamCountdown.Entry> exams = x.exams;
         CourseTodo todos = CourseTodoStore.load(c);
         Holidays.BreakInfo holidayBreak = semState == WidgetDay.OK
                 ? Holidays.activeBreak(x.t, ymd) : null;

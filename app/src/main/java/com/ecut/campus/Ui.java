@@ -32,7 +32,7 @@ public final class Ui {
         sv.addView(col);
 
         TextView back = new TextView(a);
-        back.setText("‹ " + backLabel);
+        back.setText(back.getContext().getString(R.string.text_ui_back, backLabel));
         back.setTypeface(Typeface.MONOSPACE);
         back.setTextSize(13f);
         back.setTextColor(G.SUB);
@@ -180,7 +180,7 @@ public final class Ui {
         b.setLetterSpacing(0.02f);
         b.setBackground(buttonBg(a, filled));
         b.setTextColor(filled ? G.ON_INK : G.INK);
-        b.setForeground(a.getDrawable(selectable(a, false)));
+        b.setForeground(androidx.appcompat.content.res.AppCompatResources.getDrawable(a, selectable(a, false)));
         b.setOnClickListener(l);
         b.setMinHeight(dp(a, 48));
         b.setPadding(dp(a, 20), 0, dp(a, 20), 0);

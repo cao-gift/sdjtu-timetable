@@ -75,12 +75,7 @@ final class CourseBlockActions {
             GaugeDialog.info(a, "ADJUST · " + label, c.name, msg,
                     dayRule ? "取消这天的安排" : "恢复原样",
                     () -> {
-                        Timetable before = TimetableStore.load(a);
-                        Timetable t = TimetableStore.load(a);
-                        t.adjusts.removeIf(x -> adjustId.equals(x.id));
-                        TimetableStore.save(a, t);
-                        if (refresh != null) refresh.run();
-                        undoBar(a, "已恢复", before, refresh);
+                        changeAdjust(a, null, adjustId, "已恢复", refresh);
                     },
                     "关闭", editLbl, editAct);
         } else {
@@ -116,13 +111,13 @@ final class CourseBlockActions {
 
         TextView hint = new TextView(a);
         if (examCount > 0 && examCount < items.size()) {
-            hint.setText("该时段共有 " + examCount + " 场考试与 " + (items.size() - examCount) + " 门课程冲突，点选可分别查看详情或编辑：");
+            hint.setText(hint.getContext().getString(R.string.text_course_block_actions_hint, examCount, (items.size() - examCount)));
         } else if (examCount > 1) {
-            hint.setText("该时段共有 " + examCount + " 场考试重叠，点选可查看每场考试的考场与座位信息：");
+            hint.setText(hint.getContext().getString(R.string.text_course_block_actions_hint_2, examCount));
         } else if (allSameCourseSlots) {
-            hint.setText("该连堂课由 " + items.size() + " 个独立时段合并显示，请先选择要操作的目标时段：");
+            hint.setText(hint.getContext().getString(R.string.text_course_block_actions_hint_3, items.size()));
         } else {
-            hint.setText("该时段共有 " + items.size() + " 门课程（如重修或跨班选课），点选可查看完整地点或单独调整本周安排：");
+            hint.setText(hint.getContext().getString(R.string.text_course_block_actions_hint_4, items.size()));
         }
         hint.setTextSize(12.5f);
         hint.setTextColor(G.SUB);
@@ -133,7 +128,7 @@ final class CourseBlockActions {
         for (int i = 0; i < items.size(); i++) {
             TimetableView.ConflictItem ci = items.get(i);
             if (ci.exam != null) {
-                View examCard = buildConflictExamCard(a, d, ci, holder);
+                View examCard = buildConflictExamCard(a, d, ci, holder, editor);
                 LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
                 if (i > 0) cardLp.topMargin = Math.round(10 * d);
                 root.addView(examCard, cardLp);
@@ -172,7 +167,7 @@ final class CourseBlockActions {
 
             TextView nameTv = new TextView(a);
             String prefix = ci.label != null ? "[" + ci.label + "] " : "";
-            nameTv.setText(prefix + (c.name == null ? "" : c.name));
+            nameTv.setText(nameTv.getContext().getString(R.string.text_course_block_actions_name_tv, prefix, (c.name == null ? "" : c.name)));
             nameTv.setTextSize(15f);
             nameTv.setTypeface(Typeface.DEFAULT_BOLD);
             nameTv.setTextColor(G.INK);
@@ -276,7 +271,7 @@ final class CourseBlockActions {
         return true;
     }
 
-    private static View buildConflictExamCard(Activity a, float d, TimetableView.ConflictItem ci, Dialog[] holder) {
+    private static View buildConflictExamCard(Activity a, float d, TimetableView.ConflictItem ci, Dialog[] holder, Editor editor) {
         com.ecut.campus.data.ExamCountdown.Entry ex = ci.exam;
         int barColor = G.alarm();
 
@@ -306,7 +301,7 @@ final class CourseBlockActions {
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView nameTv = new TextView(a);
-        nameTv.setText("[考试] " + ex.name);
+        nameTv.setText(nameTv.getContext().getString(R.string.text_course_block_actions_name_tv_2, ex.name));
         nameTv.setTextSize(15f);
         nameTv.setTypeface(Typeface.DEFAULT_BOLD);
         nameTv.setTextColor(G.INK);
@@ -359,6 +354,12 @@ final class CourseBlockActions {
                     "全部考试", () -> a.startActivity(new android.content.Intent(a, SdjtuExamActivity.class)),
                     "关闭");
         };
+        if (ci.replacedCourse != null && ci.replacedSession != null && editor != null) {
+            actions.addView(conflictActionChip(a, "查看原课程", false, v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                editor.open(ci.replacedCourse, ci.replacedSession);
+            }));
+        }
         actions.addView(conflictActionChip(a, "查看考试", true, v -> openExamDetail.run()));
         body.addView(actions);
         card.setOnClickListener(v -> openExamDetail.run());
@@ -390,7 +391,7 @@ final class CourseBlockActions {
         return tv;
     }
 
-    /** 课程备注（作业、带什么、提醒）：同名课程共用一条，课块右上角显示小点。 */
+    /** 课程备注（作业、带什么、提醒）：按课程标识保存，课块右上角显示小点。 */
     private static void showNoteDialog(Activity a, Timetable.Course c, Runnable refresh) {
         float d = a.getResources().getDisplayMetrics().density;
         EditText et = new EditText(a);
@@ -410,20 +411,32 @@ final class CourseBlockActions {
 
         boolean hasNote = c.note != null && !c.note.isEmpty();
         GaugeDialog.sheet(a, "NOTE · 课程备注", c.name, null, wrap,
-                "保存", () -> saveNote(a, c.name, et.getText().toString().trim(), refresh),
+                "保存", () -> saveNote(a, c.key, et.getText().toString().trim(), refresh),
                 "取消",
                 hasNote ? "清空" : null,
-                hasNote ? () -> saveNote(a, c.name, "", refresh) : null);
+                hasNote ? () -> saveNote(a, c.key, "", refresh) : null);
     }
 
-    private static void saveNote(Activity a, String name, String note, Runnable refresh) {
-        Timetable t = TimetableStore.load(a);
-        for (Timetable.Course x : t.courses) if (x.name.equals(name)) x.note = note;
-        if (!TimetableStore.save(a, t)) {
-            GaugeNotice.show(a, "保存失败");
-            return;
-        }
-        if (refresh != null) refresh.run();
+    private static void saveNote(Activity a, String key, String note, Runnable refresh) {
+        try {
+            if (CampusSyncClient.commitCourseEdit(() -> {
+                if (key == null || key.isEmpty()) return false;
+                Timetable t = TimetableStore.load(a);
+                Timetable.Course target = null;
+                for (Timetable.Course x : t.courses) {
+                    if (!key.equals(x.key)) continue;
+                    if (target != null) return false;
+                    target = x;
+                }
+                if (target == null) return false;
+                target.note = note;
+                return TimetableStore.save(a, t);
+            })) {
+                if (refresh != null) refresh.run();
+                return;
+            }
+        } catch (Exception ignored) {}
+        GaugeNotice.show(a, "备注保存失败，请刷新后重试");
     }
 
     private static Timetable.Adjust sourceOf(String type, Timetable.Course c, Timetable.Session s, int week) {
@@ -433,39 +446,92 @@ final class CourseBlockActions {
         adj.courseKey = c.key == null ? "" : c.key;
         adj.week = week;
         adj.day = s.dayOfWeek;
+        adj.sourceSlot = Timetable.Adjust.slotOf(c, s, week);
         adj.start = s.startSection;
         adj.end = s.endSection;
         return adj;
     }
 
-    private static boolean addAdjust(Timetable t, Timetable.Adjust a) {
-        for (Timetable.Adjust e : t.adjusts) {
-            if (!e.sameAs(a)) continue;
-            boolean upd = false;
-            if (!a.toLocation.isEmpty() && !a.toLocation.equals(e.toLocation)) {
-                e.toLocation = a.toLocation;
-                upd = true;
+    // 只记录这一条调整的前后状态。同步、其他编辑和切换学期后禁止整表回滚。
+    private static void changeAdjust(Activity a, Timetable.Adjust add, String removeId,
+                                     String msg, Runnable refresh) {
+        String[] term = new String[1];
+        Timetable.Adjust[] previous = new Timetable.Adjust[1];
+        try {
+            if (!CampusSyncClient.commitCourseEdit(() -> {
+                Timetable t = TimetableStore.load(a);
+                term[0] = t.semester.id;
+                for (Timetable.Adjust x : t.adjusts) {
+                    if (add == null ? removeId.equals(x.id) : x.sameAs(add)) {
+                        previous[0] = x;
+                        break;
+                    }
+                }
+                Timetable.Adjust old = previous[0];
+                if (add == null && old == null) return false;
+                if (old != null) t.adjusts.remove(old);
+                if (add != null) {
+                    add.id = old == null ? java.util.UUID.randomUUID().toString() : old.id;
+                    if (old != null && add.note.isEmpty()) add.note = old.note;
+                    if (old != null && add.toLocation.isEmpty()) add.toLocation = old.toLocation;
+                    t.adjusts.add(add);
+                }
+                return TimetableStore.save(a, t);
+            })) {
+                GaugeNotice.show(a, "调整保存失败，请刷新后重试");
+                return;
             }
-            if (!a.note.isEmpty() && !a.note.equals(e.note)) {
-                e.note = a.note;
-                upd = true;
+        } catch (Exception e) {
+            GaugeNotice.show(a, "调整保存失败，请重试");
+            return;
+        }
+        if (refresh != null) refresh.run();
+        refreshSchedule(a);
+        GaugeNotice.showUndo(a, msg, "撤销", () -> {
+            try {
+                if (!CampusSyncClient.commitCourseEdit(() -> {
+                    Timetable t = TimetableStore.load(a);
+                    if (!java.util.Objects.equals(term[0], t.semester.id)) return false;
+                    Timetable.Adjust current = null;
+                    for (Timetable.Adjust x : t.adjusts) {
+                        if (!(add == null ? removeId : add.id).equals(x.id)) continue;
+                        if (current != null) return false;
+                        current = x;
+                    }
+                    if (add == null) {
+                        if (current != null) return false;
+                        for (Timetable.Adjust x : t.adjusts) if (x.sameAs(previous[0])) return false;
+                    } else {
+                        if (current == null || !current.sameAs(add) || !current.note.equals(add.note)
+                                || !current.toLocation.equals(add.toLocation)) return false;
+                        t.adjusts.remove(current);
+                    }
+                    if (previous[0] != null) t.adjusts.add(previous[0]);
+                    return TimetableStore.save(a, t);
+                })) {
+                    GaugeNotice.show(a, "无法撤销，请刷新后重试");
+                    return;
+                }
+            } catch (Exception e) {
+                GaugeNotice.show(a, "撤销失败，请重试");
+                return;
             }
-            return upd;
-        }
-        if (a.id.isEmpty()) {
-            a.id = "a" + Long.toString(System.nanoTime() & 0xFFFFFFFFL, 36) + t.adjusts.size();
-        }
-        t.adjusts.add(a);
-        return true;
+            refreshSchedule(a);
+            if (refresh != null) refresh.run();
+        }, null);
+    }
+
+    private static void refreshSchedule(Activity a) {
+        android.content.Context app = a.getApplicationContext();
+        ClassWidget.updateAll(app);
+        ClassReminder.reschedule(app);
+        NextClassNotice.update(app);
+        CalendarSyncManager.syncIfEnabledAsync(app);
     }
 
     private static void cancelOnce(Activity a, Timetable.Course c, Timetable.Session s, int week, Runnable refresh) {
-        Timetable before = TimetableStore.load(a);
-        Timetable t = TimetableStore.load(a);
-        addAdjust(t, sourceOf(Timetable.Adjust.CANCEL, c, s, week));
-        TimetableStore.save(a, t);
-        if (refresh != null) refresh.run();
-        undoBar(a, "第" + week + "周" + Dates.cnDay(s.dayOfWeek) + "「" + c.name + "」停一次", before, refresh);
+        changeAdjust(a, sourceOf(Timetable.Adjust.CANCEL, c, s, week), null,
+                "第" + week + "周" + Dates.cnDay(s.dayOfWeek) + "「" + c.name + "」停一次", refresh);
     }
 
     /** 纸墨刻度调课面板：刻度尺选周次 + 7 天胶囊条 + 节次区间步进选择 + 新地点输入框，告别 4 列原生 NumberPicker。 */
@@ -562,8 +628,6 @@ final class CourseBlockActions {
 
         GaugeDialog.sheet(a, "MOVE · 临时调课", c.name, null, box,
                 "调过去", () -> {
-                    Timetable before = TimetableStore.load(a);
-                    Timetable t = TimetableStore.load(a);
                     Timetable.Adjust adj = sourceOf(Timetable.Adjust.MOVE, c, s, week);
                     adj.toWeek = picked[0];
                     adj.toDay = picked[1];
@@ -572,11 +636,8 @@ final class CourseBlockActions {
                     adj.toLocation = loc.getText().toString().trim();
                     if (adj.toWeek == week && adj.toDay == s.dayOfWeek && adj.toStart == s.startSection
                             && adj.toEnd == s.endSection && adj.toLocation.isEmpty()) return;
-                    addAdjust(t, adj);
-                    TimetableStore.save(a, t);
-                    if (refresh != null) refresh.run();
-                    undoBar(a, "已调到第" + adj.toWeek + "周" + Dates.cnDay(adj.toDay)
-                            + " " + adj.toStart + "-" + adj.toEnd + "节", before, refresh);
+                    changeAdjust(a, adj, null, "已调到第" + adj.toWeek + "周" + Dates.cnDay(adj.toDay)
+                            + " " + adj.toStart + "-" + adj.toEnd + "节", refresh);
                 },
                 "取消", null, null);
     }
@@ -634,18 +695,5 @@ final class CourseBlockActions {
         tv.setTextSize(10.5f);
         tv.setTextColor(G.MUTE);
         return tv;
-    }
-
-    private static void undoBar(Activity a, String msg, Timetable before, Runnable refresh) {
-        GaugeNotice.showUndo(a, msg, "撤销", () -> {
-            if (before != null) {
-                TimetableStore.save(a, before);
-                android.content.Context app = a.getApplicationContext();
-                ClassWidget.updateAll(app);
-                ClassReminder.reschedule(app);
-                NextClassNotice.update(app);
-            }
-            if (refresh != null) refresh.run();
-        }, null);
     }
 }

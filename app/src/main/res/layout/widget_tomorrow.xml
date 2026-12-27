@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wm_bg"
@@ -38,7 +38,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="明天"
+                android:text="@string/label_weli_cd"
                 android:textColor="@color/w_ink"
                 android:textSize="15.5sp"
                 android:textStyle="bold" />
@@ -50,7 +50,7 @@
                 android:layout_marginStart="6dp"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:text="早八提醒"
+                android:text="@string/label_wm_alert"
                 android:textColor="@color/w_accent"
                 android:textSize="11sp"
                 android:textStyle="bold"
@@ -63,7 +63,7 @@
                 android:layout_marginStart="8dp"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:text="周五"
+                android:text="@string/label_wm_header_right"
                 android:textColor="@color/w_sub"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -90,7 +90,7 @@
                 android:layout_gravity="center_vertical"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:text="明天没有课，可以睡个懒觉"
+                android:text="@string/label_wm_empty"
                 android:textColor="@color/w_sub"
                 android:textSize="13sp"
                 android:visibility="gone" />

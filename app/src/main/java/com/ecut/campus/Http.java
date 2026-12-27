@@ -130,6 +130,8 @@ public final class Http {
                                                     int readTimeoutMs, int maxRedirects) throws IOException {
         String url = startUrl;
         for (int hop = 0; hop <= maxRedirects; hop++) {
+            if (!com.ecut.campus.data.UpdateManifest.allowedDownloadHop(url, Updater.SITE_URL))
+                throw new IOException("不受信任的下载地址");
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(connectTimeoutMs);

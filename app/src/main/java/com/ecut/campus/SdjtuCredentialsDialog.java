@@ -33,7 +33,8 @@ final class SdjtuCredentialsDialog {
         SdjtuCredentials.Account existing = SdjtuCredentials.load(activity);
         boolean hasRecord = SdjtuCredentials.hasRecord(activity);
 
-        View form = activity.getLayoutInflater().inflate(R.layout.dialog_sdjtu_credentials, null);
+        View form = activity.getLayoutInflater().inflate(R.layout.dialog_sdjtu_credentials,
+                new android.widget.FrameLayout(activity), false);
         View userBox = form.findViewById(R.id.sdjtu_login_user_box);
         View passBox = form.findViewById(R.id.sdjtu_login_pass_box);
         EditText username = form.findViewById(R.id.sdjtu_login_username);

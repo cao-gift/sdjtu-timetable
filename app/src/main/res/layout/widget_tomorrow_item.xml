@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="08:30"
+            android:text="@string/label_et_first_class_start"
             android:textColor="@color/w_ink"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -69,7 +69,7 @@
             android:fontFamily="monospace"
             android:maxLines="1"
             android:textColor="@color/w_accent"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone" />
     </LinearLayout>

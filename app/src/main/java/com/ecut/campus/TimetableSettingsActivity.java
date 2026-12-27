@@ -339,7 +339,7 @@ public class TimetableSettingsActivity extends AppCompatActivity {
             chip.setTextColor(G.INK);
         }
         chip.setBackground(bg);
-        chip.setForeground(getDrawable(Ui.selectable(this, false)));
+        chip.setForeground(androidx.appcompat.content.res.AppCompatResources.getDrawable(this, Ui.selectable(this, false)));
         chip.setOnClickListener(click);
         return chip;
     }
@@ -627,11 +627,11 @@ public class TimetableSettingsActivity extends AppCompatActivity {
             return;
         }
         int current = WeekMath.currentWeek(startDate, WeekMath.openWeekSpan(startDate));
-        tvPreview.setText("第 " + current + " 周");
+        tvPreview.setText(tvPreview.getContext().getString(R.string.text_free_time_activity_title, current));
         String range = WeekMath.weekRangeLabel(startDate, current);
         String first = WeekMath.firstCourseLabel(startDate, cachedTimetable);
         if (tvFirstCourse != null) {
-            tvFirstCourse.setText(range + " · 首节课 " + first);
+            tvFirstCourse.setText(tvFirstCourse.getContext().getString(R.string.text_timetable_settings_activity_tv_first_course, range, first));
         }
     }
 

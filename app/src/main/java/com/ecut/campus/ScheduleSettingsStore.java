@@ -18,17 +18,28 @@ public final class ScheduleSettingsStore {
     private static final String FILE_NAME = "schedule_settings.json";
     private static final String TMP_NAME = "schedule_settings.json.tmp";
     private static final String BAK_NAME = "schedule_settings.json.bak";
-    private static final Object IO_LOCK = new Object();
+    static final Object IO_LOCK = new Object();
 
     private ScheduleSettingsStore() {}
 
     private static boolean verifyFile(File f) {
         try {
-            ScheduleSettings parsed = ScheduleSettings.fromJson(
+            ScheduleSettings parsed = ScheduleSettings.fromJsonStrict(
                     new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
             return parsed != null && parsed.sectionCount() > 0;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /** 导出时不能用屏幕展示的默认作息替换已损坏的本地配置。 */
+    static ScheduleSettings loadForBackup(Context ctx) throws Exception {
+        synchronized (IO_LOCK) {
+            File f = new File(ctx.getFilesDir(), FILE_NAME);
+            ArchiveQuarantine.recoverInterruptedReplace(f, ScheduleSettingsStore::verifyFile,
+                    ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.exists()) return ScheduleSettings.createDefault();
+            return ScheduleSettings.fromJsonStrict(readAll(new FileInputStream(f)));
         }
     }
 

@@ -4,7 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
-import android.media.ExifInterface;
+import androidx.exifinterface.media.ExifInterface;
 import android.net.Uri;
 
 import androidx.core.content.FileProvider;
@@ -81,13 +81,14 @@ final class TodoPhotoStore {
             if (oriented != bmp) bmp.recycle();
             String name = newFilename();
             File dst = new File(dir(c), name);
-            boolean ok = writeScaled(oriented, dst);
-            oriented.recycle();
-            if (!ok) {
-                dst.delete();
-                return null;
+            boolean saved = false;
+            try {
+                saved = writeScaled(oriented, dst) && validPhoto(dst);
+                return saved ? name : null;
+            } finally {
+                oriented.recycle();
+                if (!saved) dst.delete();
             }
-            return name;
         } catch (Throwable e) {
             DiagLog.error(c, "todo", "导入图片失败", e);
             return null;
@@ -114,13 +115,37 @@ final class TodoPhotoStore {
             if (bmp == null) return false;
             Bitmap oriented = applyExif(bmp, orientation);
             if (oriented != bmp) bmp.recycle();
-            byte[] jpeg = encodeScaledBytes(oriented);
-            oriented.recycle();
-            if (jpeg == null || jpeg.length == 0) return false;
-            return ArchiveQuarantine.replaceFileSafely(f, jpeg,
-                    file -> file.isFile() && file.length() > 0, ArchiveQuarantine.DEFAULT_OPS);
-        } catch (Throwable ignored) {
-            return f.exists() && f.length() > 0;
+            try {
+                byte[] jpeg = encodeScaledBytes(oriented);
+                if (jpeg != null && jpeg.length > 0 && ArchiveQuarantine.replaceFileSafely(
+                        f, jpeg, TodoPhotoStore::validPhoto, ArchiveQuarantine.DEFAULT_OPS)) {
+                    return true;
+                }
+            } finally {
+                oriented.recycle();
+            }
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            // 回退到原图前仍需确认文件可以解码，并且未超出单图备份上限。
+        }
+        return validPhoto(f);
+    }
+
+    private static boolean validPhoto(File f) {
+        if (!f.isFile() || f.length() == 0
+                || f.length() > com.ecut.campus.data.AppBackup.MAX_PHOTO_BYTES) return false;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getAbsolutePath(), bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, 64);
+            Bitmap thumb = BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+            if (thumb == null) return false;
+            thumb.recycle();
+            return true;
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            return false;
         }
     }
 

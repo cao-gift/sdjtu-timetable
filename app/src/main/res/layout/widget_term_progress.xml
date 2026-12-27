@@ -4,13 +4,13 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wtp_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="学期进度刻度"
+        android:contentDescription="@string/label_wtp_image_content_description"
         android:scaleType="fitXY" />
 
     <!-- 右上角透明热区：轻点切换统计模式（学期/本周/今日/课时/放假/毕业） -->
@@ -19,6 +19,6 @@
         android:layout_width="44dp"
         android:layout_height="36dp"
         android:layout_gravity="top|end"
-        android:contentDescription="切换统计模式"
+        android:contentDescription="@string/label_wtp_mode_btn_content_description"
         android:text="" />
 </FrameLayout>

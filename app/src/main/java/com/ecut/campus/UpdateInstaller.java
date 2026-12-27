@@ -24,7 +24,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -33,7 +34,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 应用内更新：依次从官方国内节点 → 多路加速镜像 → GitHub 直连下载新版 APK，
+ * 应用内更新：依次从官方国内节点 → GitHub 直连下载新版 APK，
  * 校验 SHA-256（清单给了的话）、包名、签名和版本号都对得上才交给系统安装。
  * 任何一项不对就换下一个来源；全部失败退回浏览器打开官网或发布页。
  */
@@ -55,7 +56,8 @@ public final class UpdateInstaller {
 
     /** Wi-Fi 下后台静默下载新版本 APK 并校验，完成后弹窗或通知提示安装。 */
     public static void startBackground(Activity a, Updater.Release r, boolean silent) {
-        if (a == null || r == null || bgDownloading) return;
+        if (a == null || r == null || bgDownloading || fgDownloading) return;
+        WeakReference<Activity> owner = new WeakReference<>(a);
         Context app = a.getApplicationContext();
         File done = target(app, r);
         bgDownloading = true;
@@ -63,12 +65,13 @@ public final class UpdateInstaller {
         if (!silent) {
             GaugeNotice.show(a, "已开始在 Wi-Fi 下后台下载 " + r.tag + "…");
         }
-        Bg.run(() -> {
+        Bg.network(() -> {
             try {
                 if (done.exists() && verify(app, done, r) == null) {
                     if (!silent) {
                         Bg.main(() -> {
-                            if (!a.isFinishing() && !a.isDestroyed()) install(a, done, r);
+                            Activity host = owner.get();
+                            if (host != null && !host.isFinishing() && !host.isDestroyed()) install(host, done, r);
                         });
                     }
                     return;
@@ -77,13 +80,13 @@ public final class UpdateInstaller {
                 if (old != null) for (File f : old) {
                     if (!f.equals(done) && !f.getName().endsWith(".fg.part")) f.delete();
                 }
-                boolean[] cancelled = {false};
+                AtomicBoolean cancelled = new AtomicBoolean();
                 for (Source s : sources(r)) {
                     if (bgCancelRequested) break;
                     File part = new File(dir(app), done.getName() + ".bg.part");
                     part.delete();
                     String err = download(s, part, r.size, cancelled, (got, total) -> {
-                        if (bgCancelRequested) cancelled[0] = true;
+                        if (bgCancelRequested) cancelled.set(true);
                         if (!silent && !bgCancelRequested) postBgProgress(app, r.tag, got, total);
                     });
                     if (bgCancelRequested) {
@@ -96,8 +99,9 @@ public final class UpdateInstaller {
                             postBgReady(app, r);
                             if (!silent) {
                                 Bg.main(() -> {
-                                    if (!a.isFinishing() && !a.isDestroyed()) {
-                                        Updater.showDialog(a, r, true);
+                                    Activity host = owner.get();
+                                    if (host != null && !host.isFinishing() && !host.isDestroyed()) {
+                                        Updater.showDialog(host, r, true);
                                     }
                                 });
                             }
@@ -209,6 +213,10 @@ public final class UpdateInstaller {
 
     public static void start(Activity a, Updater.Release r) {
         if (a == null || r == null || a.isFinishing() || a.isDestroyed()) return;
+        if (fgDownloading) {
+            GaugeNotice.show(a, "正在下载，请稍候");
+            return;
+        }
         // 前台主动点击更新时让出后台下载，避免前后台并发竞写同一 .part 文件
         bgCancelRequested = true;
         File done = target(a, r);
@@ -227,89 +235,95 @@ public final class UpdateInstaller {
         status.setPadding(0, Math.round(12 * dp), 0, 0);
         status.setText("正在检查已下载安装包…");
         box.addView(status);
-        final boolean[] cancelled = {false};
+        final AtomicBoolean cancelled = new AtomicBoolean();
         AlertDialog dlg = new AlertDialog.Builder(a)
                 .setTitle("下载 " + r.tag)
                 .setView(box)
                 .setCancelable(false)
-                .setNegativeButton("取消", (d, w) -> cancelled[0] = true)
+                .setNegativeButton("取消", (d, w) -> cancelled.set(true))
                 .show();
 
-        Context app = a.getApplicationContext();
-        Bg.run(() -> {
-            fgDownloading = true;
+        dlg.setOnDismissListener(ignored -> cancelled.set(true));
+        fgDownloading = true;
+        runDownload(a.getApplicationContext(), r, done, cancelled, new WeakReference<>(a),
+                new WeakReference<>(dlg), new WeakReference<>(bar), new WeakReference<>(status));
+    }
+
+    private static void runDownload(Context app, Updater.Release r, File done, AtomicBoolean cancelled,
+                                    WeakReference<Activity> owner, WeakReference<AlertDialog> dialog,
+                                    WeakReference<LinearProgressIndicator> progress, WeakReference<TextView> label) {
+        Bg.network(() -> {
+            String lastError = "";
+            boolean ready = false;
+            File part = new File(dir(app), done.getName() + ".fg.part");
             try {
-            if (done.exists() && verify(app, done, r) == null) {
-                Bg.main(() -> {
-                    if (a.isFinishing() || a.isDestroyed()) return;
-                    if (dlg.isShowing()) dlg.dismiss();
-                    install(a, done, r);
-                });
-                return;
-            }
-            // 别的版本的旧包先清掉（不删后台正在收尾的 .bg.part）
-            File[] old = dir(app).listFiles();
-            if (old != null) for (File f : old) {
-                if (!f.equals(done) && !f.getName().endsWith(".bg.part")) f.delete();
-            }
-            String lastErr = "";
-            for (Source s : sources(r)) {
-                if (cancelled[0]) break;
-                Bg.main(() -> {
-                    bar.setIndeterminate(true);
-                    status.setText("正在从" + s.label + "下载…");
-                });
-                File part = new File(dir(app), done.getName() + ".fg.part");
-                part.delete();
-                String err = download(s, part, r.size, cancelled, (got, total) -> Bg.main(() -> {
-                    if (total > 0) {
-                        bar.setIndeterminate(false);
-                        bar.setProgressCompat((int) (got * 1000 / total), false);
+                ready = done.exists() && verify(app, done, r) == null;
+                for (Source source : sources(r)) {
+                    if (ready || cancelled.get()) break;
+                    Progress update = (got, total) -> Bg.main(() -> {
+                        Activity a = owner.get();
+                        AlertDialog dlg = dialog.get();
+                        TextView status = label.get();
+                        LinearProgressIndicator bar = progress.get();
+                        if (a == null || a.isFinishing() || a.isDestroyed() || dlg == null || !dlg.isShowing()
+                                || status == null || bar == null || cancelled.get()) {
+                            cancelled.set(true);
+                            return;
+                        }
+                        bar.setIndeterminate(total <= 0);
+                        if (total > 0) bar.setProgressCompat((int) (got * 1000 / total), false);
+                        status.setText(got < 0 ? "正在校验安装包…" : got == 0 ? "正在从" + source.label + "下载…"
+                                : String.format(Locale.US, "%s · %.1f / %s MB", source.label, got / 1048576.0,
+                                total > 0 ? String.format(Locale.US, "%.1f", total / 1048576.0) : "?"));
+                    });
+                    update.on(0, 0);
+                    String error = download(source, part, r.size, cancelled, update);
+                    if (cancelled.get()) break;
+                    if (error == null) {
+                        update.on(-1, 0);
+                        error = verify(app, part, r);
+                        if (error == null) {
+                            ready = part.renameTo(done);
+                            if (!ready) error = "保存失败";
+                        }
                     }
-                    status.setText(String.format(Locale.US, "%s · %.1f / %s MB", s.label, got / 1048576.0,
-                            total > 0 ? String.format(Locale.US, "%.1f", total / 1048576.0) : "?"));
-                }));
-                if (err == null) {
-                    Bg.main(() -> status.setText("正在校验安装包…"));
-                    err = verify(a, part, r);
-                    if (err == null && part.renameTo(done)) {
-                        Bg.main(() -> {
-                            if (a.isFinishing() || a.isDestroyed()) return;
-                            if (dlg.isShowing()) dlg.dismiss();
-                            install(a, done, r);
-                        });
-                        return;
+                    if (error != null) {
+                        lastError = source.label + "：" + error;
+                        DiagLog.log(app, "update", "下载失败 " + lastError);
                     }
-                    if (err == null) err = "保存失败";
                 }
-                part.delete();
-                if (cancelled[0]) return;
-                lastErr = s.label + "：" + err;
-                DiagLog.log(a, "update", "下载失败 " + lastErr);
-            }
-            if (cancelled[0]) return;
-            final String fe = lastErr;
-            Bg.main(() -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
-                if (dlg.isShowing()) dlg.dismiss();
-                new AlertDialog.Builder(a)
-                        .setTitle("没下载成功")
-                        .setMessage((fe.isEmpty() ? "" : fe + "\n\n") + "可以去官网或发布页用浏览器下载。")
-                        .setNegativeButton("关闭", null)
-                        .setPositiveButton("打开下载页", (d, w) -> Updater.open(a,
-                                r.pageUrl == null || r.pageUrl.isEmpty() ? Updater.defaultDownloadPageUrl() : r.pageUrl))
-                        .show();
-            });
+            } catch (RuntimeException error) {
+                lastError = "无法访问下载文件";
+                DiagLog.error(app, "update", lastError, error);
             } finally {
+                part.delete();
                 fgDownloading = false;
             }
+            boolean success = ready;
+            String message = lastError;
+            Bg.main(() -> {
+                Activity a = owner.get();
+                AlertDialog dlg = dialog.get();
+                if (cancelled.get() || a == null || a.isDestroyed() || a.isFinishing()
+                        || dlg == null || !dlg.isShowing()) return;
+                dlg.dismiss();
+                if (success) {
+                    install(a, done, r);
+                    return;
+                }
+                new AlertDialog.Builder(a).setTitle("没下载成功")
+                        .setMessage(message + "\n可以前往官网或发布页下载。")
+                        .setNegativeButton("关闭", null)
+                        .setPositiveButton("打开下载页", (d, w) -> Updater.open(a, Updater.defaultDownloadPageUrl()))
+                        .show();
+            });
         });
     }
 
     interface Progress { void on(long got, long total); }
 
     /** 成功返回 null，否则返回一句原因。 */
-    static String download(Source s, File out, long expectSize, boolean[] cancelled, Progress cb) {
+    static String download(Source s, File out, long expectSize, AtomicBoolean cancelled, Progress cb) {
         HttpURLConnection c = null;
         try {
             c = Http.openHttpsStream(s.url, 8_000, 15_000, 6);
@@ -323,7 +337,7 @@ public final class UpdateInstaller {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) {
-                    if (cancelled[0]) return "已取消";
+                    if (cancelled.get()) return "已取消";
                     fo.write(buf, 0, n);
                     got += n;
                     long now = System.currentTimeMillis();
@@ -349,13 +363,14 @@ public final class UpdateInstaller {
     /** 校验通过返回 null。 */
     static String verify(Context c, File apk, Updater.Release r) {
         try {
-            if (r.sha256 != null && !r.sha256.isEmpty() && !r.sha256.equalsIgnoreCase(sha256(apk))) {
+            if (r.sha256 == null || r.sha256.isEmpty() || !r.sha256.equalsIgnoreCase(sha256(apk))) {
                 return "校验值不对（文件可能被改过）";
             }
             PackageInfo pi = archiveInfo(c, apk);
             if (pi == null) return "不是有效的安装包";
             if (!c.getPackageName().equals(pi.packageName)) return "不是驴驴课表的安装包";
             if (pi.getLongVersionCode() <= BuildConfig.VERSION_CODE) return "版本没有比现在新";
+            if (pi.getLongVersionCode() != r.versionCode) return "版本与更新清单不一致";
             PackageInfo me = c.getPackageManager()
                     .getPackageInfo(c.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
             Set<String> mine = certs(me), theirs = certs(pi);
@@ -412,7 +427,7 @@ public final class UpdateInstaller {
                             a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                     Uri.parse("package:" + a.getPackageName())));
                         } catch (Exception e) {
-                            a.startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                            ShareFiles.launch(a, new Intent(Settings.ACTION_SECURITY_SETTINGS), -1);
                         }
                     })
                     .show();

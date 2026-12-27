@@ -77,7 +77,7 @@ public final class ToolboxWidget extends AppWidgetProvider {
             i = new Intent(c, WebShellActivity.class)
                     .putExtra(WebShellActivity.EXTRA_TARGET_KEY, "portal");
         } else if (WidgetToolbox.ACT_SYNC.equals(key)) {
-            i = new Intent(c, MainActivity.class)
+            i = MainActivity.internalAction(c)
                     .putExtra(MainActivity.EXTRA_ACTION, "sync")
                     .putExtra(MainActivity.EXTRA_VALUE, "timetable");
         } else {

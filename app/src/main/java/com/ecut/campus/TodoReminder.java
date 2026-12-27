@@ -198,9 +198,14 @@ public final class TodoReminder {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
-            if (intent.getAction() == null) post(c, intent);
+            if (intent == null) return;
+            if (intent.getAction() == null) {
+                post(c, intent);
+                ClassWidget.updateAll(c);
+            } else if (!NextClassNotice.isSystemRefresh(intent.getAction())) {
+                return;
+            }
             reschedule(c);
-            ClassWidget.updateAll(c);
         }
     }
 }

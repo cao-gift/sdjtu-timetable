@@ -18,7 +18,6 @@ import com.ecut.campus.data.ExamCountdown;
 import com.ecut.campus.data.IcsExporter;
 import com.ecut.campus.data.SemesterArchive;
 import com.ecut.campus.data.Timetable;
-import com.ecut.campus.data.TimetableStore;
 
 import org.json.JSONObject;
 
@@ -154,7 +153,7 @@ final class CalendarSyncManager {
         enqueueAsync(ctx, false);
     }
 
-    /** 考试安排同步成功后，仅串行增量更新日历中的考试事件，绝不改动正在使用的课程日程。 */
+    /** 同学期考试可能替代课程或被撤回，需同时更新已托管课程。 */
     static void syncExamsIfEnabledAsync(Context ctx) {
         enqueueAsync(ctx, true);
     }
@@ -220,32 +219,43 @@ final class CalendarSyncManager {
                 return res;
             }
 
-            Timetable t = null;
-            List<IcsExporter.CalendarEvent> events = new ArrayList<>();
-            if (!examsOnly) {
-                t = resolveTargetTimetable(ctx, manualTrigger);
-                if (t == null || t.courses.isEmpty()) {
-                    res.error = "当前还没有本地课表可写入";
-                    return res;
-                }
-                String rawStart = (t.semester != null && t.semester.startDate != null && !t.semester.startDate.isEmpty())
-                        ? t.semester.startDate : Prefs.semesterStartDate(ctx);
-                String start = WeekMath.normalizeToMonday(rawStart);
-                if (start.isEmpty()) {
-                    res.error = "请先在「课表设置」中设置第 1 周开学日期";
-                    return res;
-                }
-                t.semester.startDate = start;
-                if (t.semester.totalWeeks <= 0) t.semester.totalWeeks = Prefs.storedTotalWeeks(ctx);
-                ScheduleSettings sched = ScheduleSettingsStore.load(ctx);
-                events = IcsExporter.collectEvents(t, sched);
-            }
-
             JSONObject examSnap = SdjtuStudyStore.load(ctx, SdjtuAcademicPages.Feature.EXAMS);
             JSONObject examData = examSnap == null ? null : examSnap.optJSONObject("data");
             String examTerm = examData == null ? "" : examData.optString("term", "").trim();
-            List<ExamCountdown.Entry> exams = ExamReminder.loadEntries(ctx);
-            boolean includeExams = examsOnly || shouldIncludeExamsForTimetable(t, examTerm);
+            List<ExamCountdown.Entry> exams = ExamCountdown.parseAll(examData);
+            Timetable t = resolveTargetTimetable(ctx, manualTrigger);
+            boolean sameTerm = shouldIncludeExamsForTimetable(t, examTerm);
+            if (examsOnly && sameTerm && t != null && !Prefs.calendarTargetSemesterId(ctx).isEmpty()
+                    && !WeekMath.normalizeToMonday(t.semester.startDate).isEmpty()) {
+                examsOnly = false;
+            }
+            // 缺失或损坏的快照不代表教务确认撤回全部考试。
+            boolean usableExams = examData != null && (exams.isEmpty()
+                    || exams.stream().anyMatch(ExamCountdown.Entry::hasExactStart));
+            if (examsOnly && !usableExams) {
+                res.error = "考试安排不可读，已保留原日程";
+                return res;
+            }
+            boolean includeExams = usableExams && (examsOnly || sameTerm);
+            List<IcsExporter.CalendarEvent> events = new ArrayList<>();
+            if (!examsOnly) {
+                if (t == null || (t.courses.isEmpty() && !confirmedEmpty(ctx, t))) {
+                    res.error = "当前还没有本地课表可写入";
+                    return res;
+                }
+                if (!t.courses.isEmpty()) {
+                    String rawStart = t.semester.startDate.isEmpty() ? Prefs.semesterStartDate(ctx) : t.semester.startDate;
+                    String start = WeekMath.normalizeToMonday(rawStart);
+                    if (start.isEmpty()) {
+                        res.error = "请先在「课表设置」中设置第 1 周开学日期";
+                        return res;
+                    }
+                    t.semester.startDate = start;
+                    if (t.semester.totalWeeks <= 0) t.semester.totalWeeks = Prefs.storedTotalWeeks(ctx);
+                    events = IcsExporter.collectEvents(t, ScheduleSettingsStore.load(ctx),
+                            includeExams ? exams : Collections.emptyList());
+                }
+            }
             res.includedExams = includeExams;
 
             ContentResolver cr = ctx.getContentResolver();
@@ -380,24 +390,20 @@ final class CalendarSyncManager {
     }
 
     /** 手动触发同步当前正在查看的学期；后台自动同步始终锚定已选定的日历目标学期，避免查看历史学期时误替换当前课表。 */
+    private static boolean confirmedEmpty(Context ctx, Timetable t) {
+        String id = Prefs.calendarTargetSemesterId(ctx);
+        return !id.isEmpty() && t.semester != null && id.equals(t.semester.id);
+    }
+
     private static Timetable resolveTargetTimetable(Context ctx, boolean manualTrigger) {
-        if (!manualTrigger) {
-            String targetId = Prefs.calendarTargetSemesterId(ctx);
-            if (!targetId.isEmpty()) {
-                Timetable anchored = SemesterArchive.loadSemester(ctx, targetId);
-                if (anchored != null && !anchored.courses.isEmpty()) {
-                    return anchored;
-                }
-            }
-        }
-        return TimetableStore.load(ctx);
+        return SemesterArchive.loadForCalendar(ctx, manualTrigger ? "" : Prefs.calendarTargetSemesterId(ctx));
     }
 
     /** 仅当考试所属学期与课表学期一致（或考试数据未标注学期）时才一并写入，防止不同学期课程与考试混写。 */
-    private static boolean shouldIncludeExamsForTimetable(Timetable t, String examTerm) {
-        if (examTerm == null || examTerm.isEmpty()) return true;
+    static boolean shouldIncludeExamsForTimetable(Timetable t, String examTerm) {
+        if (examTerm == null || examTerm.trim().isEmpty()) return true;
         if (t == null || t.semester == null || t.semester.id == null || t.semester.id.trim().isEmpty()) return true;
-        return examTerm.equals(t.semester.id.trim());
+        return examTerm.trim().equals(t.semester.id.trim());
     }
 
     private static Uri syncAdapterEventsUri() {

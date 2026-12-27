@@ -67,7 +67,7 @@ final class SdjtuDirectStudy {
                                 AtomicBoolean cancelled, Consumer<Outcome> onResult) {
         Context app = ctx.getApplicationContext();
         SyncTiming timing = new SyncTiming(SystemClock.elapsedRealtime());
-        Bg.run(() -> {
+        Bg.network(() -> {
             Outcome out;
             try {
                 out = feature == SdjtuAcademicPages.Feature.ROOMS
@@ -91,7 +91,7 @@ final class SdjtuDirectStudy {
     static void fetchExamsAsync(Context ctx, AtomicBoolean cancelled, Consumer<Outcome> onResult) {
         Context app = ctx.getApplicationContext();
         SyncTiming timing = new SyncTiming(SystemClock.elapsedRealtime());
-        Bg.run(() -> {
+        Bg.network(() -> {
             Outcome out;
             try {
                 out = fetchExamsBlocking(app, cancelled);
@@ -389,7 +389,12 @@ final class SdjtuDirectStudy {
             for (int i = 0; i < parsed.exams.length(); i++) {
                 allExams.put(parsed.exams.opt(i));
             }
-            if (parsed.nextPageUrl.isEmpty() || !seenPages.add(parsed.nextPageUrl)) break;
+            if (parsed.requiresBrowser) return new ExamBranch(null, false, false, "incomplete_page");
+            if (parsed.nextPageUrl.isEmpty()) break;
+            if (pg + 1 >= MAX_EXAM_PAGES || parsed.nextPageUrl.equals(currentUrl)
+                    || !seenPages.add(parsed.nextPageUrl)) {
+                return new ExamBranch(null, false, false, "incomplete_pagination");
+            }
             PageResp nextResp = httpRequest(parsed.nextPageUrl, currentUrl, null, cancelled);
             if (nextResp.expired) return new ExamBranch(null, true, false, "next_expired");
             if (nextResp.body == null) return new ExamBranch(null, false, false, "next_err");

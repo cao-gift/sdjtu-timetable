@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools">
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_fragment_settings_49" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/row_advanced_toggle"
+                style="@style/G.Row">
+
+                <TextView
+                    style="@style/G.RowIndex"
+                    android:text="@string/label_fragment_settings_50" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_51" />
+
+                    <TextView
+                        style="@style/G.RowSub"
+                        android:text="@string/label_fragment_settings_52" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_advanced_chevron"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:text="@string/label_tv_advanced_chevron"
+                    android:textColor="?attr/gMute"
+                    android:textSize="16sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/box_advanced_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <View style="@style/G.Hair" />
+
+                <LinearLayout
+                    android:id="@+id/row_widget_bg_allow"
+                    style="@style/G.Row">
+
+                    <TextView
+                        style="@style/G.RowIndex"
+                        android:text="@string/label_activity_timetable_settings_4" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/G.RowTitle"
+                            android:text="@string/label_fragment_settings_53" />
+
+                        <TextView
+                            android:id="@+id/tv_widget_bg_allow_sub"
+                            style="@style/G.RowSub"
+                            android:text="@string/label_tv_widget_bg_allow_sub" />
+                    </LinearLayout>
+
+                    <TextView style="@style/G.RowChevron" />
+                </LinearLayout>
+
+                <View style="@style/G.Hair" />
+
+                <LinearLayout
+                    android:id="@+id/row_export_diag"
+                    style="@style/G.Row">
+
+                    <TextView
+                        style="@style/G.RowIndex"
+                        android:text="@string/label_fragment_settings_5" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/G.RowTitle"
+                            android:text="@string/label_fragment_settings_54" />
+
+                        <TextView
+                            android:id="@+id/tv_diag_sub"
+                            style="@style/G.RowSub"
+                            android:text="@string/label_tv_diag_sub" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tv_diag_trail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:fontFamily="monospace"
+                        android:text="@string/label_tv_diag_trail"
+                        android:textColor="?attr/gMute"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <View style="@style/G.Hair" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:id="@+id/tv_settings_data_summary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="@string/label_tv_settings_data_summary"
+                        android:textColor="?attr/gSub"
+                        android:textSize="12.5sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_full_backup"
+                            style="@style/Gauge.Button.Outline"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="@string/label_btn_full_backup"
+                            android:textSize="13sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_full_restore"
+                            style="@style/Gauge.Button.Outline"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:layout_marginStart="10dp"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="@string/label_btn_full_restore"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btn_clear_local_data"
+                            style="@style/Gauge.Button.Danger"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/label_btn_clear_local_data"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</merge>

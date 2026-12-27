@@ -88,7 +88,7 @@ public final class GradeDiff {
      * - 已匹配新版完整键（sem|id|examType）：直接保留；
      * - 旧版两段键（sem|id）或纯课程号/课名键（id）：查最新成绩表转换为新版完整键；
      *   若同课程存在多条记录（如正考+补考），采取保守遮挡策略保留全部匹配项，防止剧透未查看成绩；
-     * - 仅在最新成绩表中完全无匹配的键才会被清除。
+     * - 已撤回、重新待审或未公布的成绩不保留未读标记。
      */
     public static Set<String> migrateAndPruneUnreadKeys(Set<String> existingKeys, Grades latestGrades) {
         Set<String> out = new HashSet<>();
@@ -103,6 +103,7 @@ public final class GradeDiff {
             if (s == null || s.courses == null) continue;
             for (Grades.CourseGrade c : s.courses) {
                 if (c == null) continue;
+                if (Grades.isScorePending(c.score, c.scoreValue)) continue;
                 String full = key(s, c);
                 validFull.add(full);
                 String leg = legacyKey(s.id, c);

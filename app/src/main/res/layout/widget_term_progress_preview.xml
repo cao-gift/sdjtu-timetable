@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -23,9 +23,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="TERM · 学期进度"
+            android:text="@string/label_widget_term_progress_preview"
             android:textColor="@color/w_sub"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
@@ -35,7 +35,7 @@
             android:fontFamily="monospace"
             android:gravity="center_vertical"
             android:includeFontPadding="false"
-            android:text="42%"
+            android:text="@string/label_widget_term_progress_preview_2"
             android:textColor="@color/w_ink"
             android:textSize="32sp"
             android:textStyle="bold" />
@@ -54,7 +54,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="第 08 / 18 周 · 剩 70 天"
+            android:text="@string/label_widget_term_progress_preview_3"
             android:textColor="@color/w_sub"
             android:textSize="11sp" />
     </LinearLayout>

@@ -1,0 +1,368 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/settings_page_general"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/btn_settings_back_general"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_marginStart="-6dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="6dp"
+        android:fontFamily="monospace"
+        android:text="@string/label_btn_settings_back_tt"
+        android:textColor="?attr/gSub"
+        android:textSize="13sp" />
+
+    <TextView
+        style="@style/G.PageTitle"
+        android:layout_marginTop="4dp"
+        android:text="@string/label_fragment_settings_33" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="@string/label_fragment_settings_34"
+        android:textColor="?attr/gSub"
+        android:textSize="12.5sp" />
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_fragment_settings_35" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                style="@style/G.RowTitle"
+                android:text="@string/label_fragment_settings_36" />
+
+            <LinearLayout
+                android:id="@+id/seg_theme"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="18dp"
+                android:orientation="horizontal" />
+
+            <TextView
+                style="@style/G.RowTitle"
+                android:text="@string/label_fragment_settings_37" />
+
+            <LinearLayout
+                android:id="@+id/seg_night_mode"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal" />
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_pin_kicker" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/row_widget_pin"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_activity_timetable_settings_4" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_fragment_settings_38" />
+
+                <TextView
+                    android:id="@+id/tv_widget_pin_sub"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_widget_pin_sub" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/label_fragment_settings_39"
+                android:textColor="?attr/gMute"
+                android:textSize="18sp" />
+        </LinearLayout>
+
+        <View style="@style/G.Hair" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/G.RowIndex"
+                    android:layout_marginTop="3dp"
+                    android:text="@string/label_fragment_settings_5" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_40" />
+
+                    <TextView
+                        android:id="@+id/tv_widget_bg_sub"
+                        style="@style/G.RowSub"
+                        android:text="@string/label_tv_widget_bg_sub" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/box_widget_live_preview"
+                android:layout_width="match_parent"
+                android:layout_height="156dp"
+                android:layout_marginTop="12dp" />
+
+            <LinearLayout
+                android:id="@+id/seg_widget_bg"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal" />
+
+            <LinearLayout
+                android:id="@+id/box_widget_mask"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:text="@string/label_fragment_settings_41"
+                        android:textColor="?attr/gMute"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:id="@+id/tv_widget_mask"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="@string/label_tv_widget_mask"
+                        android:textColor="?attr/gInk"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <FrameLayout
+                    android:id="@+id/container_widget_mask_dial"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp" />
+
+                <TextView
+                    android:id="@+id/tv_widget_bg_hint"
+                    style="@style/G.RowSub"
+                    android:layout_width="match_parent"
+                    android:text="@string/label_tv_widget_bg_hint" />
+
+                <TextView
+                    android:id="@+id/btn_widget_bg_reset"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end"
+                    android:layout_marginTop="8dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:padding="6dp"
+                    android:text="@string/label_btn_widget_bg_reset"
+                    android:textColor="?attr/gDanger"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_fragment_settings_42" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <LinearLayout
+                android:id="@+id/row_grade_notify"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_43" />
+
+                    <TextView
+                        style="@style/G.RowSub"
+                        android:text="@string/label_fragment_settings_44" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_grade_notify"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_schedule_change_notify"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_45" />
+
+                    <TextView
+                        style="@style/G.RowSub"
+                        android:text="@string/label_fragment_settings_46" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_schedule_change_notify"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_class_remind"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_47" />
+
+                    <TextView
+                        android:id="@+id/tv_class_remind_sub"
+                        style="@style/G.RowSub"
+                        android:text="@string/label_tv_class_remind_sub" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_class_remind"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/row_next_class_notice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/G.RowTitle"
+                        android:text="@string/label_fragment_settings_48" />
+
+                    <TextView
+                        android:id="@+id/tv_next_class_notice_sub"
+                        style="@style/G.RowSub"
+                        android:text="@string/label_tv_next_class_notice_sub" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_next_class_notice"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <include layout="@layout/settings_advanced" />
+
+</LinearLayout>

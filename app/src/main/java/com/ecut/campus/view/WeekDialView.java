@@ -201,6 +201,13 @@ public class WeekDialView extends View {
         return (alpha << 24) | (color & 0x00FFFFFF);
     }
 
+    @Override public boolean performClick() {
+        boolean handled = super.performClick();
+        if (pickListener == null) return handled;
+        pickListener.onPicked(week);
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (velocityTracker == null) velocityTracker = VelocityTracker.obtain();
@@ -247,7 +254,7 @@ public class WeekDialView extends View {
                             Math.round(scrollPos + (event.getY() - getHeight() / 2f) / rowH) + 1));
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                     setWeek(tapped);
-                    if (pickListener != null) pickListener.onPicked(week);
+                    performClick();
                     return true;
                 }
                 float maxPos = totalWeeks - 1;

@@ -22,7 +22,7 @@ import androidx.dynamicanimation.animation.SpringForce;
  * 课表跟着实时换；松手停在那一周。单击立刻打开周菜单；
  * 边缘回弹与数字滚动均采用可打断的 SpringAnimation；同时提供 TalkBack 读屏手势支持。
  */
-public final class WeekScrubber implements View.OnTouchListener {
+public final class WeekScrubber {
 
     public interface Host {
         int viewedWeek();
@@ -32,11 +32,11 @@ public final class WeekScrubber implements View.OnTouchListener {
         void previewWeek(int week);
         /** 松手：真正切到这一周。 */
         void commitWeek(int week);
-        void onTitleClick(View v);
     }
 
     private final Host host;
     private final GestureDetector detector;
+    private boolean tapped;
     private final float stepPx;
     private final int slop;
     private float downX;
@@ -57,7 +57,7 @@ public final class WeekScrubber implements View.OnTouchListener {
 
             @Override
             public boolean onSingleTapUp(MotionEvent e) {
-                host.onTitleClick(title);
+                tapped = true;
                 return true;
             }
         });
@@ -102,8 +102,7 @@ public final class WeekScrubber implements View.OnTouchListener {
                     return true;
                 }
                 if (action == AccessibilityNodeInfoCompat.ACTION_CLICK) {
-                    host.onTitleClick(hostView);
-                    return true;
+                    return hostView.performClick();
                 }
                 return super.performAccessibilityAction(hostView, action, args);
             }
@@ -120,8 +119,10 @@ public final class WeekScrubber implements View.OnTouchListener {
         return Math.max(1, Math.min(Math.max(1, total), w));
     }
 
-    @Override
-    public boolean onTouch(View v, MotionEvent e) {
+    boolean tapped() { return tapped; }
+
+    boolean handle(View v, MotionEvent e) {
+        tapped = false;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 cancelSprings(v);

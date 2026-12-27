@@ -10,7 +10,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.List;
 
-/** 检查新版本：优先请求自有官网静态清单，失败后依次回退多路加速镜像与 GitHub Releases。 */
+/** 检查新版本：优先请求自有官网静态清单，失败后回退到 GitHub Release 的签名清单。 */
 public final class Updater {
     private Updater() {}
 
@@ -54,24 +54,30 @@ public final class Updater {
         return hasOfficialSite() ? SITE_URL + "/" : RELEASES_URL;
     }
 
-    public static void fetchLatest(Callback cb) {
-        Bg.io(() -> {
-            Release r = null;
-            List<UpdateManifest.Endpoint> endpoints = UpdateManifest.checkEndpoints(SITE_URL, REPO);
-            String defaultPage = defaultDownloadPageUrl();
-            for (UpdateManifest.Endpoint ep : endpoints) {
-                String body = fetchJson(ep);
-                if (body == null) continue;
-                UpdateManifest.ReleaseInfo info = ep.kind == UpdateManifest.KIND_GITHUB_API
-                        ? UpdateManifest.parseGitHubReleaseJson(body, defaultPage)
-                        : UpdateManifest.parseOfficialJson(body, ep.baseUrl, defaultPage);
-                if (info != null) {
-                    r = toRelease(info);
-                    break;
+    public static void fetchLatest(Context context, Callback cb) {
+        Context app = context.getApplicationContext();
+        Bg.network(() -> {
+            Release latest = null;
+            try {
+                android.content.pm.PackageInfo pkg = app.getPackageManager().getPackageInfo(
+                        app.getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                android.content.pm.Signature[] signers = pkg.signingInfo.getApkContentsSigners();
+                if (signers.length != 1) throw new IllegalStateException("需要唯一的应用签名证书");
+                java.security.PublicKey key = java.security.cert.CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new java.io.ByteArrayInputStream(signers[0].toByteArray())).getPublicKey();
+                for (UpdateManifest.Endpoint ep : UpdateManifest.checkEndpoints(SITE_URL, REPO)) {
+                    UpdateManifest.ReleaseInfo info = UpdateManifest.verified(fetchJson(ep), SITE_URL, REPO, key);
+                    if (info != null) {
+                        latest = toRelease(info);
+                        break;
+                    }
                 }
+            } catch (Exception error) {
+                DiagLog.error(app, "update", "更新签名校验失败", error);
             }
-            return r;
-        }, cb::done);
+            Release result = latest;
+            Bg.main(() -> cb.done(result));
+        });
     }
 
     private static String fetchJson(UpdateManifest.Endpoint ep) {
@@ -84,7 +90,7 @@ public final class Updater {
             opts.headers.put("Accept", ep.kind == UpdateManifest.KIND_GITHUB_API
                     ? "application/vnd.github+json" : "application/json");
             opts.headers.put("Cache-Control", "no-cache");
-            opts.redirectValidator = next -> next.startsWith("https://");
+            opts.redirectValidator = next -> UpdateManifest.allowedDownloadHop(next, SITE_URL);
             Http.Response resp = Http.get(ep.url, opts);
             return resp.code == 200 && !resp.body.isEmpty() ? resp.body : null;
         } catch (Exception ignored) {
@@ -194,7 +200,7 @@ public final class Updater {
         if (now - Prefs.updateCheckedAt(a) < AUTO_INTERVAL) return;
         if (autoChecking) return;
         autoChecking = true;
-        fetchLatest(r -> {
+        fetchLatest(app, r -> {
             autoChecking = false;
             if (r == null) return;
             recordCheckResult(app, r);

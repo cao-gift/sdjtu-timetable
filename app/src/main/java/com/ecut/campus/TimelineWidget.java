@@ -59,7 +59,7 @@ public final class TimelineWidget extends AppWidgetProvider {
         int week = Dates.valid(x.start) ? Dates.weekOf(x.start, ymd) : 0;
         int semState = ClassWidget.state(x, week);
         List<DayPlan.Item> today = semState == WidgetDay.OK ? ClassPlans.day(x, ymd) : null;
-        return WidgetTimeline.build(semState, ymd, week, today, ExamReminder.loadEntries(c), nowMin, cfg);
+        return WidgetTimeline.build(semState, ymd, week, today, x.exams, nowMin, cfg);
     }
 
     static void render(Context c, AppWidgetManager m, int[] ids) {

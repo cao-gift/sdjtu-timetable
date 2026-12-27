@@ -167,6 +167,10 @@ final class SdjtuStudySync {
             settings.setLoadWithOverviewMode(true);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            settings.setSavePassword(false);
+            settings.setSaveFormData(false);
+            web.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             // 将学校菜单的 target=_blank 和 window.open 作为同一窗口的导航，保留表单 POST。
             settings.setSupportMultipleWindows(false);
             settings.setJavaScriptCanOpenWindowsAutomatically(true);
@@ -243,6 +247,12 @@ final class SdjtuStudySync {
     }
 
     private final class Client extends WebViewClient {
+        @Override public void onReceivedSslError(WebView view, android.webkit.SslErrorHandler ssl,
+                                                  android.net.http.SslError error) {
+            ssl.cancel();
+            fail("学校门户证书校验失败，已停止连接", false);
+        }
+
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if (request != null && SdjtuWebResourceFilter.shouldBlockInHiddenSync(
                     request.getUrl() != null ? request.getUrl().toString() : null, request.isForMainFrame())) {

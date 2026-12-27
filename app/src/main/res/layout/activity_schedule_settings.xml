@@ -3,7 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/gBg"
     android:orientation="vertical">
 
     <LinearLayout
@@ -18,9 +17,9 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回"
+            android:contentDescription="@string/label_btn_course_back_content_description"
             android:gravity="center"
-            android:text="‹"
+            android:text="@string/label_btn_course_back"
             android:textColor="?attr/gInk"
             android:textSize="30sp" />
 
@@ -28,7 +27,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="上课时间"
+            android:text="@string/label_activity_schedule_settings"
             android:textColor="?attr/gInk"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -38,7 +37,7 @@
             style="@style/Gauge.Button.Compact"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="保存" />
+            android:text="@string/label_btn_course_save" />
     </LinearLayout>
 
     <ScrollView
@@ -74,7 +73,8 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="第 1 节开始时间"
+                            android:labelFor="@id/et_first_class_start"
+                            android:text="@string/label_activity_schedule_settings_2"
                             android:textColor="?attr/gInk"
                             android:textSize="15sp"
                             android:textStyle="bold" />
@@ -83,12 +83,12 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="后续节次按时长与课间自动顺延"
+                            android:text="@string/label_activity_schedule_settings_3"
                             android:textColor="?attr/gMute"
                             android:textSize="11.5sp" />
                     </LinearLayout>
 
-                    <EditText
+                    <EditText android:importantForAutofill="no"
                         android:id="@+id/et_first_class_start"
                         android:layout_width="84dp"
                         android:layout_height="48dp"
@@ -97,7 +97,7 @@
                         android:gravity="center"
                         android:inputType="time"
                         android:paddingHorizontal="8dp"
-                        android:text="08:30"
+                        android:text="@string/label_et_first_class_start"
                         android:textColor="?attr/gInk"
                         android:textColorHint="?attr/gMute"
                         android:textSize="14sp" />
@@ -107,7 +107,7 @@
             <TextView
                 style="@style/G.SectionLabel"
                 android:layout_marginTop="18dp"
-                android:text="SECTIONS · 每节时长与课后休息" />
+                android:text="@string/label_activity_schedule_settings_4" />
 
             <LinearLayout
                 android:id="@+id/section_settings_container"
@@ -121,7 +121,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
-                android:text="恢复默认上课时间" />
+                android:text="@string/label_btn_schedule_reset" />
 
         </LinearLayout>
     </ScrollView>

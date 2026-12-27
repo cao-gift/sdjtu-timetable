@@ -150,7 +150,7 @@ public class FreeTimeActivity extends AppCompatActivity {
         nav.setGravity(Gravity.CENTER_VERTICAL);
         TextView prev = navBtn("‹", v -> shiftWeek(-1));
         TextView title = new TextView(this);
-        title.setText("第 " + (week < 10 ? "0" + week : week) + " 周");
+        title.setText(title.getContext().getString(R.string.text_week_padded, week));
         title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         title.setTextSize(20f);
         title.setTextColor(G.INK);
@@ -203,7 +203,7 @@ public class FreeTimeActivity extends AppCompatActivity {
                 } else s++;
             }
             if (sb.length() == 0) continue;
-            Ui.row(this, card, String.format("%02d", idx++), "周" + DAYS[d], sb.toString(), "", null);
+            Ui.row(this, card, String.format(java.util.Locale.US, "%02d", idx++), "周" + DAYS[d], sb.toString(), "", null);
         }
         if (idx == 1) Ui.row(this, card, "--", "这周没有大家都空的时段", "换一周或调整上方勾选的同学试试", "", null);
 
@@ -289,9 +289,19 @@ public class FreeTimeActivity extends AppCompatActivity {
         private final float d;
         private final GestureDetector detector;
 
+        private final OnCellTap cellTap;
+        private int clickDay, clickSection;
+        private boolean tapped;
+
+        public Grid(Context c) {
+            this(c, new int[7][10], 7, 10, 0, null, null);
+        }
+
         Grid(Context c, int[][] busy, int days, int sections, int people,
              OnCellTap onCellTap, OnWeekSwipe onWeekSwipe) {
             super(c);
+            cellTap = onCellTap;
+            setClickable(cellTap != null);
             this.busy = busy; this.days = days; this.sections = sections; this.people = people;
             int freeCells = 0;
             for (int x = 0; x < days; x++) {
@@ -319,7 +329,9 @@ public class FreeTimeActivity extends AppCompatActivity {
                     int y = (int) ((e.getY() - top) / ch);
                     if (x >= 0 && x < days && y >= 0 && y < sections && onCellTap != null) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        onCellTap.onTap(x, y);
+                        clickDay = x;
+                        clickSection = y;
+                        tapped = true;
                         return true;
                     }
                     return false;
@@ -341,7 +353,17 @@ public class FreeTimeActivity extends AppCompatActivity {
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            return detector.onTouchEvent(event) || super.onTouchEvent(event);
+            tapped = false;
+            boolean handled = detector.onTouchEvent(event);
+            if (tapped) return performClick();
+            return handled || super.onTouchEvent(event);
+        }
+
+        @Override public boolean performClick() {
+            boolean handled = super.performClick();
+            if (cellTap == null) return handled;
+            cellTap.onTap(clickDay, clickSection);
+            return true;
         }
 
         @Override
@@ -357,7 +379,7 @@ public class FreeTimeActivity extends AppCompatActivity {
             }
             for (int y = 0; y < sections; y++) {
                 text.setColor(G.MUTE);
-                c.drawText(String.format("%02d", y + 1), left / 2, top + ch * y + ch / 2 + 4 * d, text);
+                c.drawText(String.format(java.util.Locale.US, "%02d", y + 1), left / 2, top + ch * y + ch / 2 + 4 * d, text);
                 c.drawLine(left, top + ch * y, getWidth(), top + ch * y, line);
                 for (int x = 0; x < days; x++) {
                     cellRect.set(left + cw * x + 2 * d, top + ch * y + 2 * d,

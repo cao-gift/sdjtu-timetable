@@ -133,11 +133,6 @@ public final class WidgetDay {
                                      WidgetStyle.Config cfg) {
         WidgetStyle.Config style = cfg != null ? cfg : new WidgetStyle.Config();
         boolean showTomorrow = (dayOffset == 1);
-        if (state != OK) {
-            return buildWithContext(state, todayYmd, todayWeek, start, today, tomorrow,
-                    nowMin, cap, level, holidayBreak, todoHint);
-        }
-
         String targetYmd = showTomorrow ? Dates.addDays(todayYmd, 1) : todayYmd;
         int targetWeek = Dates.valid(start) && Dates.valid(targetYmd)
                 ? Dates.weekOf(start, targetYmd) : todayWeek;
@@ -147,13 +142,18 @@ public final class WidgetDay {
         if (style.showExams && allExams != null && Dates.valid(targetYmd)) {
             for (ExamCountdown.Entry ex : allExams) {
                 if (ex == null || !targetYmd.equals(ex.date)) continue;
-                if (!showTomorrow && style.hideFinished && ex.hasExactStart() && ex.endMin > 0 && ex.endMin <= nowMin) {
+                if (!showTomorrow && style.hideFinished && isExamFinished(ex, nowMin)) {
                     continue;
                 }
                 dayExams.add(ex);
             }
         }
 
+        if (state != OK && dayExams.isEmpty()) {
+            return buildWithContext(state, todayYmd, todayWeek, start, today, tomorrow,
+                    nowMin, cap, level, holidayBreak, style.showTodos ? todoHint : "");
+        }
+        if (state != OK) targetWeek = 0;
         if (showTomorrow) {
             return buildTomorrowTab(targetYmd, targetWeek, tomorrow, dayExams, todoHint, cap, level,
                     pendingTodosByCourse, urgentTodoCourses, style);
@@ -188,7 +188,7 @@ public final class WidgetDay {
 
         Card c = new Card();
         String wd = Dates.cnDay(Dates.dayOfWeek(todayYmd));
-        c.sub = dot(todayYmd) + " / 第" + Math.max(1, todayWeek) + "周";
+        c.sub = dot(todayYmd) + (state == OK ? " / 第" + Math.max(1, todayWeek) + "周" : "");
         if (style.showTodos && todoHint != null && !todoHint.trim().isEmpty() && level == WIDE) {
             c.sub = c.sub + " · " + todoHint.trim();
         }
@@ -229,7 +229,8 @@ public final class WidgetDay {
 
     private static boolean isExamFinished(ExamCountdown.Entry ex, int nowMin) {
         if (ex == null || !ex.hasExactStart()) return false;
-        return ex.endMin > 0 && ex.endMin <= nowMin;
+        int end = ex.displayEndMin();
+        return end > 0 && end <= nowMin;
     }
 
     private static Card buildTodayDoneCard(String todayYmd, int todayWeek,
@@ -243,12 +244,15 @@ public final class WidgetDay {
         Card c = new Card();
         c.sub = dot(todayYmd) + " / 第" + Math.max(1, todayWeek) + "周";
         boolean hadToday = today != null && !today.isEmpty();
-        c.title = hadToday ? "今天的课上完了" : "今天没课";
+        boolean hadExam = style.showExams && allExams != null && allExams.stream()
+                .anyMatch(ex -> ex != null && ex.date.equals(todayYmd));
+        c.title = hadExam ? "今天的安排已结束" : hadToday ? "今天的课上完了" : "今天没课";
         if (!todoHint.isEmpty() && level == WIDE) {
             c.sub = c.sub + " · " + todoHint;
         }
         if (!style.autoTomorrowEvening) {
-            c.note = hadToday ? "今日课程已全部结束，点击右上角可看明日课表"
+            c.note = hadExam ? "点击右上角可看明日安排"
+                    : hadToday ? "今日课程已全部结束，点击右上角可看明日课表"
                     : "今天无课，点击右上角可看明日课表";
             return c;
         }

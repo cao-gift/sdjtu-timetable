@@ -3,13 +3,13 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/ww_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="本周课表网格"
+        android:contentDescription="@string/label_ww_image_content_description"
         android:scaleType="fitXY" />
 
     <!-- 顶部透明触控热区：左上一周 / 中回本周或进课表 / 右下一周 -->
@@ -23,7 +23,7 @@
             android:id="@+id/ww_prev"
             android:layout_width="48dp"
             android:layout_height="match_parent"
-            android:contentDescription="上一周"
+            android:contentDescription="@string/label_ww_prev_content_description"
             android:gravity="center"
             android:text="" />
 
@@ -32,7 +32,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:contentDescription="回到本周"
+            android:contentDescription="@string/label_btn_back_to_current_week"
             android:gravity="center"
             android:text="" />
 
@@ -40,7 +40,7 @@
             android:id="@+id/ww_next"
             android:layout_width="48dp"
             android:layout_height="match_parent"
-            android:contentDescription="下一周"
+            android:contentDescription="@string/label_ww_next_content_description"
             android:gravity="center"
             android:text="" />
     </LinearLayout>
@@ -52,7 +52,7 @@
         android:background="@drawable/w_card"
         android:gravity="center"
         android:padding="16dp"
-        android:text="点此打开驴驴课表"
+        android:text="@string/label_ww_empty"
         android:textColor="@color/w_sub"
         android:textSize="13sp"
         android:visibility="gone" />

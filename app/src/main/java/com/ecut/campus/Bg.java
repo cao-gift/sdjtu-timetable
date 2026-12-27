@@ -17,7 +17,7 @@ public final class Bg {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicInteger SEQ = new AtomicInteger(1);
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(4, new ThreadFactory() {
+    private static final ThreadFactory FACTORY = new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
             Thread t = new Thread(() -> {
@@ -27,7 +27,14 @@ public final class Bg {
             t.setDaemon(true);
             return t;
         }
-    });
+    };
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(2, FACTORY);
+    private static final ExecutorService IO = Executors.newFixedThreadPool(2, FACTORY);
+    private static final ExecutorService NETWORK = Executors.newFixedThreadPool(4, FACTORY);
+
+    public static void network(Runnable task) {
+        NETWORK.execute(task);
+    }
 
     private Bg() {}
 
@@ -50,7 +57,7 @@ public final class Bg {
     /** 后台计算并在主线程回传结果。 */
     public static <T> void io(Supplier<T> work, Consumer<T> onMain) {
         if (work == null) return;
-        POOL.execute(() -> {
+        IO.execute(() -> {
             T result = work.get();
             if (onMain != null) {
                 MAIN.post(() -> onMain.accept(result));

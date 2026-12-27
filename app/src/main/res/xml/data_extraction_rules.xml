@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="sharedpref" path="friends.xml" />
+        <exclude domain="file" path="grades.json" />
+        <exclude domain="file" path="grades.json.bak" />
+        <exclude domain="file" path="grades.json.tmp" />
+        <exclude domain="file" path="export/" />
+        <exclude domain="external" path="export/" />
         <exclude domain="sharedpref" path="sdjtu_portal_login_state.xml" />
         <exclude domain="sharedpref" path="sdjtu_login_state.xml" />
         <exclude domain="sharedpref" path="sdjtu_study_routes.xml" />

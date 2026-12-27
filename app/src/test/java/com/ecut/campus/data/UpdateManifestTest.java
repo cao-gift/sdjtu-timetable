@@ -26,18 +26,14 @@ public class UpdateManifestTest {
     }
 
     @Test
-    public void checkEndpointsPrioritizesOfficialSiteBeforeMirrorsAndGitHub() {
+    public void checkEndpointsUseOnlySignedSiteAndRelease() {
         List<UpdateManifest.Endpoint> eps = UpdateManifest.checkEndpoints(
                 "https://lvlv.freeblock.cn/", "cao-gift/sdjtu-timetable");
-        assertEquals(6, eps.size());
+        assertEquals(2, eps.size());
         assertEquals("https://lvlv.freeblock.cn/latest.json", eps.get(0).url);
         assertEquals(UpdateManifest.KIND_OFFICIAL_JSON, eps.get(0).kind);
-        assertTrue(eps.get(1).url.startsWith("https://ghfast.top/https://github.com/cao-gift/sdjtu-timetable/"));
-        assertTrue(eps.get(2).url.startsWith("https://gh-proxy.com/https://github.com/cao-gift/sdjtu-timetable/"));
-        assertTrue(eps.get(3).url.startsWith("https://gh-proxy.org/https://github.com/cao-gift/sdjtu-timetable/"));
-        assertEquals("https://fastly.jsdelivr.net/gh/cao-gift/sdjtu-timetable@site/latest.json", eps.get(4).url);
-        assertEquals("https://api.github.com/repos/cao-gift/sdjtu-timetable/releases/latest", eps.get(5).url);
-        assertEquals(UpdateManifest.KIND_GITHUB_API, eps.get(5).kind);
+        assertEquals("https://github.com/cao-gift/sdjtu-timetable/releases/latest/download/latest.json", eps.get(1).url);
+        assertEquals(UpdateManifest.KIND_OFFICIAL_JSON, eps.get(1).kind);
     }
 
     @Test
@@ -108,17 +104,13 @@ public class UpdateManifestTest {
     }
 
     @Test
-    public void downloadSourcesPutsOfficialFirstThenMirrorsThenGitHub() {
+    public void downloadSourcesUseSiteThenDirectGitHub() {
         String official = "https://lvlv.freeblock.cn/downloads/lvlv-v1.3.18.apk";
         String github = "https://github.com/cao-gift/sdjtu-timetable/releases/download/v1.3.18/lvlv-v1.3.18.apk";
         List<UpdateManifest.DownloadSource> sources = UpdateManifest.downloadSources(official, github);
-        assertEquals(5, sources.size());
-        assertEquals("官方下载", sources.get(0).label);
+        assertEquals(2, sources.size());
         assertEquals(official, sources.get(0).url);
-        assertEquals("https://ghfast.top/" + github, sources.get(1).url);
-        assertEquals("https://gh-proxy.com/" + github, sources.get(2).url);
-        assertEquals("https://gh-proxy.org/" + github, sources.get(3).url);
-        assertEquals(github, sources.get(4).url);
+        assertEquals(github, sources.get(1).url);
     }
 
     @Test

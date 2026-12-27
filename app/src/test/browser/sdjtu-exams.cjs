@@ -132,6 +132,12 @@ async function scenario(browser, kind, options = {}) {
         assert.equal(empty.posts().length,1);
         await empty.page.close();
 
+        const endOnly = await scenario(browser, 'final', {result:table('数学')
+            .replace('<th>考试时间</th>', '<th>考试日期</th><th>开始时间</th><th>结束时间</th>')
+            .replace('2031-12-24 09:00-11:00', '2031-12-24</td><td></td><td>11:45')});
+        assert.equal((await endOnly.until(['done'])).data.exams[0].time, '2031-12-24 开考待定，结束 11:45');
+        await endOnly.page.close();
+
         // Early exam with English invigilator, Chinese invigilators, and empty optional fields.
         const earlyInvigilatorTable = '<table id="dataList">' +
             '<tr><th>学年学期</th><th>课程编号</th><th>课程名称</th><th>考试周次</th><th>考试星期</th><th>考试节次</th><th>监考老师</th><th>考试教室</th><th>考试时间</th><th>考试类型</th></tr>' +
@@ -172,6 +178,11 @@ async function scenario(browser, kind, options = {}) {
         assert.deepEqual((await paginated.until(['done'])).data.exams.map(r=>r.name),['第一页课程','第二页课程']);
         assert.equal(paginated.posts().length,1);
         await paginated.page.close();
+
+        const dynamicPage = await scenario(browser,'final',{result:table('第一页课程')+
+            '<a href="javascript:location.href=\'next\'">下一页</a>'});
+        assert.deepEqual((await dynamicPage.until(['done'])).data.exams.map(r=>r.name), ['第一页课程','第二页课程']);
+        await dynamicPage.page.close();
 
         const incomplete = await scenario(browser,'final',{result:table('未完整取得')+
             '<div class="pagination">第1页 共2页 <button disabled>下一页</button></div>'});

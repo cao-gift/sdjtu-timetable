@@ -46,6 +46,7 @@ public final class SdjtuStudyFormat {
         public final String untilTime;
         /** 基准时段在 periods 列表中的下标（-1 表示非锚定模式）。 */
         public final int anchorSlotIndex;
+        public final int anchorStartMin;
         /** 是否处于「今日此刻起」实时推荐模式。 */
         public final boolean fromNowMode;
         /** 是否属于优先推荐教室（从基准起连空 >= 2 个大节或直通末节）。 */
@@ -59,6 +60,15 @@ public final class SdjtuStudyFormat {
                                    boolean untilDayEnd, String untilTime, int anchorSlotIndex,
                                    boolean fromNowMode, boolean recommended,
                                    String badgeOverride, String hintText) {
+            this(streakSections, streakSlots, maxAnyStreakSections, untilDayEnd, untilTime, anchorSlotIndex,
+                    fromNowMode, recommended, badgeOverride, hintText, -1);
+        }
+
+        private StudyRecommendation(int streakSections, int streakSlots, int maxAnyStreakSections,
+                                    boolean untilDayEnd, String untilTime, int anchorSlotIndex,
+                                    boolean fromNowMode, boolean recommended,
+                                    String badgeOverride, String hintText, int anchorStartMin) {
+            this.anchorStartMin = anchorStartMin;
             this.streakSections = streakSections;
             this.streakSlots = streakSlots;
             this.maxAnyStreakSections = maxAnyStreakSections;
@@ -352,6 +362,12 @@ public final class SdjtuStudyFormat {
         return -1;
     }
 
+    private static boolean adjacent(List<PeriodSlot> slots, int i) {
+        int[] prev = parsePeriodRange(slots.get(i - 1).period);
+        int[] next = parsePeriodRange(slots.get(i).period);
+        return prev != null && next != null && prev[1] + 1 == next[0];
+    }
+
     private static int slotStartMinutes(PeriodSlot slot, ScheduleSettings sched) {
         int[] r = parsePeriodRange(slot.period);
         if (r == null) return -1;
@@ -388,6 +404,10 @@ public final class SdjtuStudyFormat {
         int bestStartIdx = -1, bestEndIdx = -1, curStartIdx = -1;
         for (int i = 0; i < slots.size(); i++) {
             if ("free".equals(slots.get(i).state)) {
+                if (i > 0 && !adjacent(slots, i)) {
+                    curSecs = 0;
+                    curStartIdx = -1;
+                }
                 if (curStartIdx < 0) curStartIdx = i;
                 curSecs += periodSectionSpan(slots.get(i).period);
                 if (curSecs > maxAnySecs) {
@@ -423,7 +443,7 @@ public final class SdjtuStudyFormat {
                 int lastFree = anchorIdx;
                 int maxSec = sched.sectionCount();
                 for (int j = anchorIdx; j < slots.size(); j++) {
-                    if (!"free".equals(slots.get(j).state)) break;
+                    if (!"free".equals(slots.get(j).state) || (j > anchorIdx && !adjacent(slots, j))) break;
                     int span = periodSectionSpan(slots.get(j).period);
                     if (fromNow && j == anchorIdx && nowMinutes >= 0) {
                         int[] r = parsePeriodRange(slots.get(j).period);
@@ -483,7 +503,7 @@ public final class SdjtuStudyFormat {
                             : "连空 " + streakSecs + " 节";
                 }
                 return new StudyRecommendation(streakSecs, streakSlots, maxAnySecs, untilEnd,
-                        untilTime, anchorIdx, fromNow, recommended, badge, hint);
+                        untilTime, anchorIdx, fromNow, recommended, badge, hint, anchorStartMin);
             } else {
                 // 基准时段有课/待核实：往后找最近连续空闲段
                 String hint = "";
@@ -499,6 +519,7 @@ public final class SdjtuStudyFormat {
                         int nSecs = 0;
                         int nEnd = nextFreeIdx;
                         for (int j = nextFreeIdx; j < slots.size() && "free".equals(slots.get(j).state); j++) {
+                            if (j > nextFreeIdx && !adjacent(slots, j)) break;
                             nSecs += periodSectionSpan(slots.get(j).period);
                             nEnd = j;
                         }
@@ -539,7 +560,7 @@ public final class SdjtuStudyFormat {
         }
 
         // 非今日：按全天最长连续空闲给出辅助提示
-        boolean allFree = freePeriodCount(room) == slots.size();
+        boolean allFree = bestStartIdx == 0 && bestEndIdx == slots.size() - 1;
         String lastEnd = slotEndTime(slots.get(slots.size() - 1), sched);
         String hint = "";
         if (allFree && maxAnySecs > 0) {
@@ -653,7 +674,7 @@ public final class SdjtuStudyFormat {
         int streakSlots = 0;
         int lastFree = firstIdx;
         for (int j = firstIdx; j < slots.size(); j++) {
-            if (!"free".equals(slots.get(j).state)) break;
+            if (!"free".equals(slots.get(j).state) || (j > firstIdx && !adjacent(slots, j))) break;
             streakSecs += periodSectionSpan(slots.get(j).period);
             streakSlots++;
             lastFree = j;

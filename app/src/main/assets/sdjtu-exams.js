@@ -164,7 +164,8 @@
             var name=read("name");
             if (!name) {if (key(row.textContent)) invalid=true;return;}
             if (headings.name.test(key(name))) return;
-            var time=cleanTime(read("time")) || [cleanTime(read("start")),cleanTime(read("end"))].filter(Boolean).join("–"), date=cleanOptional(read("date"));
+            var begin=cleanTime(read("start")), end=cleanTime(read("end")), date=cleanOptional(read("date"));
+            var time=cleanTime(read("time")) || (begin ? begin+(end ? "–"+end : "") : end ? "开考待定，结束 "+end : "");
             if (date && time.indexOf(date)<0) time=cleanTime(date+" "+time);
             var exam={name:name};
             [["code",cleanOptional(read("code"))],["time",time],["room",cleanOptional(read("room"))],

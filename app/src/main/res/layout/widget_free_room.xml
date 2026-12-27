@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wfr_bg"
@@ -38,7 +38,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="空闲教室"
+                android:text="@string/label_wfr_title"
                 android:textColor="@color/w_ink"
                 android:textSize="15.5sp"
                 android:textStyle="bold" />
@@ -47,13 +47,13 @@
                 android:id="@+id/wfr_refresh"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="刷新空教室"
+                android:contentDescription="@string/label_wfr_refresh_content_description"
                 android:fontFamily="monospace"
                 android:paddingStart="8dp"
                 android:paddingTop="2dp"
                 android:paddingEnd="6dp"
                 android:paddingBottom="2dp"
-                android:text="↻"
+                android:text="@string/label_wfr_refresh"
                 android:textColor="@color/w_ink"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -62,13 +62,13 @@
                 android:id="@+id/wfr_more"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="空教室设置"
+                android:contentDescription="@string/label_wfr_more_content_description"
                 android:fontFamily="monospace"
                 android:paddingStart="6dp"
                 android:paddingTop="2dp"
                 android:paddingEnd="4dp"
                 android:paddingBottom="2dp"
-                android:text="⋯"
+                android:text="@string/label_btn_more"
                 android:textColor="@color/w_sub"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -82,7 +82,7 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="无影山 · 1号教学楼"
+            android:text="@string/label_wfr_place"
             android:textColor="@color/w_sub"
             android:textSize="11sp" />
 
@@ -157,7 +157,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:text="点击右上角 ↻ 查询当前空教室"
+                android:text="@string/label_wfr_empty"
                 android:textColor="@color/w_sub"
                 android:textSize="12.5sp"
                 android:visibility="gone" />
@@ -171,8 +171,8 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="点击查看更多"
+            android:text="@string/label_wfr_footer"
             android:textColor="@color/w_sub"
-            android:textSize="10.5sp" />
+            android:textSize="11sp" />
     </LinearLayout>
 </FrameLayout>

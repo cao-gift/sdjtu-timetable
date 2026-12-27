@@ -24,7 +24,10 @@ public final class WeekOverlay {
         public final String label;              // 补课 / 调课
         public final String adjustId;
 
-        Extra(Timetable.Course c, Timetable.Session s, String label, String adjustId) {
+        public final Timetable.Session sourceSession;
+
+        Extra(Timetable.Course c, Timetable.Session s, Timetable.Session source, String label, String adjustId) {
+            sourceSession = source;
             course = c; session = s; this.label = label; this.adjustId = adjustId;
         }
     }
@@ -86,7 +89,7 @@ public final class WeekOverlay {
                             String wt = s.weekTeachers.get(fw);
                             n.weekTeachers.clear();
                             if (wt != null) n.weekTeachers.put(week, wt);
-                            o.extras.add(new Extra(c, n, "补课", aid));
+                            o.extras.add(new Extra(c, n, s, "补课", aid));
                         }
                     }
                 }
@@ -137,7 +140,7 @@ public final class WeekOverlay {
                         String wt = s.weekTeachers.get(a.week);
                         n.weekTeachers.clear();
                         if (wt != null) n.weekTeachers.put(week, wt);
-                        o.extras.add(new Extra(c, n, "调课", a.id));
+                        o.extras.add(new Extra(c, n, s, "调课", a.id));
                         break moveSearch; // 一条调课只搬一个时段
                     }
                 }
@@ -163,6 +166,10 @@ public final class WeekOverlay {
     public static boolean matches(Timetable.Adjust a, Timetable.Session s, int week) {
         if (!s.isActive(week)) return false;
         if (a.day > 0 && s.dayOfWeek != a.day) return false;
+        if (!a.sourceSlot.isEmpty()) {
+            String slot = Timetable.Adjust.slotOf(s);
+            return a.sourceSlot.equals(slot) || a.sourceSlot.equals(slot + "@" + s.location);
+        }
         if (a.start > 0) {
             int end = a.end >= a.start ? a.end : a.start;
             if (s.endSection < a.start || s.startSection > end) return false;

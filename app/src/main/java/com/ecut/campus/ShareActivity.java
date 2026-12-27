@@ -183,7 +183,7 @@ public class ShareActivity extends AppCompatActivity {
         col.addView(qrBox, new LinearLayout.LayoutParams(-1, -2));
 
         TextView meta = new TextView(this);
-        meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符");
+        meta.setText(meta.getContext().getString(R.string.text_share_activity_meta, timetable.courses.size(), shareCode.length()));
         meta.setTypeface(Typeface.MONOSPACE);
         meta.setTextSize(11f);
         meta.setTextColor(G.MUTE);
@@ -202,7 +202,7 @@ public class ShareActivity extends AppCompatActivity {
                 iv.setImageBitmap(qr);
                 if (old != null && old != qr && !old.isRecycled()) old.recycle();
             } else {
-                meta.setText(timetable.courses.size() + " 门课  ·  " + shareCode.length() + " 字符  ·  太长，请用分享码");
+                meta.setText(meta.getContext().getString(R.string.text_share_activity_meta_2, timetable.courses.size(), shareCode.length()));
             }
         });
 
@@ -215,7 +215,7 @@ public class ShareActivity extends AppCompatActivity {
             Intent i = new Intent(Intent.ACTION_SEND);
             i.setType("text/plain");
             i.putExtra(Intent.EXTRA_TEXT, message);
-            startActivity(Intent.createChooser(i, "发给同学"));
+            ShareFiles.launch(this, Intent.createChooser(i, "发给同学"), -1);
         });
         TextView copy = Ui.button(this, "复制分享码", false, v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

@@ -355,11 +355,23 @@
         }
         array(cell.childNodes).forEach(collect); flush();
         if (!lines.length) {
-            // Do not interpret icons, inaccessible booking details, or loading controls as whitespace.
+            var freeLabel = false, busyLabel = false;
+            var nodes = [cell].concat(array(cell.querySelectorAll('[title],[aria-label],[class]')));
+            for (var k=0; k<nodes.length; k++) {
+                var el=nodes[k], labels=[el.getAttribute('title'),el.getAttribute('aria-label')];
+                if (/\b(busy|occupied|booked|used|full|red)\b/i.test(el.className)) busyLabel=true;
+                for (var j=0; j<labels.length; j++) {
+                    var label=compact(labels[j] || '');
+                    if (!label) continue;
+                    if (freeWord.test(label)) freeLabel=true;
+                    else if (busyWord.test(label) || /占用|有课|借用|考试|停用|不可用/.test(label)) busyLabel=true;
+                    else return 'unknown';
+                }
+            }
+            if (busyLabel) return freeLabel ? 'unknown' : 'busy';
             if (cell.hasAttribute('bgcolor') || cell.style.backgroundColor || cell.style.backgroundImage ||
                 /(?:busy|occupied|booked|disabled)/i.test(cell.className) ||
-                cell.querySelector('img,a,svg,button,input,iframe,canvas,i,[title]:not([title=""]),[aria-label]:not([aria-label=""])') ||
-                compact(cell.title || cell.getAttribute('aria-label'))) return 'unknown';
+                cell.querySelector('img,a,svg,button,input,iframe,canvas,i,[bgcolor],[style*="background"],[class*="disabled"]')) return 'unknown';
             return 'free';
         }
         var states = lines.map(function (line) {

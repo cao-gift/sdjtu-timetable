@@ -158,6 +158,8 @@ public final class PlanProgress {
     private final Map<String, List<TraceRecord>> failedByName = new HashMap<>();
     private final Map<String, List<TraceRecord>> activeByCode = new HashMap<>();
     private final Map<String, List<TraceRecord>> activeByName = new HashMap<>();
+    private final Map<String, List<TraceRecord>> pendingByCode = new HashMap<>();
+    private final Map<String, List<TraceRecord>> pendingByName = new HashMap<>();
     private final boolean hasLocalData;
 
     private PlanProgress(Grades grades, Timetable timetable) {
@@ -174,7 +176,11 @@ public final class PlanProgress {
                     String name = normName(cg.name);
                     TraceRecord rec = new TraceRecord("本地成绩", termId, termName,
                             cg.code, cg.name, cg.score, cg.isPassed);
-                    if (cg.isPassed) {
+                    Grades.DisplayStatus status = Grades.classifyStatus(cg);
+                    if (status == Grades.DisplayStatus.DEFERRED || status == Grades.DisplayStatus.PENDING) {
+                        if (!code.isEmpty()) addTo(pendingByCode, code, rec);
+                        if (!name.isEmpty()) addTo(pendingByName, name, rec);
+                    } else if (cg.isPassed) {
                         if (!code.isEmpty()) addTo(passedByCode, code, rec);
                         if (!name.isEmpty()) addTo(passedByName, name, rec);
                     } else {
@@ -223,6 +229,11 @@ public final class PlanProgress {
                 return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_CODE,
                         best, passedCodeList, false);
             }
+            List<TraceRecord> pending = pendingByCode.get(c);
+            if (pending != null && !pending.isEmpty()) {
+                return new CourseMatch(Status.IN_PROGRESS, pendingLabel(pending.get(0)), MatchSource.GRADES_BY_CODE,
+                        pending.get(0), pending, false);
+            }
             List<TraceRecord> activeCodeList = activeByCode.get(c);
             if (activeCodeList != null && !activeCodeList.isEmpty()) {
                 return new CourseMatch(Status.IN_PROGRESS, "修读中", MatchSource.TIMETABLE_BY_CODE,
@@ -244,6 +255,11 @@ public final class PlanProgress {
                 String sc = passedByNameHit.score.isEmpty() ? "已通过" : passedByNameHit.score;
                 return new CourseMatch(Status.PASSED, sc, MatchSource.GRADES_BY_NAME,
                         passedByNameHit, combineSameName(n), passedByNameHit.code.isEmpty());
+            }
+            TraceRecord pending = pickNameCandidate(pendingByName.get(n), c);
+            if (pending != null) {
+                return new CourseMatch(Status.IN_PROGRESS, pendingLabel(pending), MatchSource.GRADES_BY_NAME,
+                        pending, combineSameName(n), pending.code.isEmpty());
             }
             TraceRecord activeByNameHit = pickNameCandidate(activeByName.get(n), c);
             if (activeByNameHit != null) {
@@ -283,6 +299,10 @@ public final class PlanProgress {
     }
 
     /** 同名回退：方案有课号时只匹配缺课号的老记录，拒绝编号明确冲突的同名课。 */
+    private static String pendingLabel(TraceRecord record) {
+        return record.score.isEmpty() ? "成绩待公布" : record.score;
+    }
+
     private static TraceRecord pickNameCandidate(List<TraceRecord> list, String planNormCode) {
         if (list == null || list.isEmpty()) return null;
         if (!planNormCode.isEmpty()) {
@@ -298,6 +318,7 @@ public final class PlanProgress {
         List<TraceRecord> all = new ArrayList<>();
         List<TraceRecord> p = passedByName.get(normName);
         if (p != null) all.addAll(p);
+        if (pendingByName.containsKey(normName)) all.addAll(pendingByName.get(normName));
         List<TraceRecord> a = activeByName.get(normName);
         if (a != null) all.addAll(a);
         List<TraceRecord> f = failedByName.get(normName);

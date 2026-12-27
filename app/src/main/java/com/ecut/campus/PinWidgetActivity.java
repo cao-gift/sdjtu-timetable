@@ -336,7 +336,7 @@ public final class PinWidgetActivity extends AppCompatActivity {
         status.setText(noPopup
                 ? "系统没弹出添加窗口。vivo、小米、OPPO、华为等手机要先给驴驴课表开「桌面快捷方式」权限，开好回来会自动再试。"
                 : "还没添加上。如果是点了取消，再试一次就好；窗口没出现的话，先去开「桌面快捷方式」权限。");
-        steps.setText("也可以手动添加：\n1. 长按桌面空白处\n2. 点「小组件」（vivo 叫「原子组件」）\n3. 搜「驴驴课表」\n4. 选「" + widgetShortName() + "」拖到桌面");
+        steps.setText(steps.getContext().getString(R.string.text_pin_widget_activity_steps, widgetShortName()));
         steps.setVisibility(View.VISIBLE);
         primary.setText("去开启权限");
         primary.setEnabled(true);

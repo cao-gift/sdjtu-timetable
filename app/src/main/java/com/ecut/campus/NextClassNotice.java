@@ -176,6 +176,11 @@ public final class NextClassNotice {
     }
 
     /** 自己的刷新闹钟 + 开机 / 改时间 / 换时区 / 跨天 / 升级 / 精确闹钟权限变更。开关关着时只是空跑一下。 */
+    static boolean isSystemRefresh(String action) {
+        return Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
+    }
+
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
@@ -184,11 +189,7 @@ public final class NextClassNotice {
             boolean exactPermChanged = Build.VERSION.SDK_INT >= 31
                     && AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED.equals(act);
             boolean known = ACTION_TICK.equals(act)
-                    || Intent.ACTION_BOOT_COMPLETED.equals(act)
-                    || Intent.ACTION_TIME_CHANGED.equals(act)
-                    || Intent.ACTION_TIMEZONE_CHANGED.equals(act)
-                    || Intent.ACTION_DATE_CHANGED.equals(act)
-                    || Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)
+                    || isSystemRefresh(act) || Intent.ACTION_DATE_CHANGED.equals(act)
                     || exactPermChanged;
             if (!known) return;
             if (exactPermChanged) {

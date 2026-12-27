@@ -5,7 +5,7 @@
     android:orientation="vertical">
 
     <!-- 纵向扫读优化（对齐培养方案风格）：左列课程名 + 紧凑等宽元数据行 + 属性胶囊行，右列定宽等宽分数与细刻度条 -->
-    <LinearLayout
+    <LinearLayout android:baselineAligned="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -25,7 +25,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:text="课程"
+                android:text="@string/label_tv_grade_course_name"
                 android:textColor="?attr/gInk"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -68,7 +68,7 @@
                 android:gravity="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="92"
+                android:text="@string/label_tv_grade_score_badge"
                 android:textColor="?attr/gInk"
                 android:textSize="22sp"
                 android:textStyle="bold" />

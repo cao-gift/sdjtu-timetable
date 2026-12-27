@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="?attr/gBg">
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
 
     <FrameLayout
         android:id="@+id/content_container"
@@ -32,4 +29,4 @@
         android:layout_marginHorizontal="22dp"
         android:layout_marginBottom="14dp" />
 
-</FrameLayout>
+</merge>

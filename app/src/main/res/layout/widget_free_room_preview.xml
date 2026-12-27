@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -32,7 +32,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="当前空闲教室"
+                android:text="@string/label_widget_free_room_preview"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -41,7 +41,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="12 间空闲  ↻"
+                android:text="@string/label_widget_free_room_preview_2"
                 android:textColor="@color/w_sub"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -51,7 +51,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:fontFamily="monospace"
-            android:text="★ 1-203   当前空闲 · 可连空 4 节"
+            android:text="@string/label_widget_free_room_preview_3"
             android:textColor="@color/w_ink"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -61,7 +61,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:fontFamily="monospace"
-            android:text="  1-305   当前空闲 · 可连空 2 节"
+            android:text="@string/label_widget_free_room_preview_4"
             android:textColor="@color/w_sub"
             android:textSize="12sp" />
 
@@ -70,7 +70,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:fontFamily="monospace"
-            android:text="  2-408   当前空闲 · 下午全空"
+            android:text="@string/label_widget_free_room_preview_5"
             android:textColor="@color/w_sub"
             android:textSize="12sp" />
     </LinearLayout>

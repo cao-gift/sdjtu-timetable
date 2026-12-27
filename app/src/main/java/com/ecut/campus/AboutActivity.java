@@ -107,7 +107,7 @@ public class AboutActivity extends AppCompatActivity {
         if (checking) return;
         checking = true;
         setUpdate("正在检查…", "…", G.MUTE);
-        Updater.fetchLatest(r -> {
+        Updater.fetchLatest(this, r -> {
             checking = false;
             if (isFinishing()) return;
             if (r == null) {

@@ -10,8 +10,6 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 课前提醒与小组件准点刷新：使用 SCHEDULE_EXACT_ALARM，未授权时在 Wake 中自动降级为非精确唤醒。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <!-- 「让小组件自己翻页」：弹系统窗口请求不受电池优化限制 -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -28,12 +26,14 @@
         </intent>
     </queries>
 
+    <!-- API 33 起使用系统返回回调，旧系统继续走 AndroidX OnBackPressedDispatcher。 -->
     <application
+        tools:targetApi="33"
+        android:enableOnBackInvokedCallback="true"
         android:name=".App"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -46,6 +46,11 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:launchMode="singleTop" />
+
+        <activity-alias
+            android:name=".InternalAction"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
 
         <!-- 沿用旧版本的三个桌面组件名，以便更新后已启用的图标及长按快捷方式继续可用。 -->
         <activity-alias

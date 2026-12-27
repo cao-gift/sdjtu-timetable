@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/we_bg"
@@ -35,20 +35,20 @@
                 android:ellipsize="end"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:text="EXAM · 考试倒计时"
+                android:text="@string/label_we_badge"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/we_prev"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="上一场考试"
+                android:contentDescription="@string/label_we_prev_content_description"
                 android:fontFamily="monospace"
                 android:paddingStart="6dp"
                 android:paddingEnd="4dp"
-                android:text="‹"
+                android:text="@string/label_btn_course_back"
                 android:textColor="@color/w_sub"
                 android:textSize="14sp"
                 android:textStyle="bold"
@@ -58,11 +58,11 @@
                 android:id="@+id/we_next"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="下一场考试"
+                android:contentDescription="@string/label_we_next_content_description"
                 android:fontFamily="monospace"
                 android:paddingStart="4dp"
                 android:paddingEnd="2dp"
-                android:text="›"
+                android:text="@string/label_we_next"
                 android:textColor="@color/w_sub"
                 android:textSize="14sp"
                 android:textStyle="bold"
@@ -82,7 +82,7 @@
                 android:fontFamily="monospace"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="暂无"
+                android:text="@string/label_we_readout"
                 android:textColor="@color/w_ink"
                 android:textSize="28sp"
                 android:textStyle="bold" />
@@ -94,7 +94,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="考试安排"
+            android:text="@string/label_fragment_settings_12"
             android:textColor="@color/w_ink"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -107,7 +107,7 @@
             android:ellipsize="end"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:text="点击查看考试安排"
+            android:text="@string/label_we_detail"
             android:textColor="@color/w_sub"
             android:textSize="11sp" />
 
@@ -120,7 +120,7 @@
             android:fontFamily="monospace"
             android:maxLines="1"
             android:textColor="@color/w_sub"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

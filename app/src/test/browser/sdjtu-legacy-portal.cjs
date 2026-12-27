@@ -59,6 +59,10 @@ module.exports = async function legacyPortal(browser, portal) {
         const loadedMenu = page.waitForEvent('framenavigated', {predicate:f=>f.url()===fixedUrl,timeout:4500});
         assert.equal((await inspect('plan')).stage,'openingFrame');
         await loadedMenu;
+        // framenavigated 在新文档提交时就可能发出，菜单节点此时还不一定存在。
+        await page.frameLocator('frame[name=menu]').locator('a[href*="pyfa_query"]').waitFor({
+            state: 'attached', timeout: 4500
+        });
         assert.equal(page.frame({name:'work'}).url(),origin+proxy+'pyfa/already-selected');
         const loadedPlan = page.waitForEvent('framenavigated',{predicate:f=>
             f.url()===origin+proxy+'pyfa/pyfa_query?view=menu', timeout:4500});

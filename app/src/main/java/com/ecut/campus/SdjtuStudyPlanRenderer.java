@@ -105,7 +105,7 @@ final class SdjtuStudyPlanRenderer {
         TextView cap = text(11, G.MUTE);
         cap.setTypeface(Typeface.MONOSPACE);
         String syncLabel = com.ecut.campus.data.SyncTimeFormat.formatLabel(syncedAt, System.currentTimeMillis());
-        cap.setText("CURRICULUM · " + syncLabel);
+        cap.setText(cap.getContext().getString(R.string.text_sdjtu_study_plan_renderer_cap, syncLabel));
         top.addView(cap, new LinearLayout.LayoutParams(0, -2, 1f));
 
         JSONObject options = choiceData != null ? choiceData : data;

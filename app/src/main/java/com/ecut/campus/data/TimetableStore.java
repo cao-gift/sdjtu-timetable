@@ -186,11 +186,18 @@ public final class TimetableStore {
         if (remote != null && remote.adjusts != null && !remote.adjusts.isEmpty()) {
             for (Timetable.Adjust ra : remote.adjusts) {
                 if (ra == null) continue;
-                boolean dup = false;
-                for (Timetable.Adjust existing : out.adjusts) {
-                    if (existing != null && existing.sameAs(ra)) { dup = true; break; }
+                int duplicate = -1;
+                for (int i = 0; i < out.adjusts.size(); i++) {
+                    Timetable.Adjust existing = out.adjusts.get(i);
+                    if (existing != null && existing.sameAs(ra)) { duplicate = i; break; }
                 }
-                if (!dup) out.adjusts.add(ra);
+                if (duplicate < 0) out.adjusts.add(ra);
+                else if (!ra.toLocation.isEmpty()) {
+                    Timetable.Adjust old = out.adjusts.get(duplicate);
+                    if (ra.note.isEmpty()) ra.note = old.note;
+                    if (ra.id.isEmpty()) ra.id = old.id;
+                    out.adjusts.set(duplicate, ra);
+                }
             }
         }
 
@@ -211,6 +218,18 @@ public final class TimetableStore {
         if (remote != null) {
             for (Timetable.Course rc : remote.courses) {
                 Timetable.Course existing = localByKey.remove(rc.key);
+                // 强智的 key 含教师名。仅在同学期、同课号两侧各有一门且课名一致时沿用本地标识。
+                if (existing == null && sameSemester(local, remote) && !out.semester.id.isEmpty()
+                        && rc.key.startsWith("qiangzhi_") && !rc.code.trim().isEmpty()
+                        && uniqueOnlineCourse(remote, rc.code) == rc) {
+                    Timetable.Course prior = uniqueOnlineCourse(local, rc.code);
+                    if (prior != null && prior.key.startsWith("qiangzhi_") && prior.name.equals(rc.name)
+                            && localByKey.containsKey(prior.key)
+                            && remote.courses.stream().noneMatch(other -> prior.key.equals(other.key))) {
+                        existing = localByKey.remove(prior.key);
+                        rc.key = prior.key;
+                    }
+                }
                 if (existing != null) {
                     // 重新导入旧备份时，沿用同一学期同一门课已经取得的课程号和真实课名。
                     if (rc.code.isEmpty() && !existing.code.isEmpty() && sameSemester(local, out)) {
@@ -238,6 +257,16 @@ public final class TimetableStore {
         }
 
         return out;
+    }
+
+    private static Timetable.Course uniqueOnlineCourse(Timetable table, String code) {
+        Timetable.Course match = null;
+        for (Timetable.Course c : table.courses) {
+            if (!Timetable.SOURCE_JWGLXT.equals(c.source) || !code.equals(c.code)) continue;
+            if (match != null) return null;
+            match = c;
+        }
+        return match;
     }
 
     private static Timetable.Semester copySemester(Timetable.Semester s) {
@@ -294,7 +323,7 @@ public final class TimetableStore {
                     throw new JSONException("课程「" + name + "」第 " + (j + 1) + " 个时段格式无效");
                 }
                 int day = so.optInt("dayOfWeek", 0);
-                if (day < 1 || day > 7) {
+                if (so.optDouble("dayOfWeek", 0) != day || day < 1 || day > 7) {
                     throw new JSONException("课程「" + name + "」星期超出范围（" + day + "）");
                 }
                 int startSec = so.optInt("startSection", 0);
@@ -304,7 +333,8 @@ public final class TimetableStore {
                 int sm = Timetable.Session.minutesOf(ts);
                 int em = Timetable.Session.minutesOf(te);
                 boolean hasValidCustomTime = sm >= 0 && em > sm;
-                if (!hasValidCustomTime && (startSec < 1 || endSec < startSec || endSec > 30)) {
+                if (!hasValidCustomTime && (so.optDouble("startSection", 0) != startSec
+                        || so.optDouble("endSection", startSec) != endSec || startSec < 1 || endSec < startSec || endSec > com.ecut.campus.ScheduleSettings.MAX_SECTIONS)) {
                     throw new JSONException("课程「" + name + "」节次范围非法（第" + startSec + "-" + endSec + "节）");
                 }
                 org.json.JSONArray wa = so.optJSONArray("weeks");
@@ -313,14 +343,13 @@ public final class TimetableStore {
                 if (wa != null && wa.length() > 0) {
                     for (int k = 0; k < wa.length(); k++) {
                         int w = wa.optInt(k, -1);
-                        if (w < 1 || w > WeekRange.MAX_WEEK) {
+                        if (wa.optDouble(k, -1) != w || w < 1 || w > WeekRange.MAX_WEEK) {
                             throw new JSONException("课程「" + name + "」周次超出合法范围（第" + w + "周）");
                         }
                     }
                     hasValidWeeks = true;
                 } else if (!weeksRaw.isEmpty()) {
-                    WeekRange.Parsed parsed = WeekRange.parse(weeksRaw);
-                    if (!parsed.ok()) {
+                    if (!WeekRange.validImport(weeksRaw)) {
                         throw new JSONException("课程「" + name + "」周次无法解析：" + weeksRaw);
                     }
                     hasValidWeeks = true;
@@ -345,6 +374,7 @@ public final class TimetableStore {
                 c.key = base + "_" + suffix;
             }
         }
+        Timetable.fromJsonStrict(t.toJson());
         return t;
     }
 

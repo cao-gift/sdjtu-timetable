@@ -66,8 +66,9 @@ public class TimetableCheckWorker extends Worker {
         final CampusSyncClient[] client = new CampusSyncClient[1];
         final AtomicBoolean aborted = new AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger(0);
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         // 0=timeout, 1=success, 2=failure, 3=login_required
-        Bg.main(() -> {
+        main.post(() -> {
             if (aborted.get()) return;
             try {
                 client[0] = CampusSyncClient.startLazyBackground(ctx, () -> new WebView(ctx),
@@ -100,7 +101,7 @@ public class TimetableCheckWorker extends Worker {
             Thread.currentThread().interrupt();
         } finally {
             aborted.set(true);
-            Bg.main(() -> {
+            main.post(() -> {
                 if (client[0] != null) client[0].cancel();
             });
         }

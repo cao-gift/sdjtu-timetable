@@ -68,7 +68,7 @@ public final class Notify {
         if (ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE) {
             return false;
         }
-        if (ch != null && ch.getGroup() != null && Build.VERSION.SDK_INT >= 28) {
+        if (ch != null && ch.getGroup() != null) {
             android.app.NotificationChannelGroup grp = nm.getNotificationChannelGroup(ch.getGroup());
             if (grp != null && grp.isBlocked()) return false;
         }

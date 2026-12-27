@@ -108,6 +108,12 @@ public final class ArchiveQuarantine {
             return false;
         }
 
+        // 仅有备份可读时，必须先恢复并重新读取，不能用基于空数据的修改覆盖最后的有效副本。
+        if (bak.isFile() && verifier != null && (!target.isFile() || !safeTest(verifier, target))
+                && safeTest(verifier, bak)) {
+            fileOps.delete(tmp);
+            return false;
+        }
         boolean hadOriginal = target.exists();
         if (hadOriginal) {
             if (bak.exists()) fileOps.delete(bak);

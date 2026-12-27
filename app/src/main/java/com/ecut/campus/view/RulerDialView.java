@@ -240,6 +240,16 @@ public class RulerDialView extends View {
         c.drawCircle(cx, ptrTop - dp(2), dp(compact ? 2.6f : 3.2f), pointer);
     }
 
+    private int valueOnDown;
+    private float downX;
+    private boolean moved;
+
+    @Override public boolean performClick() {
+        super.performClick();
+        animateTo(snap(pos, min, max));
+        return true;
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (tracker == null) tracker = VelocityTracker.obtain();
@@ -247,11 +257,15 @@ public class RulerDialView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 cancelAnimSilently();
-                lastX = e.getX();
+                valueOnDown = value;
+                downX = lastX = e.getX();
+                moved = false;
                 dragging = true;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (Math.abs(e.getX() - downX) > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop())
+                    moved = true;
                 float dx = e.getX() - lastX;
                 lastX = e.getX();
                 moveTo(pos - dx / spacing());
@@ -264,6 +278,11 @@ public class RulerDialView extends View {
                 tracker.recycle();
                 tracker = null;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    moveTo(valueOnDown);
+                    return true;
+                }
+                if (!moved) return performClick();
                 float target = snap(pos - vx / spacing() * 0.25f, min, max);
                 animateTo(target);
                 return true;

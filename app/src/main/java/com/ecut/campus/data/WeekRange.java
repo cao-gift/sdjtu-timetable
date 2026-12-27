@@ -173,6 +173,19 @@ public final class WeekRange {
         return false;
     }
 
+    /** 导入时不接受只解析出部分区段的表达式。 */
+    public static boolean validImport(String raw) {
+        if (raw == null || hasOutOfRangeWeek(raw) || !parse(raw).ok()) return false;
+        for (String part : raw.split("[,，、;；]", -1)) {
+            String segment = part.trim();
+            if (segment.matches(".*[^0-9\\s第周单双()（）\\[\\]至到~～—–－\\-].*")
+                    || segment.matches(".*\\d\\s+\\d.*")
+                    || segment.matches("^[^0-9]*[-至到~～—–－].*|.*[-至到~～—–－][^0-9]*$")
+                    || !parse(segment).ok()) return false;
+        }
+        return true;
+    }
+
     /** 便捷方法：判断某周是否上课。解析失败时返回 true（保底显示，避免课程消失） */
     public static boolean isActive(String expr, int week) {
         Parsed p = parse(expr);

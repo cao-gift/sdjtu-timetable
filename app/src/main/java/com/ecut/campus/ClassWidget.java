@@ -287,7 +287,7 @@ public final class ClassWidget extends AppWidgetProvider {
         String todoHint = todoBook.urgentWidgetHint(now, 2);
         java.util.Map<String, Integer> pendingMap = todoBook.pendingCounts();
         java.util.Set<String> urgentSet = todoBook.urgentCourseKeys(now);
-        List<com.ecut.campus.data.ExamCountdown.Entry> exams = ExamReminder.loadEntries(c);
+        List<com.ecut.campus.data.ExamCountdown.Entry> exams = x.exams;
         com.ecut.campus.data.WidgetStyle.Config cfg = WidgetPrefs.loadFor(c, appWidgetId);
         int dayOffset = WidgetPrefs.classDayOffset(c, appWidgetId, ymd);
         return WidgetDay.buildEnhanced(state, ymd, week, x.start, today, tomorrow, nowMin, cap, level,

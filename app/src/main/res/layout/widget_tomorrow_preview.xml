@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -32,7 +32,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="明日 2 节课"
+                android:text="@string/label_widget_tomorrow_preview"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -41,7 +41,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="● 早八"
+                android:text="@string/label_widget_tomorrow_preview_2"
                 android:textColor="@color/w_accent"
                 android:textSize="11sp"
                 android:textStyle="bold" />
@@ -54,7 +54,7 @@
             android:background="@drawable/w_chip_3"
             android:paddingHorizontal="10dp"
             android:paddingVertical="5dp"
-            android:text="高等数学 A  ·  08:20–10:00  3-201"
+            android:text="@string/label_widget_tomorrow_preview_3"
             android:textColor="@color/w_ink"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -66,7 +66,7 @@
             android:background="@drawable/w_chip_2"
             android:paddingHorizontal="10dp"
             android:paddingVertical="5dp"
-            android:text="大学物理  ·  14:00–15:40  4-310"
+            android:text="@string/label_widget_tomorrow_preview_4"
             android:textColor="@color/w_ink"
             android:textSize="12.5sp"
             android:textStyle="bold" />

@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:id="@+id/wtl_bg"
@@ -38,7 +38,7 @@
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="今日时间轴"
+                android:text="@string/label_wtl_header_left"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -49,7 +49,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:maxLines="1"
-                android:text="星期五"
+                android:text="@string/label_wtl_header_right"
                 android:textColor="@color/w_sub"
                 android:textSize="11.5sp" />
         </LinearLayout>
@@ -76,7 +76,7 @@
                 android:layout_gravity="center_vertical"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:text="今天没有课程与考试安排"
+                android:text="@string/label_wtl_empty"
                 android:textColor="@color/w_sub"
                 android:textSize="13sp"
                 android:visibility="gone" />

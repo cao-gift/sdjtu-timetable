@@ -36,7 +36,7 @@ final class WeekPickerDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.round(240 * d)));
 
         TextView ok = new TextView(a);
-        ok.setText("跳转到第 " + current + " 周");
+        ok.setText(ok.getContext().getString(R.string.text_week_picker_dialog_ok, current));
         ok.setTextSize(14f);
         ok.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         ok.setTextColor(G.ON_INK);
@@ -50,7 +50,7 @@ final class WeekPickerDialog {
                 ViewGroup.LayoutParams.MATCH_PARENT, Math.round(48 * d));
         okLp.topMargin = Math.round(12 * d);
         ok.setLayoutParams(okLp);
-        dial.setOnWeekChanged(w -> ok.setText("跳转到第 " + w + " 周"));
+        dial.setOnWeekChanged(w -> ok.setText(ok.getContext().getString(R.string.text_week_picker_dialog_ok_2, w, " 周")));
         content.addView(ok);
 
         ScrollView scroll = new ScrollView(a);

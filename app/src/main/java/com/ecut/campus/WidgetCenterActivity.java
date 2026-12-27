@@ -393,7 +393,7 @@ public final class WidgetCenterActivity extends AppCompatActivity {
         if (backdropToggleRow == null) return;
         backdropToggleRow.removeAllViews();
         TextView cap = new TextView(this);
-        cap.setText("PREVIEW BG · 预览衬底");
+        cap.setText(R.string.text_widget_center_activity_cap);
         cap.setTypeface(Typeface.MONOSPACE);
         cap.setTextSize(10f);
         cap.setTextColor(G.MUTE);
@@ -493,7 +493,8 @@ public final class WidgetCenterActivity extends AppCompatActivity {
             densityRowTrail.setText(cfg.density == WidgetStyle.DENSITY_COMPACT ? "紧凑" : "标准");
         }
         if (smartRowSub != null) {
-            smartRowSub.setText("当前：" + WidgetStyle.SMART_PRIO_NAMES[WidgetStyle.clampSmartPriority(cfg.smartPriority)]);
+            smartRowSub.setText(smartRowSub.getContext().getString(R.string.text_widget_center_activity_smart_row_sub,
+                    WidgetStyle.SMART_PRIO_NAMES[WidgetStyle.clampSmartPriority(cfg.smartPriority)]));
         }
         if (todoFilterRowSub != null) {
             todoFilterRowSub.setText(cfg.todoCourseFilter.isEmpty()
@@ -779,7 +780,7 @@ public final class WidgetCenterActivity extends AppCompatActivity {
         head.addView(lt, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView vt = new TextView(this);
-        vt.setText(current + unit);
+        vt.setText(vt.getContext().getString(R.string.text_value_with_unit, current, unit));
         vt.setTypeface(Typeface.MONOSPACE);
         vt.setTextSize(12f);
         vt.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
@@ -793,11 +794,11 @@ public final class WidgetCenterActivity extends AppCompatActivity {
         int mid = span >= 50 ? 5 : 2;
         dial.configureScaled(min, max, current, 1, mid, major, unit);
         dial.setOnValueChanged(v -> {
-            vt.setText(v + unit);
+            vt.setText(vt.getContext().getString(R.string.text_value_with_unit, v, unit));
             if (onDrag != null) onDrag.onChanged(v);
         });
         dial.setOnValueSettled(v -> {
-            vt.setText(v + unit);
+            vt.setText(vt.getContext().getString(R.string.text_value_with_unit, v, unit));
             if (onSettle != null) onSettle.onChanged(v);
         });
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, -2);
@@ -807,8 +808,10 @@ public final class WidgetCenterActivity extends AppCompatActivity {
 
     private void renderPreview() {
         previewHost.removeAllViews();
-        previewCaption.setText(WIDGET_TITLES[selectedTab] + " · " + WIDGET_SIZES[selectedTab]
-                + " · " + WidgetStyle.styleName(cfg.style));
+        previewCaption.setText(previewCaption.getContext().getString(R.string.text_widget_center_activity_preview_caption,
+                WIDGET_TITLES[selectedTab],
+                WIDGET_SIZES[selectedTab],
+                WidgetStyle.styleName(cfg.style)));
 
         long now = System.currentTimeMillis();
         String key = WIDGET_KEYS[selectedTab];
@@ -1080,7 +1083,7 @@ public final class WidgetCenterActivity extends AppCompatActivity {
                 if (idx >= actions.size()) continue;
                 WidgetToolbox.Action a = actions.get(idx);
                 TextView cell = new TextView(this);
-                cell.setText(a.glyph + "  " + a.fullLabel);
+                cell.setText(cell.getContext().getString(R.string.text_widget_center_activity_cell, a.glyph, a.fullLabel));
                 cell.setTextSize(13f);
                 cell.setTypeface(Typeface.DEFAULT_BOLD);
                 cell.setTextColor(idx == 0 ? tr.accent : tr.ink);
@@ -1369,7 +1372,7 @@ public final class WidgetCenterActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
             TextView tv = new TextView(this);
-            tv.setText(a.glyph + "  " + a.fullLabel);
+            tv.setText(tv.getContext().getString(R.string.text_widget_center_activity_cell, a.glyph, a.fullLabel));
             tv.setTextSize(14f);
             tv.setTextColor(G.INK);
             row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));

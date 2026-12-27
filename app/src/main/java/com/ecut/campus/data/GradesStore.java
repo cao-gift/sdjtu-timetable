@@ -28,9 +28,19 @@ public final class GradesStore {
 
     private GradesStore() {}
 
+    private static Grades parseStored(String json) throws JSONException {
+        org.json.JSONObject root = new org.json.JSONObject(json);
+        org.json.JSONArray terms = root.getJSONArray("semesters");
+        for (int i = 0; i < terms.length(); i++) {
+            org.json.JSONArray courses = terms.getJSONObject(i).getJSONArray("courses");
+            for (int k = 0; k < courses.length(); k++) courses.getJSONObject(k);
+        }
+        return Grades.fromJson(root);
+    }
+
     private static boolean verifyFile(File f) {
         try {
-            Grades.fromJson(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
+            parseStored(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -44,7 +54,7 @@ public final class GradesStore {
             if (!f.exists()) return new Grades();
             try {
                 String json = readAll(new FileInputStream(f));
-                return Grades.fromJson(json);
+                return parseStored(json);
             } catch (JSONException e) {
                 Log.e(TAG, "grades.json 损坏，返回空成绩", e);
                 return new Grades();

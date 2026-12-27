@@ -14,7 +14,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
         android:maxLines="1"
-        android:text="12/25"
+        android:text="@string/label_weli_date"
         android:textColor="@color/w_ink"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -54,7 +54,7 @@
         android:layout_marginStart="8dp"
         android:fontFamily="monospace"
         android:maxLines="1"
-        android:text="明天"
+        android:text="@string/label_weli_cd"
         android:textColor="@color/w_accent"
         android:textSize="11.5sp"
         android:textStyle="bold" />

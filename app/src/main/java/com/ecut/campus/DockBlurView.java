@@ -30,6 +30,30 @@ public class DockBlurView extends View {
     private final RectF dstRect = new RectF();
     private boolean dirty = true;
     private final int extraTopPx;
+    private static final int SCALE = 3;
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        prepareSnapshot(w, h);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        prepareSnapshot(getWidth(), getHeight());
+    }
+
+    private void prepareSnapshot(int w, int h) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || w <= 0 || h <= 0 || source == null) return;
+        int bw = Math.max(1, w / SCALE);
+        int bh = Math.max(1, (h + extraTopPx) / SCALE);
+        if (snapshot != null && snapshot.getWidth() == bw && snapshot.getHeight() == bh) return;
+        // RenderThread 可能还在引用上一帧，交由系统回收旧位图。
+        snapshot = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        snapshotCanvas = new Canvas(snapshot);
+        dirty = true;
+    }
 
     public DockBlurView(Context context) {
         this(context, null);
@@ -53,6 +77,7 @@ public class DockBlurView extends View {
 
     public void setSource(View source) {
         this.source = source;
+        prepareSnapshot(getWidth(), getHeight());
         markDirty();
     }
 
@@ -70,29 +95,25 @@ public class DockBlurView extends View {
         int h = getHeight();
         if (w <= 0 || h <= 0) return;
 
-        int scale = 3;
-        int bw = Math.max(1, w / scale);
-        int bh = Math.max(1, (h + extraTopPx) / scale);
+        if (snapshot == null || snapshotCanvas == null) return;
         int srcTop = Math.max(0, getTop() - extraTopPx);
-        boolean sizeChanged = snapshot == null || snapshot.getWidth() != bw || snapshot.getHeight() != bh;
-        if (dirty || sizeChanged) {
-            if (sizeChanged) {
-                if (snapshot != null) snapshot.recycle();
-                snapshot = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                snapshotCanvas = new Canvas(snapshot);
-            } else {
+        if (dirty) {
+            int save = snapshotCanvas.save();
+            try {
                 snapshot.eraseColor(0);
+                snapshotCanvas.scale(1f / SCALE, 1f / SCALE);
+                snapshotCanvas.translate(-getLeft(), -srcTop);
+                source.draw(snapshotCanvas);
+            } catch (IllegalArgumentException | IllegalStateException unsupported) {
+                // 部分硬件位图不能画到软件画布，保留胶囊自己的底色。
+                snapshot.eraseColor(0);
+            } finally {
+                snapshotCanvas.restoreToCount(save);
             }
-            snapshotCanvas.save();
-            snapshotCanvas.scale(1f / scale, 1f / scale);
-            // Dock 悬浮、不贴底：按自己在父布局里的实际位置截取
-            snapshotCanvas.translate(-getLeft(), -srcTop);
-            source.draw(snapshotCanvas);
-            snapshotCanvas.restore();
             dirty = false;
         }
 
-        int cropTop = Math.round((getTop() - srcTop) / (float) scale);
+        int cropTop = Math.round((getTop() - srcTop) / (float) SCALE);
         srcRect.set(0, cropTop, snapshot.getWidth(), snapshot.getHeight());
         dstRect.set(0, 0, w, h);
         canvas.drawBitmap(snapshot, srcRect, dstRect, paint);
@@ -101,9 +122,6 @@ public class DockBlurView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        if (snapshot != null && !snapshot.isRecycled()) {
-            snapshot.recycle();
-        }
         snapshot = null;
         snapshotCanvas = null;
         dirty = true;

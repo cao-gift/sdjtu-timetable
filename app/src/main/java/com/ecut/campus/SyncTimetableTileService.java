@@ -32,7 +32,7 @@ public final class SyncTimetableTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
-        Intent i = new Intent(this, MainActivity.class)
+        Intent i = MainActivity.internalAction(this)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(MainActivity.EXTRA_ACTION, "sync")
                 .putExtra(MainActivity.EXTRA_VALUE, "timetable");

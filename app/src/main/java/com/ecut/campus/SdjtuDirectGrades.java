@@ -58,7 +58,7 @@ final class SdjtuDirectGrades {
 
     static void fetchAsync(Context ctx, String academicBase, AtomicBoolean cancelled, Consumer<Outcome> onResult) {
         Context app = ctx.getApplicationContext();
-        Bg.run(() -> {
+        Bg.network(() -> {
             Outcome out;
             try {
                 out = fetchBlocking(app, academicBase, cancelled);
@@ -121,6 +121,7 @@ final class SdjtuDirectGrades {
         }
 
         QiangzhiGrades.ParseResult pr = QiangzhiGrades.parseHtmlDetailed(combinedHtml);
+        if (pr.malformed) return new Outcome(Status.FALLBACK, null, "malformed_grade_table");
         if (pr.truncated) {
             return new Outcome(Status.PARTIAL, null, "rows_truncated>" + QiangzhiGrades.MAX_ROWS);
         }

@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/settings_page_timetable"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <TextView
+        android:id="@+id/btn_settings_back_tt"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_marginStart="-6dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="6dp"
+        android:fontFamily="monospace"
+        android:text="@string/label_btn_settings_back_tt"
+        android:textColor="?attr/gSub"
+        android:textSize="13sp" />
+
+    <TextView
+        style="@style/G.PageTitle"
+        android:layout_marginTop="4dp"
+        android:text="@string/label_fragment_settings_17" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="@string/label_fragment_settings_24"
+        android:textColor="?attr/gSub"
+        android:textSize="12.5sp" />
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_fragment_settings_25" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/card_settings_timetable"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_activity_timetable_settings_4" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_activity_timetable_settings" />
+
+                <TextView
+                    android:id="@+id/tv_settings_timetable_summary"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_settings_timetable_summary" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/G.RowChevron" />
+        </LinearLayout>
+
+        <View style="@style/G.Hair" />
+
+        <LinearLayout
+            android:id="@+id/card_settings_schedule"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_fragment_settings_5" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_activity_schedule_settings" />
+
+                <TextView
+                    android:id="@+id/tv_settings_schedule_summary"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_settings_schedule_summary" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/G.RowChevron" />
+        </LinearLayout>
+
+        <View style="@style/G.Hair" />
+
+        <LinearLayout
+            android:id="@+id/row_rain_hint"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_fragment_settings_8" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_fragment_settings_26" />
+
+                <TextView
+                    android:id="@+id/tv_rain_hint_sub"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_rain_hint_sub" />
+            </LinearLayout>
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switch_rain_hint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <TextView
+        style="@style/G.SectionLabel"
+        android:text="@string/label_fragment_settings_27" />
+    <com.google.android.material.card.MaterialCardView
+        style="@style/G.Card">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/row_export_ics"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_activity_timetable_settings_4" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_fragment_settings_28" />
+
+                <TextView
+                    android:id="@+id/tv_ics_sub"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_ics_sub" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="@string/label_fragment_settings_29"
+                android:textColor="?attr/gMute"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <View style="@style/G.Hair" />
+
+        <LinearLayout
+            android:id="@+id/btn_export_timetable"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_fragment_settings_5" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_fragment_settings_30" />
+
+                <TextView
+                    android:id="@+id/tv_export_sub"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_export_sub" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="@string/label_fragment_settings_31"
+                android:textColor="?attr/gMute"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <View style="@style/G.Hair" />
+
+        <LinearLayout
+            android:id="@+id/btn_import_timetable"
+            style="@style/G.Row">
+
+            <TextView
+                style="@style/G.RowIndex"
+                android:text="@string/label_fragment_settings_8" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/G.RowTitle"
+                    android:text="@string/label_fragment_settings_32" />
+
+                <TextView
+                    android:id="@+id/tv_import_sub"
+                    style="@style/G.RowSub"
+                    android:text="@string/label_tv_import_sub" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:text="@string/label_fragment_settings_31"
+                android:textColor="?attr/gMute"
+                android:textSize="11sp" />
+        </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+</LinearLayout>

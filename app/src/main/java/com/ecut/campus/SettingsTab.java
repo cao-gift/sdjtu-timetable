@@ -39,7 +39,7 @@ final class SettingsTab {
         }
         TextView versionTv = settingsFragment.findViewById(R.id.tv_about_version);
         if (versionTv != null) {
-            versionTv.setText("驴驴课表 · v" + BuildConfig.VERSION_NAME);
+            versionTv.setText(versionTv.getContext().getString(R.string.text_settings_tab_version_tv, BuildConfig.VERSION_NAME));
         }
         refreshAboutBadge();
         View aboutCard = settingsFragment.findViewById(R.id.card_about);
@@ -77,14 +77,26 @@ final class SettingsTab {
                 a.startActivity(new Intent(a, com.ecut.campus.fun.FunActivity.class)));
         View genRow = settingsFragment.findViewById(R.id.row_settings_general_page);
         if (genRow != null) genRow.setOnClickListener(v -> showPage(R.id.settings_page_general));
+        View gradesCard = settingsFragment.findViewById(R.id.card_settings_grades);
+        if (gradesCard != null) {
+            gradesCard.setOnClickListener(v ->
+                    a.startActivity(new Intent(a, GradesActivity.class)));
+        }
+        View autoLoginNowBtn = settingsFragment.findViewById(R.id.btn_settings_auto_login);
+        if (autoLoginNowBtn != null) autoLoginNowBtn.setOnClickListener(v -> a.autoLogin());
+
+        View openPortalBtn = settingsFragment.findViewById(R.id.btn_settings_open_portal);
+        if (openPortalBtn != null) openPortalBtn.setOnClickListener(v -> a.openPortal());
+
+        settingsFragment.findViewById(R.id.btn_sdjtu_auto_login)
+                .setOnClickListener(v -> SdjtuCredentialsDialog.show(a, this::refresh));
+    }
+
+    private void bindTimetablePage() {
         View backTt = settingsFragment.findViewById(R.id.btn_settings_back_tt);
         if (backTt != null) backTt.setOnClickListener(v -> showPage(R.id.settings_page_root));
-        View backGen = settingsFragment.findViewById(R.id.btn_settings_back_general);
-        if (backGen != null) backGen.setOnClickListener(v -> showPage(R.id.settings_page_root));
         View icsRow = settingsFragment.findViewById(R.id.row_export_ics);
         if (icsRow != null) icsRow.setOnClickListener(v -> CalendarSyncManager.showMenu(a, this::refresh));
-        bindClassRemind();
-        bindNextClassNotice();
         com.google.android.material.materialswitch.MaterialSwitch rainSw =
                 settingsFragment.findViewById(R.id.switch_rain_hint);
         if (rainSw != null) {
@@ -107,6 +119,29 @@ final class SettingsTab {
             }
             renderRainHintSub();
         }
+        View scheduleCard = settingsFragment.findViewById(R.id.card_settings_schedule);
+        if (scheduleCard != null) {
+            scheduleCard.setOnClickListener(v ->
+                    a.startActivity(new Intent(a, ScheduleSettingsActivity.class)));
+        }
+
+        View timetableCard = settingsFragment.findViewById(R.id.card_settings_timetable);
+        if (timetableCard != null) {
+            timetableCard.setOnClickListener(v ->
+                    a.startActivity(new Intent(a, TimetableSettingsActivity.class)));
+        }
+        View exportBtn = settingsFragment.findViewById(R.id.btn_export_timetable);
+        if (exportBtn != null) exportBtn.setOnClickListener(v -> TimetableFiles.exportJson(a));
+
+        View importBtn = settingsFragment.findViewById(R.id.btn_import_timetable);
+        if (importBtn != null) importBtn.setOnClickListener(v -> TimetableFiles.pickImport(a));
+    }
+
+    private void bindGeneralPage() {
+        View backGen = settingsFragment.findViewById(R.id.btn_settings_back_general);
+        if (backGen != null) backGen.setOnClickListener(v -> showPage(R.id.settings_page_root));
+        bindClassRemind();
+        bindNextClassNotice();
         com.google.android.material.materialswitch.MaterialSwitch gradeSw =
                 settingsFragment.findViewById(R.id.switch_grade_notify);
         if (gradeSw != null) {
@@ -134,41 +169,6 @@ final class SettingsTab {
         renderThemeSegment();
         renderNightSegment();
         bindWidget();
-
-        View gradesCard = settingsFragment.findViewById(R.id.card_settings_grades);
-        if (gradesCard != null) {
-            gradesCard.setOnClickListener(v ->
-                    a.startActivity(new Intent(a, GradesActivity.class)));
-        }
-
-        View scheduleCard = settingsFragment.findViewById(R.id.card_settings_schedule);
-        if (scheduleCard != null) {
-            scheduleCard.setOnClickListener(v ->
-                    a.startActivity(new Intent(a, ScheduleSettingsActivity.class)));
-        }
-
-        View timetableCard = settingsFragment.findViewById(R.id.card_settings_timetable);
-        if (timetableCard != null) {
-            timetableCard.setOnClickListener(v ->
-                    a.startActivity(new Intent(a, TimetableSettingsActivity.class)));
-        }
-
-
-        View autoLoginNowBtn = settingsFragment.findViewById(R.id.btn_settings_auto_login);
-        if (autoLoginNowBtn != null) autoLoginNowBtn.setOnClickListener(v -> a.autoLogin());
-
-        View openPortalBtn = settingsFragment.findViewById(R.id.btn_settings_open_portal);
-        if (openPortalBtn != null) openPortalBtn.setOnClickListener(v -> a.openPortal());
-
-        settingsFragment.findViewById(R.id.btn_sdjtu_auto_login)
-                .setOnClickListener(v -> SdjtuCredentialsDialog.show(a, this::refresh));
-
-        View exportBtn = settingsFragment.findViewById(R.id.btn_export_timetable);
-        if (exportBtn != null) exportBtn.setOnClickListener(v -> TimetableFiles.exportJson(a));
-
-        View importBtn = settingsFragment.findViewById(R.id.btn_import_timetable);
-        if (importBtn != null) importBtn.setOnClickListener(v -> TimetableFiles.pickImport(a));
-
         View backupBtn = settingsFragment.findViewById(R.id.btn_full_backup);
         if (backupBtn != null) backupBtn.setOnClickListener(v -> AppBackupManager.exportBackup(a));
 
@@ -281,6 +281,18 @@ final class SettingsTab {
     }
 
     void showPage(int pageId, boolean animate) {
+        // 主页只创建可见内容，进入子页时才加载布局、预览图并绑定监听器。
+        int stubId = pageId == R.id.settings_page_timetable ? R.id.settings_timetable_stub
+                : pageId == R.id.settings_page_general ? R.id.settings_general_stub : 0;
+        if (stubId != 0) {
+            android.view.ViewStub stub = settingsFragment.findViewById(stubId);
+            if (stub != null) {
+                stub.inflate();
+                if (pageId == R.id.settings_page_timetable) bindTimetablePage();
+                else bindGeneralPage();
+                refresh();
+            }
+        }
         int[] pages = {R.id.settings_page_root, R.id.settings_page_timetable, R.id.settings_page_general};
         boolean forward = pageId != R.id.settings_page_root;
         for (int id : pages) {
@@ -373,21 +385,21 @@ final class SettingsTab {
         if (sub == null) return;
         com.ecut.campus.data.RainForecast.Campus c = RainWeather.currentCampus(a);
         if (!Prefs.rainHint(a)) {
-            sub.setText(c.name + "（" + c.region + "）· 点此切换校区");
+            sub.setText(sub.getContext().getString(R.string.text_settings_tab_sub, c.name, c.region));
             return;
         }
         long fetchedAt = Prefs.rainFetchedAt(a);
         if (fetchedAt > 0L && RainWeather.current(a) != null) {
             String at = com.ecut.campus.data.SyncTimeFormat.format(fetchedAt, System.currentTimeMillis());
-            sub.setText(c.name + " · " + at + " 更新 · 点此切换校区");
+            sub.setText(sub.getContext().getString(R.string.text_settings_tab_sub_2, c.name, at));
             return;
         }
         String err = Prefs.rainLastError(a);
         if (!err.isEmpty()) {
-            sub.setText(c.name + " · 预报获取失败 · 点此切换或重试");
+            sub.setText(sub.getContext().getString(R.string.text_settings_tab_sub_3, c.name));
             return;
         }
-        sub.setText(c.name + "（" + c.region + "）· 点此切换校区");
+        sub.setText(sub.getContext().getString(R.string.text_settings_tab_sub, c.name, c.region));
     }
 
     private void showRainCampusPicker(com.google.android.material.materialswitch.MaterialSwitch rainSw) {
@@ -418,55 +430,45 @@ final class SettingsTab {
         });
     }
 
+    private int refreshGeneration;
+
+    private static final class Summary {
+        final Grades grades;
+        final int courses;
+        final int gradeCount;
+        final int unread;
+        final int snapshots;
+        final ScheduleSettings schedule;
+
+        Summary(android.content.Context context, boolean needCourses, boolean needSchedule) {
+            grades = GradesStore.load(context);
+            gradeCount = grades.totalCourseCount();
+            // 只计算显示值。成绩暂时不可读时，不能清空磁盘上的未读标记。
+            unread = com.ecut.campus.data.GradeDiff.migrateAndPruneUnreadKeys(
+                    Prefs.newGradeKeys(context), grades).size();
+            snapshots = DiagLog.snapshotCount(context);
+            courses = needCourses ? TimetableStore.load(context).courses.size() : 0;
+            schedule = needSchedule ? ScheduleSettingsStore.load(context) : null;
+        }
+    }
+
     void refresh() {
-        if (settingsFragment == null) return;
-        TextView gradeSummary = settingsFragment.findViewById(R.id.tv_settings_grade_summary);
-        if (gradeSummary != null) {
-            Grades grades = GradesStore.load(a);
-            if (grades.totalCourseCount() == 0) {
-                gradeSummary.setText("尚未同步成绩");
-            } else {
-                gradeSummary.setText(String.format(Locale.US, "GPA %.2f  ·  加权 %.1f%s",
-                        grades.summary.gpa, grades.summary.weightedScore,
-                        Prefs.isGradesDemo(a) ? "  ·  演示数据" : ""));
-            }
-        }
-
-        TextView gradeNew = settingsFragment.findViewById(R.id.tv_settings_grade_new);
-        if (gradeNew != null) {
-            Grades loadedGrades = GradesStore.load(a);
-            java.util.Set<String> rawUnread = Prefs.newGradeKeys(a);
-            java.util.Set<String> validGradeKeys = com.ecut.campus.data.GradeDiff.allKeys(loadedGrades);
-            if (!rawUnread.isEmpty() && rawUnread.retainAll(validGradeKeys)) {
-                Prefs.setNewGradeKeys(a, rawUnread);
-                if (rawUnread.isEmpty()) Notify.cancelNewGrades(a);
-            }
-            int n = rawUnread.size();
-            if (n > 0) {
-                gradeNew.setText("● " + n + " 门新成绩");
-                gradeNew.setTextSize(11f);
-                gradeNew.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                gradeNew.setTextColor(G.alarm());
-            } else {
-                gradeNew.setText("›");
-                gradeNew.setTextSize(22f);
-                gradeNew.setTypeface(Typeface.DEFAULT);
-                gradeNew.setTextColor(G.MUTE);
-            }
-        }
-
-        TextView scheduleSummary = settingsFragment.findViewById(R.id.tv_settings_schedule_summary);
-        if (scheduleSummary != null) {
-            ScheduleSettings s = ScheduleSettingsStore.load(a);
-            int n = s.sectionCount();
-            scheduleSummary.setText("每天 " + n + " 节  ·  " + s.firstClassStart + "–" + s.endTime(n));
-        }
+        if (settingsFragment == null || a.isDestroyed() || a.isFinishing()) return;
+        int generation = ++refreshGeneration;
+        android.content.Context app = a.getApplicationContext();
+        boolean needCourses = settingsFragment.findViewById(R.id.tv_settings_data_summary) != null;
+        boolean needSchedule = settingsFragment.findViewById(R.id.tv_settings_schedule_summary) != null;
+        Bg.io(() -> new Summary(app, needCourses, needSchedule), snapshot -> {
+            if (generation != refreshGeneration || a.isFinishing() || a.isDestroyed()) return;
+            renderSummary(snapshot);
+        });
 
         TextView timetableSummary = settingsFragment.findViewById(R.id.tv_settings_timetable_summary);
         if (timetableSummary != null) {
             String start = Prefs.semesterStartDate(a);
-            timetableSummary.setText((Prefs.displayDays(a) == 5 ? "五天模式" : "七天模式")
-                    + (start.isEmpty() ? "  ·  未设开学日期" : ""));
+            timetableSummary.setText(timetableSummary.getContext().getString(R.string.text_course_block_actions_name_tv,
+                    (Prefs.displayDays(a) == 5 ? "五天模式" : "七天模式"),
+                    (start.isEmpty() ? "  ·  未设开学日期" : "")));
         }
         com.google.android.material.materialswitch.MaterialSwitch rainSw =
                 settingsFragment.findViewById(R.id.switch_rain_hint);
@@ -485,23 +487,58 @@ final class SettingsTab {
                     ? "已开启自动更新 · 点击写入或导出 .ics"
                     : "一键写入系统日历，或导出 .ics");
         }
+    }
 
+    private void renderSummary(Summary snapshot) {
         TextView diagSub = settingsFragment.findViewById(R.id.tv_diag_sub);
         if (diagSub != null) {
-            int snaps = DiagLog.snapshotCount(a);
+            int snaps = snapshot.snapshots;
             diagSub.setText(snaps > 0
                     ? "含 " + snaps + " 份解析失败快照 · 不含账号密码"
                     : "运行日志与页面结构样本 · 不含账号密码");
         }
+        Grades grades = snapshot.grades;
+        TextView gradeSummary = settingsFragment.findViewById(R.id.tv_settings_grade_summary);
+        if (gradeSummary != null) {
+            if (snapshot.gradeCount == 0) {
+                gradeSummary.setText("尚未同步成绩");
+            } else {
+                gradeSummary.setText(String.format(Locale.US, "GPA %.2f  ·  加权 %.1f%s",
+                        grades.summary.gpa, grades.summary.weightedScore,
+                        Prefs.isGradesDemo(a) ? "  ·  演示数据" : ""));
+            }
+        }
+
+        TextView gradeNew = settingsFragment.findViewById(R.id.tv_settings_grade_new);
+        if (gradeNew != null) {
+            int n = snapshot.unread;
+            if (n > 0) {
+                gradeNew.setText(gradeNew.getContext().getString(R.string.text_settings_tab_grade_new, n));
+                gradeNew.setTextSize(11f);
+                gradeNew.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                gradeNew.setTextColor(G.alarm());
+            } else {
+                gradeNew.setText("›");
+                gradeNew.setTextSize(22f);
+                gradeNew.setTypeface(Typeface.DEFAULT);
+                gradeNew.setTextColor(G.MUTE);
+            }
+        }
+
+        TextView scheduleSummary = settingsFragment.findViewById(R.id.tv_settings_schedule_summary);
+        if (scheduleSummary != null && snapshot.schedule != null) {
+            ScheduleSettings s = snapshot.schedule;
+            int n = s.sectionCount();
+            scheduleSummary.setText(scheduleSummary.getContext().getString(R.string.text_settings_tab_schedule_summary, n, s.firstClassStart, s.endTime(n)));
+        }
 
         TextView summaryTv = settingsFragment.findViewById(R.id.tv_settings_data_summary);
         if (summaryTv != null) {
-            Timetable t = TimetableStore.load(a);
-            Grades g = GradesStore.load(a);
             String sync = Prefs.lastSyncTime(a);
-            summaryTv.setText("本地课表：" + t.courses.size() + " 门  ·  本地成绩："
-                    + g.totalCourseCount() + " 门"
-                    + (sync.isEmpty() ? "" : ("  ·  更新于 " + sync)));
+            summaryTv.setText(summaryTv.getContext().getString(R.string.text_settings_tab_summary_tv,
+                    snapshot.courses,
+                    snapshot.gradeCount,
+                    (sync.isEmpty() ? "" : ("  ·  更新于 " + sync))));
         }
     }
 
@@ -511,7 +548,7 @@ final class SettingsTab {
         if (badge == null) return;
         String tag = Updater.availableUpdateTag(a);
         if (!tag.isEmpty()) {
-            badge.setText("● 新版本 " + tag);
+            badge.setText(badge.getContext().getString(R.string.text_settings_tab_badge, tag));
             badge.setTextColor(G.alarm());
             badge.setVisibility(View.VISIBLE);
         } else {
@@ -644,7 +681,7 @@ final class SettingsTab {
             widgetMaskDial.configureScaled(0, 85, Prefs.widgetMask(a), 1, 5, 10, "%");
             widgetMaskDial.setOnValueChanged(p -> {
                 TextView tv = settingsFragment.findViewById(R.id.tv_widget_mask);
-                if (tv != null) tv.setText(p + "%");
+                if (tv != null) tv.setText(tv.getContext().getString(R.string.text_settings_tab_tv, p));
                 renderWidgetPreview(p);
             });
             widgetMaskDial.setOnValueSettled(p -> {
@@ -839,7 +876,7 @@ final class SettingsTab {
         if (box != null) box.setVisibility(img ? View.VISIBLE : View.GONE);
         if (widgetMaskDial != null) widgetMaskDial.setValueQuiet(mask);
         TextView mtv = settingsFragment.findViewById(R.id.tv_widget_mask);
-        if (mtv != null) mtv.setText(mask + "%");
+        if (mtv != null) mtv.setText(mtv.getContext().getString(R.string.text_settings_tab_tv, mask));
         TextView sub = settingsFragment.findViewById(R.id.tv_widget_bg_sub);
         if (sub != null) {
             com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(a);

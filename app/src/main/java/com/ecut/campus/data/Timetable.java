@@ -298,6 +298,24 @@ public final class Timetable {
         public String name = "";        // 课程名（cancel/move）
         public String courseKey = "";   // 稳定课程标识（可选，防同名异号误伤与改名丢关联）
         public int week, day, start, end;
+        // 用户点选的源时段，旧版和按范围导入的调整为空。
+        public String sourceSlot = "";
+
+        public static String slotOf(Session s) {
+            return s.hasCustomTime() ? "t:" + Session.minutesOf(s.timeStart) + "-" + Session.minutesOf(s.timeEnd)
+                    : "s:" + s.startSection + "-" + s.endSection;
+        }
+
+        // 同周同一时段有多个地点时才附加地点，普通停课不会因教室变更而失效。
+        public static String slotOf(Course course, Session selected, int week) {
+            String time = slotOf(selected);
+            for (Session s : course.sessions) {
+                if (s.dayOfWeek == selected.dayOfWeek && s.isActive(week) && time.equals(slotOf(s))
+                        && !s.location.equals(selected.location)) return time + "@" + selected.location;
+            }
+            return time;
+        }
+
         public int toWeek, toDay, toStart, toEnd;
         public String toTimeStart = "", toTimeEnd = "", toLocation = "";
         public String date = "";        // off/makeup：yyyy-MM-dd
@@ -312,7 +330,7 @@ public final class Timetable {
         /** 是否同一件事（去重用，忽略 id/note）。 */
         public boolean sameAs(Adjust o) {
             return type.equals(o.type) && name.equals(o.name) && courseKey.equals(o.courseKey)
-                    && week == o.week && day == o.day
+                    && week == o.week && day == o.day && sourceSlot.equals(o.sourceSlot)
                     && start == o.start && end == o.end && toWeek == o.toWeek && toDay == o.toDay
                     && toStart == o.toStart && toEnd == o.toEnd && toTimeStart.equals(o.toTimeStart)
                     && toTimeEnd.equals(o.toTimeEnd) && date.equals(o.date) && fromDate.equals(o.fromDate);
@@ -324,6 +342,7 @@ public final class Timetable {
             o.put("type", type);
             if (!name.isEmpty()) o.put("name", name);
             if (!courseKey.isEmpty()) o.put("courseKey", courseKey);
+            if (!sourceSlot.isEmpty()) o.put("sourceSlot", sourceSlot);
             if (week != 0) o.put("week", week);
             if (day != 0) o.put("day", day);
             if (start != 0) o.put("start", start);
@@ -347,6 +366,7 @@ public final class Timetable {
             a.type = o.optString("type", CANCEL);
             a.name = o.optString("name", "");
             a.courseKey = o.optString("courseKey", "");
+            a.sourceSlot = o.optString("sourceSlot", "");
             a.week = o.optInt("week"); a.day = o.optInt("day");
             a.start = o.optInt("start"); a.end = o.optInt("end");
             a.toWeek = o.optInt("toWeek"); a.toDay = o.optInt("toDay");
@@ -457,7 +477,7 @@ public final class Timetable {
                     throw new JSONException("课程「" + co.optString("name", "") + "」缺少有效星期");
                 }
                 int dow = ((Number) dowObj).intValue();
-                if (dow < 1 || dow > 7) {
+                if (((Number) dowObj).doubleValue() != dow || dow < 1 || dow > 7) {
                     throw new JSONException("课程「" + co.optString("name", "") + "」星期值超出 1–7：" + dow);
                 }
                 String ts = so.optString("timeStart", "").trim();
@@ -480,10 +500,15 @@ public final class Timetable {
                     }
                     int ss = ((Number) ssObj).intValue();
                     int es = ((Number) esObj).intValue();
-                    if (ss < 1 || es < ss || es > 30) {
+                    if (((Number) ssObj).doubleValue() != ss || ((Number) esObj).doubleValue() != es
+                            || ss < 1 || es < ss || es > com.ecut.campus.ScheduleSettings.MAX_SECTIONS) {
                         throw new JSONException("课程「" + co.optString("name", "") + "」节次范围无效：" + ss + "-" + es);
                     }
                 }
+                JSONArray listed = so.optJSONArray("weeks");
+                String raw = so.optString("weeksRaw", "").trim();
+                if ((listed == null || listed.length() == 0) && !raw.isEmpty() && !WeekRange.validImport(raw))
+                    throw new JSONException("课程周次表达式无效：" + raw);
                 if (so.has("weeks") && !so.isNull("weeks")) {
                     JSONArray wa = so.optJSONArray("weeks");
                     if (wa == null) {
@@ -495,7 +520,7 @@ public final class Timetable {
                             throw new JSONException("课程「" + co.optString("name", "") + "」周次包含非数字项");
                         }
                         int w = ((Number) wObj).intValue();
-                        if (w < 1 || w > 60) {
+                        if (((Number) wObj).doubleValue() != w || w < 1 || w > 60) {
                             throw new JSONException("课程「" + co.optString("name", "") + "」周次超出范围：" + w);
                         }
                     }

@@ -80,7 +80,7 @@ public class ClassmatesActivity extends AppCompatActivity {
             int i = 1;
             for (FriendStore.Friend f : friends) {
                 int n = f.shared.timetable.courses.size();
-                android.view.View r = Ui.row(this, list, String.format("%02d", i++), f.name,
+                android.view.View r = Ui.row(this, list, String.format(java.util.Locale.US, "%02d", i++), f.name,
                         n + " 门课 · 点查空闲 · 长按管理", "›",
                         v -> startActivity(new Intent(this, FreeTimeActivity.class)
                                 .putExtra(FreeTimeActivity.EXTRA_FRIEND, f.id)));
@@ -120,7 +120,7 @@ public class ClassmatesActivity extends AppCompatActivity {
         Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.setType("image/*");
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(Intent.createChooser(i, "选择课表二维码图片"), REQ_PICK_QR);
+        ShareFiles.launch(this, Intent.createChooser(i, "选择课表二维码图片"), REQ_PICK_QR);
     }
 
     private void captureQrPhoto() {

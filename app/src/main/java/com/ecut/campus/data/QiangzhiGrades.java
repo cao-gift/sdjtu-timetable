@@ -26,7 +26,7 @@ public final class QiangzhiGrades {
     private static final Pattern TABLE = Pattern.compile(
             "<table\\b[^>]*\\bid\\s*=\\s*[\"']?dataList[\"']?[^>]*>(.*?)</table>", FLAGS);
     private static final Pattern TR = Pattern.compile("<tr\\b[^>]*>(.*?)(?=<tr\\b|</table>|$)", FLAGS);
-    private static final Pattern CELL = Pattern.compile("<(td|th)\\b[^>]*>(.*?)(?=<td\\b|<th\\b|</tr>|$)", FLAGS);
+    private static final Pattern CELL = Pattern.compile("<(td|th)\\b([^>]*)>(.*?)(?=<td\\b|<th\\b|</tr>|$)", FLAGS);
     private static final Pattern TERM_ID = Pattern.compile("(\\d{4})-(\\d{4})-(\\d)");
     private static final Pattern TOTAL_PAGES_CN = Pattern.compile("共\\s*(\\d+)\\s*页");
     private static final Pattern TOTAL_PAGES_SLASH = Pattern.compile("/\\s*(\\d+)\\s*页");
@@ -120,8 +120,14 @@ public final class QiangzhiGrades {
         public final Grades grades;
         public final boolean truncated;
         public final int parsedRows;
+        public final boolean malformed;
 
         public ParseResult(Grades grades, boolean truncated, int parsedRows) {
+            this(grades, truncated, parsedRows, false);
+        }
+
+        private ParseResult(Grades grades, boolean truncated, int parsedRows, boolean malformed) {
+            this.malformed = malformed;
             this.grades = grades;
             this.truncated = truncated;
             this.parsedRows = parsedRows;
@@ -134,8 +140,8 @@ public final class QiangzhiGrades {
      * 每一页均校验真实数据行数（拦截仅有表头的异常分页），只把成绩表格交回 Java。
      */
     public static String extractionJs() {
-        return "(function(){" +
-                "try{" +
+        return "(function(){var task={value:'__LOADING__'};window.__lvlvGrades=task;" +
+                "(async function(){try{" +
                 "var MAX_PAGES=" + MAX_PAGES + ";" +
                 "function pick(doc){var t=doc&&doc.getElementById('dataList');return t?t.outerHTML:'';}" +
                 "function countRows(doc){" +
@@ -153,35 +159,41 @@ public final class QiangzhiGrades {
                 "var m=txt.match(/共\\s*(\\d+)\\s*页/)||txt.match(/\\/\\s*(\\d+)\\s*页/);" +
                 "if(m){var n=parseInt(m[1],10);if(n>1)return n;}" +
                 "return 1;}" +
-                "function postPage(url,page){" +
-                "var x=new XMLHttpRequest();x.open('POST',url,false);" +
-                "x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');" +
+                "async function postPage(url,page){" +
                 "var q='kksj=&kcxz=&kcmc=&xsfs=all';" +
                 "if(page>1)q+='&pageNum='+page+'&pageIndex='+page;" +
-                "x.send(q);if(x.status&&x.status!==200)throw new Error('http_'+x.status);return x.responseText||'';}" +
+                "var resp=await fetch(url,{method:'POST',mode:'same-origin',credentials:'same-origin'," +
+                "headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q});" +
+                "if(!resp.ok)throw new Error('http_'+resp.status);return await resp.text();}" +
                 "var r=pick(document);if(r&&location.search.indexOf('kksj=')<0&&document.body" +
                 "&&/cjcx_list/.test(location.pathname)&&rawTotalPages(document)<=1)return r;" +
                 "var p=location.pathname;var i=p.indexOf('/jsxsd/');" +
                 "var base=i>=0?p.substring(0,i+7):'/jsxsd/';" +
                 "var url=base+'kscj/cjcx_list';" +
-                "var txt=postPage(url,1);" +
+                "var txt=await postPage(url,1);" +
                 "try{var d=new DOMParser().parseFromString(txt,'text/html');var r2=pick(d);" +
                 "if(r2){" +
                 "var pages=rawTotalPages(d);" +
                 "if(pages>MAX_PAGES)return '__PARTIAL__:1/'+pages+':exceed_max_pages';" +
                 "var tables=[r2];var seen={};seen[r2]=true;" +
                 "for(var pg=2;pg<=pages;pg++){" +
-                "try{var t2=postPage(url,pg);var d2=new DOMParser().parseFromString(t2,'text/html');" +
+                "try{var t2=await postPage(url,pg);var d2=new DOMParser().parseFromString(t2,'text/html');" +
                 "var rp=pick(d2);if(!rp)return '__PARTIAL__:'+tables.length+'/'+pages+':empty_page_'+pg;" +
                 "if(countRows(d2)<=0)return '__PARTIAL__:'+tables.length+'/'+pages+':header_only_page_'+pg;" +
                 "if(seen[rp])return '__PARTIAL__:'+tables.length+'/'+pages+':dup_page_'+pg;" +
                 "seen[rp]=true;tables.push(rp);}catch(e){return '__PARTIAL__:'+tables.length+'/'+pages+':err_page_'+pg;}}" +
                 "return tables.join('\\n');}" +
                 "var b=(d.body&&d.body.textContent)||'';if(/无(操作)?权限|未开放|评教/.test(b)&&b.length<2000)return '__NOPERM__';}catch(e){}" +
-                "if(r)return r;" +
+                "if(r && rawTotalPages(document)>1)return '__PARTIAL__:missing_page';" +
                 "return 'NOTABLE';" +
                 "}catch(e){return 'ERR:'+e;}" +
-                "})()";
+                "})().then(function(result){task.value=result;},function(){task.value='ERR:fetch';});" +
+                "return task.value;})()";
+    }
+
+    public static String pollJs() {
+        return "(function(){var t=window.__lvlvGrades;if(!t)return 'ERR:navigation';" +
+                "if(t.value!=='__LOADING__')delete window.__lvlvGrades;return t.value;})()";
     }
 
     /** 解析一个或多个 #dataList 表格（支持分页合并与重复行去重）。永不抛异常；失败返回空 Grades。 */
@@ -207,14 +219,26 @@ public final class QiangzhiGrades {
             java.util.Set<String> seenRows = new java.util.HashSet<>();
 
             for (String table : tables) {
+                TableRows grid = new TableRows();
+                int width = 0;
                 int[] col = null;
                 Matcher rm = TR.matcher(table);
                 while (rm.find()) {
-                    List<String> cells = cells(rm.group(1));
+                    List<String> cells = grid.expand(rm.group(1));
                     if (cells.isEmpty()) continue;
                     if (col == null) {
-                        col = header(cells);
+                        int[] header = header(cells);
+                        if (header[C_NAME] >= 0) {
+                            col = header;
+                            width = cells.size();
+                        }
                         continue;
+                    }
+                    if (cells.stream().allMatch(String::isEmpty)) continue;
+                    if (cells.size() != width || grid.spanOverData) {
+                        if (cells.stream().filter(v -> !v.isEmpty()).count() == 1
+                                && String.join("", cells).matches(".*(暂无|无记录|没有|未查询到|共计|合计).*")) continue;
+                        return new ParseResult(new Grades(), false, 0, true);
                     }
                     String name = get(cells, col[C_NAME]);
                     if (name.isEmpty() || "课程名称".equals(name)) continue;
@@ -257,7 +281,8 @@ public final class QiangzhiGrades {
                     Double credit = Grades.tryParseDouble(get(cells, col[C_CREDIT]));
                     cg.credit = credit == null ? 0 : credit;
                     cg.gradePoint = Grades.tryParseDouble(get(cells, col[C_GP]));
-                    if (cg.gradePoint == null) cg.gradePoint = levelPoint(score, cg.scoreValue);
+                    if (Grades.isScorePending(score, cg.scoreValue)) cg.gradePoint = null;
+                    else if (cg.gradePoint == null) cg.gradePoint = levelPoint(score, cg.scoreValue);
                     cg.nature = get(cells, col[C_NATURE]);
                     cg.category = get(cells, col[C_ATTR]);
                     cg.examType = examType;
@@ -271,7 +296,8 @@ public final class QiangzhiGrades {
             out.semesters.addAll(bySem.values());
             out.sortSemestersDescending();
             out.recomputeAll();
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException malformed) {
+            return new ParseResult(new Grades(), false, 0, true);
         }
         return new ParseResult(out, truncated, rowCount);
     }
@@ -308,10 +334,10 @@ public final class QiangzhiGrades {
         if (score == null) return null;
         String s = score.trim();
         if (s.contains("不及格") || s.contains("不合格")) return 0.0;
-        if (s.contains("优")) return 4.5;
-        if (s.contains("良")) return 3.5;
-        if (s.contains("中")) return 2.5;
-        if (s.contains("及格") || s.contains("合格")) return 1.5;
+        if (s.equals("优") || s.equals("优秀")) return 4.5;
+        if (s.equals("良") || s.equals("良好")) return 3.5;
+        if (s.equals("中") || s.equals("中等")) return 2.5;
+        if (s.equals("及格") || s.equals("合格")) return 1.5;
         return null;
     }
 
@@ -319,10 +345,56 @@ public final class QiangzhiGrades {
         return i >= 0 && i < cells.size() ? cells.get(i) : "";
     }
 
+    /** 每张表单独记录被上方单元格占据的列。异常表格不交给同步层保存。 */
+    private static final class TableRows {
+        private static final Pattern SPAN = Pattern.compile("\\b(rowspan|colspan)\\s*=\\s*['\"]?(\\d+)", FLAGS);
+        private final String[] carry = new String[128];
+        private final int[] left = new int[128];
+        boolean spanOverData;
+
+        private void inherit(List<String> row) {
+            while (row.size() < left.length && left[row.size()] > 0) {
+                int c = row.size();
+                row.add(carry[c]);
+                left[c]--;
+            }
+        }
+
+        List<String> expand(String html) {
+            List<String> row = new ArrayList<>();
+            spanOverData = false;
+            Matcher cell = CELL.matcher(html);
+            while (cell.find()) {
+                inherit(row);
+                int height = 1, width = 1;
+                Matcher span = SPAN.matcher(cell.group(2));
+                while (span.find()) {
+                    int value = Integer.parseInt(span.group(2));
+                    if (span.group(1).equalsIgnoreCase("rowspan")) height = value;
+                    else width = value;
+                }
+                if (height < 1 || width < 1 || width > left.length - row.size()) {
+                    throw new IllegalArgumentException("成绩表单元格跨度错误");
+                }
+                String text = QiangzhiSource.text(cell.group(3));
+                if (width > 1 && !text.isEmpty()) spanOverData = true;
+                for (int i = 0; i < width; i++) {
+                    int col = row.size();
+                    if (left[col] > 0) throw new IllegalArgumentException("成绩表单元格重叠");
+                    carry[col] = i == 0 ? text : "";
+                    left[col] = height - 1;
+                    row.add(carry[col]);
+                }
+            }
+            inherit(row);
+            return row;
+        }
+    }
+
     private static List<String> cells(String row) {
         List<String> out = new ArrayList<>();
         Matcher m = CELL.matcher(row);
-        while (m.find()) out.add(QiangzhiSource.text(m.group(2)));
+        while (m.find()) out.add(QiangzhiSource.text(m.group(3)));
         return out;
     }
 }

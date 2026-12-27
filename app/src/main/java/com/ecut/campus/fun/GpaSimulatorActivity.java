@@ -120,7 +120,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         etTargetGpa = inputBox("目标 GPA", "如 3.20");
         etRemainCredits = inputBox("剩余学分", "如 20");
         etTargetGpa.setText(defaultTargetText());
-        etRemainCredits.setText("20");
+        etRemainCredits.setText(R.string.text_gpa_simulator_activity_et_remain_credits);
 
         LinearLayout leftCol = labeledInput("目标 GPA（满分 5.0）", etTargetGpa);
         LinearLayout rightCol = labeledInput("剩余 / 计划学分", etRemainCredits);
@@ -334,7 +334,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
     private void refreshAll() {
         tvBaseGpa.setText(baseline.credits > 0 ? String.format(Locale.US, "%.2f", baseline.gpa) : "—");
         if (baseline.credits <= 0) {
-            tvBaseMeta.setText("本地暂无已同步成绩 · 点右上角可手动输入当前 GPA 与学分");
+            tvBaseMeta.setText(R.string.text_gpa_simulator_activity_tv_base_meta);
         } else {
             tvBaseMeta.setText(String.format(Locale.US, "已修 %.1f 学分%s",
                     baseline.credits, customBaseline ? " · 手动基准" : (" · " + baseline.courseCount + " 门计绩点课程")));

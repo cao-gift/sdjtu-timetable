@@ -49,6 +49,15 @@ public final class ExamReminder {
         return ExamCountdown.parseAll(snap.optJSONObject("data"));
     }
 
+    static List<ExamCountdown.Entry> entriesForTerm(Context c, com.ecut.campus.data.Timetable table) {
+        JSONObject snap = SdjtuStudyStore.load(c, SdjtuAcademicPages.Feature.EXAMS);
+        JSONObject data = snap == null ? null : snap.optJSONObject("data");
+        if (data == null || !CalendarSyncManager.shouldIncludeExamsForTimetable(table, data.optString("term", ""))) {
+            return Collections.emptyList();
+        }
+        return ExamCountdown.parseAll(data);
+    }
+
     public static String upcomingBanner(Context c, long now) {
         return ExamCountdown.upcomingBanner(loadEntries(c), now, 7);
     }
@@ -180,7 +189,12 @@ public final class ExamReminder {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
-            if (intent.getAction() == null) post(c, intent);
+            if (intent == null) return;
+            if (intent.getAction() == null) {
+                post(c, intent);
+            } else if (!NextClassNotice.isSystemRefresh(intent.getAction())) {
+                return;
+            }
             reschedule(c);
         }
     }

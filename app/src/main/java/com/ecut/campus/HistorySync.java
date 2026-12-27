@@ -182,8 +182,8 @@ final class HistorySync {
     private void updateProgressUi(String termLabel) {
         if (progressStepTv == null) return;
         int idx = Math.min(totalPlanned, completedCount + 1);
-        progressStepTv.setText("第 " + idx + " / " + totalPlanned + " 个 · " + termLabel);
-        progressStatsTv.setText("已归档 " + savedCount + " 个  ·  跳过 " + skippedCount + " 个");
+        progressStepTv.setText(progressStepTv.getContext().getString(R.string.text_history_sync_progress_step_tv, idx, totalPlanned, termLabel));
+        progressStatsTv.setText(progressStatsTv.getContext().getString(R.string.text_history_sync_progress_stats_tv, savedCount, skippedCount));
         if (progressTrack != null && progressFill != null) {
             float ratio = Math.min(1f, completedCount / (float) totalPlanned);
             progressTrack.post(() -> {

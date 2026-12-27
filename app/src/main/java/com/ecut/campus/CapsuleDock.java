@@ -204,9 +204,8 @@ public class CapsuleDock extends View {
             a11yHelper.invalidateRoot();
             if (!wasDrag) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             if (listener != null) listener.onTabSelected(target);
-        } else {
-            performClick();
-            if (!wasDrag && reselect != null) reselect.onTabSelected(target);
+        } else if (!wasDrag && reselect != null) {
+            reselect.onTabSelected(target);
         }
     }
 
@@ -257,6 +256,7 @@ public class CapsuleDock extends View {
                 dragging = false;
                 pressedSlot = -1;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                if (!wasDrag) performClick();
                 selectTabByUser(target, wasDrag, velSlots);
                 return true;
             }

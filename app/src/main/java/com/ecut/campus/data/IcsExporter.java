@@ -55,6 +55,11 @@ public final class IcsExporter {
 
     /** 展开整学期全部课程事件（自动应用法定调休、放假、停课、调课），按时间升序排列。 */
     public static List<CalendarEvent> collectEvents(Timetable t, ScheduleSettings schedule) {
+        return collectEvents(t, schedule, Collections.emptyList());
+    }
+
+    public static List<CalendarEvent> collectEvents(Timetable t, ScheduleSettings schedule,
+                                                     List<ExamCountdown.Entry> exams) {
         List<CalendarEvent> events = new ArrayList<>();
         if (t == null || t.semester == null) return events;
         String start = WeekMath.normalizeToMonday(t.semester.startDate);
@@ -88,12 +93,12 @@ public final class IcsExporter {
                     // 未确认周次（weeks 为空）禁止自动展开成整学期日历事件
                     if (s.weeks == null || s.weeks.isEmpty() || !s.weeks.contains(week)) continue;
                     if (ov.cancelled.containsKey(s)) continue;
-                    collectEvent(events, seen, start, sched, week, c, s);
+                    collectEvent(events, seen, start, sched, exams, week, c, s);
                 }
             }
             for (WeekOverlay.Extra ex : ov.extras) {
                 if (ex.session.dayOfWeek < 1 || ex.session.dayOfWeek > 7) continue;
-                collectEvent(events, seen, start, sched, week, ex.course, ex.session);
+                collectEvent(events, seen, start, sched, exams, week, ex.course, ex.session);
             }
         }
 
@@ -153,11 +158,13 @@ public final class IcsExporter {
     }
 
     private static void collectEvent(List<CalendarEvent> out, Set<String> seen, String start,
-                                     ScheduleSettings sched, int week,
+                                     ScheduleSettings sched, List<ExamCountdown.Entry> exams, int week,
                                      Timetable.Course c, Timetable.Session s) {
         String ymd = Dates.dateOf(start, week, s.dayOfWeek);
         if (!Dates.valid(ymd)) return;
 
+        if (!s.hasCustomTime() && (s.startSection < 1 || s.endSection < s.startSection
+                || s.endSection > ScheduleSettings.MAX_SECTIONS)) return;
         int secStart = Math.max(1, Math.min(ScheduleSettings.MAX_SECTIONS, s.startSection));
         int secEnd = Math.max(secStart, Math.min(ScheduleSettings.MAX_SECTIONS, s.endSection));
         int startMinutes = s.hasCustomTime()
@@ -170,10 +177,12 @@ public final class IcsExporter {
 
         String summary = c.name == null ? "" : c.name.trim();
         String loc = s.location == null ? "" : s.location.trim();
-        String dedupeKey = ymd + "|" + startMinutes + "|" + endMinutes + "|" + summary + "|" + loc;
+        if (ExamCountdown.replacesClass(exams, ymd, c.code, summary, startMinutes, endMinutes)) return;
+        String teacher = s.teacherFor(week, c.teacher).trim();
+        String dedupeKey = ymd + "|" + startMinutes + "|" + endMinutes + "|" + summary + "|" + loc
+                + "|" + c.code + "|" + teacher;
         if (!seen.add(dedupeKey)) return;
 
-        String teacher = s.teacherFor(week, c.teacher).trim();
         String weekNote = "第 " + week + " 周 " + Dates.cnDay(s.dayOfWeek);
         String desc = teacher.isEmpty() ? weekNote : (weekNote + " · " + teacher);
         out.add(new CalendarEvent(ymd, startMinutes, endMinutes, summary, loc, desc));

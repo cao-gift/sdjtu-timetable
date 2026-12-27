@@ -10,6 +10,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.BufferedInputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -36,8 +38,11 @@ public final class AppBackup {
     public static final String KIND = "lvlv_full_backup";
     public static final String ZIP_ENTRY_JSON = "backup.json";
     public static final String ZIP_PHOTOS_PREFIX = "todo_photos/";
-    private static final int MAX_PHOTO_BYTES = 12 * 1024 * 1024;
-    private static final int MAX_TOTAL_PHOTO_BYTES = 80 * 1024 * 1024;
+    public static final int MAX_TABLE_BYTES = 8 * 1024 * 1024;
+    public static final int MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+    private static final int MAX_JSON_BYTES = 16 * 1024 * 1024;
+    public static final int MAX_PHOTO_BYTES = 12 * 1024 * 1024;
+    public static final int MAX_TOTAL_PHOTO_BYTES = 80 * 1024 * 1024;
 
     private AppBackup() {}
 
@@ -159,33 +164,75 @@ public final class AppBackup {
             if (root.isNull("todos")) throw new JSONException("作业待办字段为空或损坏");
             JSONObject todos = root.optJSONObject("todos");
             if (todos == null) throw new JSONException("作业待办格式损坏");
-            if (!todos.has("items") || todos.isNull("items")) {
-                throw new JSONException("作业待办缺少有效的 items 列表");
-            }
-            JSONArray items = todos.optJSONArray("items");
-            if (items == null) throw new JSONException("作业待办列表不是数组");
-            for (int i = 0; i < items.length(); i++) {
-                JSONObject item = items.optJSONObject(i);
-                if (item == null) {
-                    throw new JSONException("第 " + (i + 1) + " 条作业待办格式无效");
-                }
-                if (item.optString("title", "").trim().isEmpty()) {
-                    throw new JSONException("第 " + (i + 1) + " 条作业待办缺少标题，拒绝静默覆盖");
-                }
-            }
-            CourseTodo.fromJson(todos);
+            validateTodos(todos);
         }
-        if (root.has("friends") && !root.isNull("friends")) {
-            if (root.optJSONArray("friends") == null) throw new JSONException("同学课表列表格式损坏");
+        for (String key : new String[]{"fun", "prefs", "widgetPrefs"}) {
+            if (root.has(key) && root.optJSONObject(key) == null) throw new JSONException(key + " 配置格式损坏");
         }
+        JSONObject widget = root.optJSONObject("widgetPrefs");
+        if (widget != null && widget.has("favoriteRooms")) {
+            JSONArray rooms = widget.getJSONArray("favoriteRooms");
+            for (int i = 0; i < rooms.length(); i++) {
+                if (!(rooms.opt(i) instanceof String) || rooms.getString(i).trim().isEmpty())
+                    throw new JSONException("收藏教室格式损坏");
+            }
+        }
+        JSONObject fun = root.optJSONObject("fun");
+        if (fun != null && fun.has("absences")) {
+            JSONObject records = fun.optJSONObject("absences");
+            if (records == null) throw new JSONException("缺勤记录格式损坏");
+            java.util.Iterator<String> keys = records.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                if (!key.startsWith("absence_") || !(records.opt(key) instanceof String))
+                    throw new JSONException("缺勤记录格式无效");
+            }
+        }
+        if (root.has("friends")) {
+            JSONArray friends = root.getJSONArray("friends");
+            Set<String> ids = new LinkedHashSet<>();
+            for (int i = 0; i < friends.length(); i++) {
+                JSONObject f = friends.getJSONObject(i);
+                String id = f.optString("id", "").trim();
+                if (!(f.opt("id") instanceof String) || id.isEmpty() || !ids.add(id)
+                        || !(f.opt("name") instanceof String) || f.optString("name").trim().isEmpty()
+                        || TimetableShare.decode(f.optString("code", "")) == null)
+                    throw new JSONException("第 " + (i + 1) + " 份同学课表损坏或重复");
+            }
+        }
+    }
+
+    public static CourseTodo validateTodos(JSONObject todos) throws JSONException {
+        JSONArray items = todos.optJSONArray("items");
+        if (items == null) throw new JSONException("作业待办列表缺失或不是数组");
+        Set<String> ids = new LinkedHashSet<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            if (!(item.opt("title") instanceof String) || item.optString("title").trim().isEmpty())
+                throw new JSONException("第 " + (i + 1) + " 条作业待办缺少标题");
+            String id = item.optString("id", "").trim();
+            if (!(item.opt("id") instanceof String) || id.isEmpty() || !ids.add(id))
+                throw new JSONException("第 " + (i + 1) + " 条作业待办标识缺失或重复");
+            if (item.has("photos")) {
+                JSONArray photos = item.getJSONArray("photos");
+                for (int k = 0; k < photos.length(); k++) {
+                    if (!(photos.opt(k) instanceof String) || !isSafePhotoFilename(photos.getString(k).trim()))
+                        throw new JSONException("待办附图名称无效");
+                }
+            }
+        }
+        return CourseTodo.fromJson(todos);
     }
 
     /** 校验完整备份包（除 JSON 结构外，ZIP 备份还会核对全部被引用的作业附图是否真实存在）。 */
     public static void validateBundleBeforeRestore(Bundle bundle) throws JSONException {
         if (bundle == null || bundle.json == null) throw new JSONException("备份内容为空");
         validateBeforeRestore(bundle.json);
+        if (!bundle.todoPhotos.isEmpty() && (!bundle.zipArchive || !bundle.json.has("todos")))
+            throw new JSONException("备份附图没有对应的待办列表");
         if (bundle.zipArchive && bundle.json.has("todos") && !bundle.json.isNull("todos")) {
             Set<String> refs = referencedPhotoNames(bundle.json.optJSONObject("todos"));
+            if (!refs.containsAll(bundle.todoPhotos.keySet())) throw new JSONException("存在未被引用的作业附图");
             List<String> missing = new ArrayList<>();
             for (String ref : refs) {
                 byte[] data = bundle.todoPhotos.get(ref);
@@ -212,18 +259,33 @@ public final class AppBackup {
             Timetable parsed = Timetable.fromJsonStrict(item);
             String semId = (parsed.semester != null && parsed.semester.id != null)
                     ? parsed.semester.id.trim() : "";
+            if (semId.isEmpty() && tts.length() == 1) {
+                // 无编号的单表仅在没有指定活动学期时可迁移。不能用悬空标记臆造学期。
+                if (!arch.optString("activeSemesterId", "").trim().isEmpty()
+                        || !arch.optString("active", "").trim().isEmpty())
+                    throw new JSONException("课表归档中找不到活动学期");
+                semId = "custom_legacy";
+            }
             if (semId.isEmpty() && tts.length() > 1) {
                 throw new JSONException("课表归档第 " + (i + 1) + " 份学期缺少学期 ID");
             }
+            JSONObject semester = item.optJSONObject("semester");
+            if (semester == null) item.put("semester", semester = new JSONObject());
+            semester.put("id", semId);
             if (!semId.isEmpty() && !ids.add(semId)) {
                 throw new JSONException("课表归档存在重复的学期 ID：" + semId);
             }
         }
-        String active = arch.optString("active", "").trim();
-        if (active.isEmpty()) active = arch.optString("activeSemesterId", "").trim();
-        if (!active.isEmpty() && tts.length() > 0 && !ids.contains(active)) {
+        String active = arch.optString("activeSemesterId", "").trim();
+        String legacy = arch.optString("active", "").trim();
+        if (!active.isEmpty() && !legacy.isEmpty() && !active.equals(legacy))
+            throw new JSONException("课表归档的活动学期标记冲突");
+        if (active.isEmpty()) active = legacy;
+        if (active.isEmpty() && ids.size() == 1) active = ids.iterator().next();
+        if (tts.length() > 0 ? !ids.contains(active) : !active.isEmpty())
             throw new JSONException("课表归档中找不到活动学期 " + active);
-        }
+        arch.put("activeSemesterId", active);
+        arch.remove("active");
     }
 
     /** 生成精确到毫秒且不覆盖已有文件的唯一备份文件名。 */
@@ -286,7 +348,9 @@ public final class AppBackup {
         }
         try (ZipOutputStream zos = new ZipOutputStream(out)) {
             zos.putNextEntry(new ZipEntry(ZIP_ENTRY_JSON));
-            zos.write(backupJson.toString(2).getBytes(StandardCharsets.UTF_8));
+            byte[] json = backupJson.toString(2).getBytes(StandardCharsets.UTF_8);
+            if (json.length > MAX_JSON_BYTES) throw new IOException("备份清单超过 16 MB");
+            zos.write(json);
             zos.closeEntry();
             if (photos != null) {
                 for (Map.Entry<String, byte[]> e : photos.entrySet()) {
@@ -315,40 +379,61 @@ public final class AppBackup {
         if (rawBytes == null || rawBytes.length == 0) {
             throw new JSONException("备份文件为空");
         }
-        if (!isZipBytes(rawBytes)) {
-            String text = new String(rawBytes, StandardCharsets.UTF_8);
-            JSONObject json = parseAndValidate(text);
-            return new Bundle(json, Collections.emptyMap(), false);
-        }
+        return readStream(new ByteArrayInputStream(rawBytes));
+    }
 
+    // 直接从内容提供程序流式读取，外层限额也覆盖长度未知的来源。
+    public static Bundle readStream(InputStream source) throws IOException, JSONException {
+        if (source == null) throw new IOException("无法读取备份");
+        BufferedInputStream input = new BufferedInputStream(new java.io.FilterInputStream(source) {
+            private int remaining = MAX_BUNDLE_BYTES;
+            @Override public int read(byte[] bytes, int off, int len) throws IOException {
+                int n = super.read(bytes, off, Math.min(len, remaining + 1));
+                if (n > remaining) throw new IOException("备份超过 100 MB");
+                if (n > 0) remaining -= n;
+                return n;
+            }
+            @Override public int read() throws IOException {
+                int b = super.read();
+                if (b >= 0 && --remaining < 0) throw new IOException("备份超过 100 MB");
+                return b;
+            }
+        });
+        input.mark(4);
+        boolean zip = input.read() == 'P' && input.read() == 'K' && input.read() == 3 && input.read() == 4;
+        input.reset();
+        if (!zip) {
+            String text = new String(readLimited(input, MAX_JSON_BYTES), StandardCharsets.UTF_8);
+            return new Bundle(parseAndValidate(text), Collections.emptyMap(), false);
+        }
         String jsonText = null;
         Map<String, byte[]> photos = new LinkedHashMap<>();
         int totalPhotoBytes = 0;
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(rawBytes))) {
+        try (ZipInputStream zis = new ZipInputStream(input)) {
             ZipEntry entry;
+            int entryCount = 0;
             while ((entry = zis.getNextEntry()) != null) {
+                if (++entryCount > 8192) throw new IOException("备份条目过多");
                 String name = entry.getName();
-                if (entry.isDirectory() || name == null) {
-                    zis.closeEntry();
-                    continue;
-                }
-                if (ZIP_ENTRY_JSON.equals(name)) {
-                    jsonText = new String(readLimited(zis, 16 * 1024 * 1024), StandardCharsets.UTF_8);
-                } else if (name.startsWith(ZIP_PHOTOS_PREFIX)) {
+                if (ZIP_ENTRY_JSON.equals(name) && jsonText == null) {
+                    jsonText = new String(readLimited(zis, MAX_JSON_BYTES), StandardCharsets.UTF_8);
+                } else if (name.startsWith(ZIP_PHOTOS_PREFIX) && !entry.isDirectory()) {
                     String fileName = name.substring(ZIP_PHOTOS_PREFIX.length());
-                    if (isSafePhotoFilename(fileName)) {
-                        byte[] img = readLimited(zis, MAX_PHOTO_BYTES);
-                        if (img.length > 0) {
-                            if (totalPhotoBytes + img.length > MAX_TOTAL_PHOTO_BYTES) {
-                                throw new IOException("备份附图总体积超出 80 MB 限制，已停止读取以免丢图");
-                            }
-                            photos.put(fileName, img);
-                            totalPhotoBytes += img.length;
-                        }
-                    }
+                    if (!isSafePhotoFilename(fileName) || photos.containsKey(fileName))
+                        throw new IOException("备份附图条目无效或重复");
+                    byte[] img = readLimited(zis, Math.min(MAX_PHOTO_BYTES, MAX_TOTAL_PHOTO_BYTES - totalPhotoBytes));
+                    if (img.length == 0) throw new IOException("备份附图为空");
+                    photos.put(fileName, img);
+                    totalPhotoBytes += img.length;
+                } else if (!entry.isDirectory() || !ZIP_PHOTOS_PREFIX.equals(name)) {
+                    throw new IOException("备份包含未知或重复条目");
+                } else {
+                    readLimited(zis, 0);
                 }
                 zis.closeEntry();
             }
+            byte[] tail = new byte[8192];
+            while (input.read(tail) != -1) { /* 目录和尾部也计入输入上限 */ }
         }
         if (jsonText == null) {
             throw new JSONException("备份压缩包中缺少 backup.json");
@@ -408,7 +493,7 @@ public final class AppBackup {
                 String note = "";
                 if (!backup.zipArchive && !refPhotos.isEmpty()) {
                     bakPhotoStr = "未打包";
-                    note = "旧版 JSON 备份不含附图（待办引用了 " + refPhotos.size() + " 张照片），恢复后仅保留作业文字";
+                    note = "旧版 JSON 备份不含附图（待办引用了 " + refPhotos.size() + " 张照片），仅保留本机已有的同名附图和作业文字";
                 } else if (backup.zipArchive) {
                     int matched = 0;
                     for (String name : refPhotos) {
@@ -494,15 +579,15 @@ public final class AppBackup {
         return sb.toString();
     }
 
-    private static byte[] readLimited(ZipInputStream zis, int maxBytes) throws IOException {
+    public static byte[] readLimited(InputStream zis, int maxBytes) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
         int total = 0;
-        while ((n = zis.read(buf)) > 0) {
+        while ((n = zis.read(buf, 0, Math.min(buf.length, maxBytes - total + 1))) > 0) {
             total += n;
             if (total > maxBytes) {
-                throw new IOException("备份条目体积超出限制");
+                throw new IOException("文件或备份条目体积超出限制");
             }
             bos.write(buf, 0, n);
         }

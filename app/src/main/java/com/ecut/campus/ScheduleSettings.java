@@ -259,7 +259,7 @@ public final class ScheduleSettings {
             throw new JSONException("上课时间缺少有效的总节数");
         }
         int sc = ((Number) countObj).intValue();
-        if (sc < MIN_SECTIONS || sc > MAX_SECTIONS) {
+        if (((Number) countObj).doubleValue() != sc || sc < MIN_SECTIONS || sc > MAX_SECTIONS) {
             throw new JSONException("上课时间总节数超出范围：" + sc);
         }
         if (!o.has("sections") || o.isNull("sections")) {
@@ -269,6 +269,7 @@ public final class ScheduleSettings {
         if (arr == null || arr.length() == 0) {
             throw new JSONException("上课时间节次明细不是有效数组");
         }
+        boolean[] seen = new boolean[MAX_SECTIONS + 1];
         for (int i = 0; i < arr.length(); i++) {
             JSONObject so = arr.optJSONObject(i);
             if (so == null) {
@@ -284,6 +285,11 @@ public final class ScheduleSettings {
                     throw new JSONException("节次编号超出范围：" + num);
                 }
             }
+            int number = so.optInt("section", i + 1);
+            if (number > MAX_SECTIONS || seen[number] || so.optDouble("section", number) != number) {
+                throw new JSONException("节次编号重复或无效：" + number);
+            }
+            seen[number] = true;
             Object durObj = so.opt("durationMinutes");
             Object brkObj = so.opt("breakAfterMinutes");
             if (!(durObj instanceof Number) || !(brkObj instanceof Number)) {
@@ -291,9 +297,13 @@ public final class ScheduleSettings {
             }
             int dur = ((Number) durObj).intValue();
             int brk = ((Number) brkObj).intValue();
-            if (dur < 1 || dur > 300 || brk < 0 || brk > 600) {
+            if (((Number) durObj).doubleValue() != dur || ((Number) brkObj).doubleValue() != brk
+                    || dur < 1 || dur > 300 || brk < 0 || brk > 600) {
                 throw new JSONException("第 " + (i + 1) + " 条节次时长或课间分钟数超出合理范围");
             }
+        }
+        for (int i = 1; i <= sc; i++) {
+            if (!seen[i]) throw new JSONException("作息缺少第 " + i + " 节");
         }
         return fromJson(o);
     }

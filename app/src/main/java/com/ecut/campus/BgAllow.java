@@ -55,9 +55,6 @@ final class BgAllow {
     }
 
     static void requestIgnore(Activity a) {
-        Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                .setData(Uri.parse("package:" + a.getPackageName()));
-        if (start(a, i)) return;
         if (start(a, new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return;
         openDetails(a);
     }

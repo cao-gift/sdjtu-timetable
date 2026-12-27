@@ -170,7 +170,7 @@ public final class RainWeather {
 
         RainForecast.Campus campus = currentCampus(app);
         long reqEpoch = campusEpoch.get();
-        Bg.run(() -> {
+        Bg.network(() -> {
             try {
                 boolean ok = fetchAndSave(app, campus, reqEpoch);
                 if (ok) {

@@ -354,6 +354,8 @@ public class WebShellActivity extends AppCompatActivity {
                     if (academicFeature == SdjtuAcademicPages.Feature.EXAMS) {
                         ExamReminder.reschedule(getApplicationContext());
                         ClassWidget.updateAll(getApplicationContext());
+                        ClassReminder.reschedule(getApplicationContext());
+                        NextClassNotice.update(getApplicationContext());
                         CalendarSyncManager.syncExamsIfEnabledAsync(getApplicationContext());
                     }
                     setResult(RESULT_OK, new Intent().putExtra(EXTRA_STUDY_SAVED, true));
@@ -405,6 +407,10 @@ public class WebShellActivity extends AppCompatActivity {
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
 
         s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setSavePassword(false);
+        s.setSaveFormData(false);
+        webView.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -481,6 +487,8 @@ public class WebShellActivity extends AppCompatActivity {
                 popupWindow = temp;
                 temp.getSettings().setAllowFileAccess(false);
                 temp.getSettings().setAllowContentAccess(false);
+                temp.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                temp.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
                 temp.setWebViewClient(new WebViewClient() {
                     private void open(String url) {
                         if (temp != popupWindow || url == null || url.isEmpty() || "about:blank".equals(url)) return;

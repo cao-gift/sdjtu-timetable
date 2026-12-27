@@ -61,7 +61,7 @@ public final class TomorrowWidget extends AppWidgetProvider {
         int tomorrowWeek = Dates.valid(x.start) ? Dates.weekOf(x.start, tomorrowYmd) : 0;
         int semState = ClassWidget.state(x, tomorrowWeek);
         List<DayPlan.Item> tomorrowCourses = semState == WidgetDay.OK ? ClassPlans.day(x, tomorrowYmd) : null;
-        List<ExamCountdown.Entry> exams = ExamReminder.loadEntries(c);
+        List<ExamCountdown.Entry> exams = x.exams;
         String todoHint = TodoReminder.upcomingWidgetHint(c, now);
         return WidgetTomorrow.build(semState, tomorrowYmd, tomorrowWeek, tomorrowCourses, exams, todoHint, cap, cfg);
     }

@@ -2,7 +2,6 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/gBg"
     android:orientation="vertical">
 
     <LinearLayout
@@ -27,11 +26,11 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
+                <com.ecut.campus.WeekTitleView
                     android:id="@+id/tv_week_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="第 1 周"
+                    android:text="@string/label_tv_current_week_preview"
                     android:textColor="?attr/gInk"
                     android:includeFontPadding="false"
                     android:textSize="22sp" />
@@ -77,7 +76,7 @@
                     android:paddingHorizontal="10dp"
                     android:paddingVertical="6dp"
                     android:singleLine="true"
-                    android:text="回到本周"
+                    android:text="@string/label_btn_back_to_current_week"
                     android:textColor="?attr/gDanger"
                     android:textSize="12sp"
                     android:textStyle="bold"
@@ -101,7 +100,7 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="同步课表"
+            android:contentDescription="@string/label_btn_sync_timetable_content_description"
             android:padding="13dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_refresh" />
@@ -111,9 +110,9 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="添加课程"
+            android:contentDescription="@string/label_tv_course_edit_title"
             android:gravity="center"
-            android:text="+"
+            android:text="@string/label_btn_add_course"
             android:textColor="?attr/gInk"
             android:textSize="26sp" />
 
@@ -122,9 +121,9 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="更多"
+            android:contentDescription="@string/label_btn_more_content_description"
             android:gravity="center"
-            android:text="⋯"
+            android:text="@string/label_btn_more"
             android:textColor="?attr/gInk"
             android:textSize="22sp"
             android:textStyle="bold" />

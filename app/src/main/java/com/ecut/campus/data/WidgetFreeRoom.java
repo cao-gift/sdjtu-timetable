@@ -203,8 +203,10 @@ public final class WidgetFreeRoom {
                 row.durationLabel = formatDurationShort(row.freeMinutes, row.streakSections);
             } else {
                 row.streakSections = Math.max(1, rec.streakSections);
-                row.freeMinutes = estimateFreeMinutes(rec, nowMinutes);
-                row.untilLabel = rec.untilTime.isEmpty()
+                boolean later = rec.anchorStartMin > nowMinutes && nowMinutes >= 0;
+                row.freeMinutes = estimateFreeMinutes(rec, Math.max(nowMinutes, rec.anchorStartMin));
+                row.untilLabel = later ? Timetable.Session.formatHm(rec.anchorStartMin) + " 起空闲"
+                        : rec.untilTime.isEmpty()
                         ? ("连空 " + row.streakSections + " 节")
                         : ("可用至 " + rec.untilTime);
                 row.durationLabel = formatDurationShort(row.freeMinutes, row.streakSections);
@@ -267,11 +269,9 @@ public final class WidgetFreeRoom {
     }
 
     private static String formatDurationShort(int minutes, int sections) {
-        if (minutes >= 60) {
-            int h = Math.round(minutes / 60f);
-            return h + "h";
-        }
-        return sections + "节";
+        if (minutes <= 0) return sections + "节";
+        if (minutes < 60) return minutes + "分";
+        return (minutes / 60) + "h" + (minutes % 60 == 0 ? "" : String.format(java.util.Locale.US, "%02dm", minutes % 60));
     }
 
     private static String compactRoomName(String raw, String buildingHint) {

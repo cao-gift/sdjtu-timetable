@@ -44,6 +44,7 @@ public final class TimetableShare {
         o.put("o", owner == null ? "" : owner);
         o.put("s", t.semester.id);
         o.put("d", t.semester.startDate);
+        o.put("weeks", t.semester.totalWeeks);
         o.put("g", System.currentTimeMillis());
         JSONArray cs = new JSONArray();
         for (Timetable.Course c : t.courses) {
@@ -124,6 +125,7 @@ public final class TimetableShare {
             Timetable t = new Timetable();
             t.semester.id = sh.semesterId;
             t.semester.startDate = sh.startDate;
+            t.semester.totalWeeks = SemesterMetaPolicy.clampWeeks(o.optInt("weeks", t.semester.totalWeeks));
             JSONArray cs = o.getJSONArray("c");
             for (int a = 0; a < cs.length(); a++) {
                 JSONObject co = cs.getJSONObject(a);
@@ -141,7 +143,7 @@ public final class TimetableShare {
                     s.endSection = x.getInt(2);
                     s.weeksRaw = x.getString(3);
                     if (!s.weeksRaw.trim().isEmpty()) {
-                        if (WeekRange.hasOutOfRangeWeek(s.weeksRaw)) return null;
+                        if (!WeekRange.validImport(s.weeksRaw)) return null;
                         WeekRange.Parsed p = WeekRange.parse(s.weeksRaw);
                         if (!p.ok()) return null;
                         s.weeks = new ArrayList<>(p.weeks);
@@ -155,7 +157,7 @@ public final class TimetableShare {
                     boolean validCustom = s.hasCustomTime()
                             && Timetable.Session.minutesOf(s.timeStart) >= 0
                             && Timetable.Session.minutesOf(s.timeEnd) > Timetable.Session.minutesOf(s.timeStart);
-                    if (!validCustom && (s.startSection < 1 || s.endSection < s.startSection || s.endSection > 30)) {
+                    if (!validCustom && (s.startSection < 1 || s.endSection < s.startSection || s.endSection > com.ecut.campus.ScheduleSettings.MAX_SECTIONS)) {
                         return null;
                     }
                     c.sessions.add(s);

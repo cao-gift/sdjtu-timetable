@@ -25,8 +25,14 @@ public class MainActivity extends AppCompatActivity {
     static final String EXTRA_ACTION = "tangli_action";
     static final String EXTRA_VALUE = "tangli_value";
 
+    private static final String INTERNAL_ACTION = "com.ecut.campus.InternalAction";
+
+    static Intent internalAction(android.content.Context context) {
+        return new Intent().setClassName(context, INTERNAL_ACTION);
+    }
+
     static void launchAction(Activity from, String action, String value) {
-        Intent i = new Intent(from, MainActivity.class);
+        Intent i = internalAction(from);
         i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         i.putExtra(EXTRA_ACTION, action);
         i.putExtra(EXTRA_VALUE, value);
@@ -246,7 +252,9 @@ public class MainActivity extends AppCompatActivity {
         if (action != null) {
             String value = intent.getStringExtra(EXTRA_VALUE);
             intent.removeExtra(EXTRA_ACTION);
-            runHostAction(action, value == null ? "" : value);
+            boolean internal = intent.getComponent() != null
+                    && INTERNAL_ACTION.equals(intent.getComponent().getClassName());
+            if (internal || "open".equals(action)) runHostAction(action, value == null ? "" : value);
         }
     }
 
@@ -459,9 +467,9 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
-        TextView scrubTitle = campusFragment.findViewById(R.id.tv_week_title);
+        WeekTitleView scrubTitle = campusFragment.findViewById(R.id.tv_week_title);
         if (scrubTitle != null) {
-            scrubTitle.setOnTouchListener(new WeekScrubber(scrubTitle, new WeekScrubber.Host() {
+            scrubTitle.bind(new WeekScrubber.Host() {
                 @Override public int viewedWeek() { return currentViewedWeek(); }
                 @Override public int actualWeek() { return actualCurrentWeek(); }
                 @Override public int totalWeeks() { return Prefs.totalWeeks(MainActivity.this); }
@@ -473,8 +481,7 @@ public class MainActivity extends AppCompatActivity {
                     Prefs.setCurrentWeek(MainActivity.this, week);
                     refreshTimetableTab();
                 }
-                @Override public void onTitleClick(View v) { showWeekMenu(v); }
-            }));
+            });
         }
 
         View backToCurrent = campusFragment.findViewById(R.id.btn_back_to_current_week);
@@ -674,7 +681,7 @@ public class MainActivity extends AppCompatActivity {
             timetableView.setTodoCounts(todoBook.pendingCounts());
             timetableView.setUrgentTodoCourses(todoBook.urgentCourseKeys(System.currentTimeMillis()));
             timetableView.setExamEntries(Prefs.examInTimetable(this)
-                    ? ExamReminder.loadEntries(this) : java.util.Collections.emptyList());
+                    ? ExamReminder.entriesForTerm(this, currentTimetable) : java.util.Collections.emptyList());
             timetableView.setTimetable(currentTimetable, week);
             updateOverflowExamsBanner(week);
             if (textDock != null && textDock.getHeight() > 0) {

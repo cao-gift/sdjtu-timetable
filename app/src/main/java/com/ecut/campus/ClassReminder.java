@@ -58,7 +58,7 @@ public final class ClassReminder {
     /** 清空本地数据时统一清理所有课前/考试/作业提醒的已送达历史记录。 */
     public static void clearState(Context c) {
         if (c == null) return;
-        state(c).edit().clear().commit();
+        state(c).edit().clear().apply();
     }
 
     static Set<String> loadDelivered(Context c) {
@@ -325,6 +325,10 @@ public final class ClassReminder {
         // Doze 延迟超过开课后宽限窗口（3 分钟）时不再中途补发「快上课了」提醒
         if (start <= 0 || now > end || now > start + LATE_GRACE_MS) return;
 
+        // 已进入广播队列的旧闹钟无法靠 cancel 撤回，发送前以最新课表和考试重新生成内容。
+        Intent current = findNext(c, now);
+        if (current == null || current.getLongExtra(EX_START, 0) != start) return;
+        data = current;
         List<String> incomingKeys = new ArrayList<>();
         String[] arr = data.getStringArrayExtra(EX_KEYS);
         if (arr != null && arr.length > 0) {
@@ -376,10 +380,14 @@ public final class ClassReminder {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
-            String a = intent.getAction();
-            if (a == null) post(c, intent); // 自己排的闹钟
+            if (intent == null) return;
+            if (intent.getAction() == null) {
+                post(c, intent);
+                ClassWidget.updateAll(c);
+            } else if (!NextClassNotice.isSystemRefresh(intent.getAction())) {
+                return;
+            }
             reschedule(c);
-            ClassWidget.updateAll(c);
         }
     }
 }

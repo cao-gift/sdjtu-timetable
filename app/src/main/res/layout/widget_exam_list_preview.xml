@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -32,7 +32,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="近期考试"
+                android:text="@string/label_wel_title"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -41,7 +41,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="待考 2 场"
+                android:text="@string/label_widget_exam_list_preview"
                 android:textColor="@color/w_sub"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -63,7 +63,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="高等数学 A"
+                    android:text="@string/label_widget_classes_preview_2"
                     android:textColor="@color/w_ink"
                     android:textSize="13.5sp"
                     android:textStyle="bold" />
@@ -73,7 +73,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:text="01.08 08:30–10:00 · 3-201"
+                    android:text="@string/label_widget_exam_list_preview_2"
                     android:textColor="@color/w_sub"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -82,7 +82,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="剩 3 天"
+                android:text="@string/label_widget_exam_list_preview_3"
                 android:textColor="@color/w_accent"
                 android:textSize="11.5sp"
                 android:textStyle="bold" />
@@ -105,7 +105,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="线性代数"
+                    android:text="@string/label_widget_exam_list_preview_4"
                     android:textColor="@color/w_ink"
                     android:textSize="13.5sp"
                     android:textStyle="bold" />
@@ -115,7 +115,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:text="01.11 13:30–15:00 · 1-105"
+                    android:text="@string/label_widget_exam_list_preview_5"
                     android:textColor="@color/w_sub"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -124,7 +124,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="剩 6 天"
+                android:text="@string/label_widget_exam_list_preview_6"
                 android:textColor="@color/w_sub"
                 android:textSize="11.5sp" />
         </LinearLayout>

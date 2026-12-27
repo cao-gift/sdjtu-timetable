@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,16 +77,8 @@ function main() {
   const publishedAt = args['published-at'] || new Date().toISOString();
   const fileName = `lvlv-${tag}.apk`;
 
-  fs.mkdirSync(downloadsDir, { recursive: true });
-  for (const existing of fs.readdirSync(downloadsDir)) {
-    if (existing.endsWith('.apk') && existing !== fileName) {
-      fs.unlinkSync(path.join(downloadsDir, existing));
-    }
-  }
-
   const destApk = path.join(downloadsDir, fileName);
-  fs.copyFileSync(apkSrc, destApk);
-  const { sha256, size } = sha256File(destApk);
+  const { sha256, size } = sha256File(apkSrc);
 
   const manifest = {
     schemaVersion: 1,
@@ -102,6 +95,25 @@ function main() {
     sha256,
     publishedAt,
   };
+
+  if (!/^v[0-9][0-9A-Za-z._-]*$/.test(tag) || !Number.isSafeInteger(versionCode) || versionCode <= 0) {
+    throw new Error('Invalid release tag or version code');
+  }
+  const payload = Buffer.from(JSON.stringify(manifest), 'utf8');
+  const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
+  const signature = execFileSync(java, [path.join(__dirname, 'SignManifest.java')], {
+    cwd: rootDir, input: payload, encoding: 'utf8'
+  }).trim();
+  manifest.signedPayload = payload.toString('base64');
+  manifest.signature = signature;
+  if (Buffer.byteLength(JSON.stringify(manifest, null, 2)) + 1 > 512 * 1024) {
+    throw new Error('Update manifest exceeds 512 KiB');
+  }
+  fs.mkdirSync(downloadsDir, { recursive: true });
+  if (apkSrc !== destApk) fs.copyFileSync(apkSrc, destApk);
+  for (const existing of fs.readdirSync(downloadsDir)) {
+    if (existing.endsWith('.apk') && existing !== fileName) fs.unlinkSync(path.join(downloadsDir, existing));
+  }
 
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 

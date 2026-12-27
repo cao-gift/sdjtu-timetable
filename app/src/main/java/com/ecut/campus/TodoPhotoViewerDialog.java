@@ -124,7 +124,7 @@ final class TodoPhotoViewerDialog {
             cur[0] = Math.max(0, Math.min(list.size() - 1, cur[0]));
             String fn = list.get(cur[0]);
             int seq = ++decodeSeq[0];
-            counter.setText((cur[0] + 1) + " / " + list.size());
+            counter.setText(counter.getContext().getString(R.string.text_todo_photo_viewer_dialog_counter, (cur[0] + 1), list.size()));
             boolean multi = list.size() > 1;
             prevBtn.setVisibility(multi ? View.VISIBLE : View.INVISIBLE);
             nextBtn.setVisibility(multi ? View.VISIBLE : View.INVISIBLE);
@@ -202,6 +202,7 @@ final class TodoPhotoViewerDialog {
         private final float[] values = new float[9];
         private final ScaleGestureDetector scaleDetector;
         private final GestureDetector gestureDetector;
+        private boolean confirmedOnUp;
         private float minScale = 1f, maxScale = 4f;
         private float lastX, lastY;
         private int activePointerId = MotionEvent.INVALID_POINTER_ID;
@@ -244,8 +245,12 @@ final class TodoPhotoViewerDialog {
 
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent e) {
-                    if (singleTapListener != null) singleTapListener.run();
-                    return true;
+                    // 超时后才抬手时，GestureDetector 在 ACTION_UP 中同步确认。
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        confirmedOnUp = true;
+                        return true;
+                    }
+                    return isAttachedToWindow() && performClick();
                 }
 
                 @Override
@@ -326,10 +331,19 @@ final class TodoPhotoViewerDialog {
             matrix.postTranslate(dx, dy);
         }
 
+        @Override public boolean performClick() {
+            boolean handled = super.performClick();
+            if (singleTapListener == null) return handled;
+            singleTapListener.run();
+            return true;
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             scaleDetector.onTouchEvent(e);
+            confirmedOnUp = false;
             gestureDetector.onTouchEvent(e);
+            if (confirmedOnUp) performClick();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     activePointerId = e.getPointerId(0);

@@ -62,6 +62,10 @@ public final class SyncDiff {
             }
 
             String oldSlots = slots(o), newSlots = slots(c);
+            if (oldTeacher.equals(newTeacher) && oldSlots.equals(newSlots)
+                    && !teacherSchedule(o).equals(teacherSchedule(c))) {
+                lines.add(label + " 分时段任课教师有变动");
+            }
             String oldBound = boundSlots(o), newBound = boundSlots(c);
             if (!oldSlots.equals(newSlots)) {
                 lines.add(label + " 时间：" + oldSlots + " → " + newSlots);
@@ -186,6 +190,22 @@ public final class SyncDiff {
             return n + "(" + code + ")";
         }
         return n;
+    }
+
+    private static List<String> teacherSchedule(Timetable.Course c) {
+        List<String> entries = new ArrayList<>();
+        for (Timetable.Session s : c.sessions) {
+            java.util.Set<Integer> weeks = new java.util.TreeSet<>(s.weeks);
+            if (weeks.isEmpty()) {
+                weeks.add(0);
+                weeks.addAll(s.weekTeachers.keySet());
+            }
+            for (int week : weeks) {
+                entries.add(slotTimeKey(s) + "|" + week + "|" + s.teacherFor(week, c.teacher).trim());
+            }
+        }
+        java.util.Collections.sort(entries);
+        return entries;
     }
 
     private static String slotTimeKey(Timetable.Session s) {

@@ -275,6 +275,36 @@ public class GradesActivity extends AppCompatActivity {
         }
     }
 
+    private void updateGradeSummary() {
+        TextView gpa = findViewById(R.id.tv_gpa_value);
+        TextView weighted = findViewById(R.id.tv_weighted_value);
+        TextView credits = findViewById(R.id.tv_grades_credit_summary);
+        Grades.SemesterGrades selected = null;
+        for (Grades.SemesterGrades sem : currentGrades.semesters) {
+            if (!"ALL".equals(selectedSemesterFilter)) {
+                if (!selectedSemesterFilter.equals(sem.id)) continue;
+                selected = sem;
+            }
+            for (Grades.CourseGrade cg : sem.courses) {
+                String id = cg.code == null || cg.code.isEmpty() ? cg.name : cg.code;
+                String key = com.ecut.campus.data.GradeDiff.key(sem.id, cg);
+                if (!revealed.contains(key) && isNewGradeKey(key,
+                        com.ecut.campus.data.GradeDiff.legacyKey(sem.id, cg), id)) {
+                    gpa.setText("•••");
+                    weighted.setText("•••");
+                    credits.setText("翻开本范围内的新成绩后显示统计");
+                    return;
+                }
+            }
+        }
+        Grades.Summary all = currentGrades.summary;
+        gpa.setText(String.format(Locale.US, "%.2f", selected == null ? all.gpa : selected.gpa));
+        weighted.setText(String.format(Locale.US, "%.1f", selected == null ? all.weightedScore : selected.weightedScore));
+        credits.setText(selected == null
+                ? String.format(Locale.US, "%.1f 学分 · %d 门通过", all.totalCredit, all.passedCount)
+                : String.format(Locale.US, "%.1f 学分 · %d 门课程", selected.totalCredit, selected.courses.size()));
+    }
+
     private void refresh() {
         updateBanner();
         reloadNewIds();
@@ -304,9 +334,6 @@ public class GradesActivity extends AppCompatActivity {
             }
         }
 
-        TextView tvGpa = findViewById(R.id.tv_gpa_value);
-        TextView tvWeighted = findViewById(R.id.tv_weighted_value);
-        TextView tvCreditSummary = findViewById(R.id.tv_grades_credit_summary);
         TextView tvScopeTag = findViewById(R.id.tv_grades_scope_tag);
         TextView tvSubtitle = findViewById(R.id.tv_grades_subtitle);
 
@@ -323,7 +350,7 @@ public class GradesActivity extends AppCompatActivity {
                 String base = currentGrades.totalCourseCount() + " 门课程 · "
                         + currentGrades.semesters.size() + " 个学期 · " + syncLabel;
                 if (!lastSyncError.isEmpty() && currentGrades.totalCourseCount() > 0) {
-                    tvSubtitle.setText(base + "（本次同步失败，仍显示本地数据）");
+                    tvSubtitle.setText(tvSubtitle.getContext().getString(R.string.text_grades_activity_tv_subtitle, base));
                 } else {
                     tvSubtitle.setText(base);
                 }
@@ -338,16 +365,6 @@ public class GradesActivity extends AppCompatActivity {
                     displayCourses.add(cg);
                     semOfCourse.put(cg, s.id);
                 }
-            }
-            if (tvGpa != null) {
-                tvGpa.setText(String.format(Locale.US, "%.2f", currentGrades.summary.gpa));
-            }
-            if (tvWeighted != null) {
-                tvWeighted.setText(String.format(Locale.US, "%.1f", currentGrades.summary.weightedScore));
-            }
-            if (tvCreditSummary != null) {
-                tvCreditSummary.setText(String.format(Locale.US, "%.1f 学分 · %d 门通过",
-                        currentGrades.summary.totalCredit, currentGrades.summary.passedCount));
             }
             if (tvScopeTag != null) tvScopeTag.setText("全部学期");
         } else {
@@ -364,20 +381,13 @@ public class GradesActivity extends AppCompatActivity {
                     displayCourses.add(cg);
                     semOfCourse.put(cg, matched.id);
                 }
-                if (tvGpa != null) tvGpa.setText(String.format(Locale.US, "%.2f", matched.gpa));
-                if (tvWeighted != null) {
-                    tvWeighted.setText(String.format(Locale.US, "%.1f", matched.weightedScore));
-                }
-                if (tvCreditSummary != null) {
-                    tvCreditSummary.setText(String.format(Locale.US, "%.1f 学分 · %d 门课程",
-                            matched.totalCredit, matched.courses.size()));
-                }
                 if (tvScopeTag != null) tvScopeTag.setText(formatShortSemester(matched.id));
             } else {
                 selectedSemesterFilter = "ALL";
             }
         }
 
+        updateGradeSummary();
         View emptyCard = findViewById(R.id.empty_grades_card);
         View skeleton = findViewById(R.id.grades_skeleton);
         boolean syncing = activeSync != null && activeSync.isRunning();
@@ -599,7 +609,10 @@ public class GradesActivity extends AppCompatActivity {
                     if (revealed.contains(fullKey)) return;
                     revealed.add(fullKey);
                     markSeen(fullKey, legacySemKey, cid);
-                    flipReveal(h, (View) tvScore.getParent(), showScore, bar, barW);
+                    flipReveal(h, (View) tvScore.getParent(), () -> {
+                        showScore.run();
+                        updateGradeSummary();
+                    }, bar, barW);
                 });
             } else {
                 row.setOnClickListener(null);

@@ -147,14 +147,14 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         texts.addView(title);
         TextView sub = new TextView(this);
-        sub.setText("按学校的上课时间设置，8–16 节；导入的课用到更后面的节次会自动加上（删课后不会自动缩回）");
+        sub.setText(R.string.text_schedule_settings_activity_sub);
         sub.setTextSize(12f);
         sub.setTextColor(G.SUB);
         texts.addView(sub);
         row.addView(texts, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView value = new TextView(this);
-        value.setText(settings.sectionCount() + " 节 ›");
+        value.setText(value.getContext().getString(R.string.text_schedule_settings_activity_value, settings.sectionCount()));
         value.setTextSize(15f);
         value.setTextColor(G.INK);
         value.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD));
@@ -207,7 +207,7 @@ public class ScheduleSettingsActivity extends AppCompatActivity {
         top.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView number = new TextView(this);
-        number.setText("第 " + (index + 1) + " 节");
+        number.setText(number.getContext().getString(R.string.text_schedule_settings_activity_number, (index + 1)));
         number.setTextSize(14f);
         number.setTextColor(G.INK);
         number.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);

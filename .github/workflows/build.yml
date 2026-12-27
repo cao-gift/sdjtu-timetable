@@ -28,7 +28,7 @@ jobs:
       - name: Accept licenses and install SDK components
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0" "platform-tools" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" "platform-tools" > /dev/null
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
@@ -62,6 +62,16 @@ jobs:
         if: env.HAS_SIGNING == 'true'
         run: ./gradlew assembleRelease --no-daemon -PlvlvReleaseRepository="$GITHUB_REPOSITORY"
 
+      - name: Rename APK and generate manifest for release
+        if: env.HAS_SIGNING == 'true' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "lvlv-${GITHUB_REF_NAME}.apk"
+          node scripts/sync-site-release.mjs \
+            --apk "lvlv-${GITHUB_REF_NAME}.apk" \
+            --tag "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --out-manifest latest.json
+
       - name: Cleanup signing material
         if: always() && env.HAS_SIGNING == 'true'
         run: |
@@ -74,16 +84,6 @@ jobs:
           name: app-release
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
-
-      - name: Rename APK and generate manifest for release
-        if: env.HAS_SIGNING == 'true' && startsWith(github.ref, 'refs/tags/v')
-        run: |
-          cp app/build/outputs/apk/release/app-release.apk "lvlv-${GITHUB_REF_NAME}.apk"
-          node scripts/sync-site-release.mjs \
-            --apk "lvlv-${GITHUB_REF_NAME}.apk" \
-            --tag "${GITHUB_REF_NAME}" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --out-manifest latest.json
 
       - name: Attach APK and manifest to release
         if: env.HAS_SIGNING == 'true' && startsWith(github.ref, 'refs/tags/v')

@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -25,33 +25,27 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/widget_preview_title"
+                android:textColor="@color/w_ink"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/widget_preview_title"
-                    android:textColor="@color/w_ink"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:maxLines="1"
-                    android:text="10.27 / 第8周"
-                    android:textColor="@color/w_sub"
-                    android:textSize="12sp" />
-            </LinearLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:maxLines="1"
+                android:text="@string/label_widget_classes_preview"
+                android:textColor="@color/w_sub"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <FrameLayout
@@ -79,7 +73,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="高等数学 A"
+                    android:text="@string/label_widget_classes_preview_2"
                     android:textColor="@color/w_ink"
                     android:textSize="14.5sp"
                     android:textStyle="bold" />
@@ -95,7 +89,7 @@
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="10:00 - 11:40  3-416"
+                        android:text="@string/label_widget_classes_preview_3"
                         android:textColor="@color/w_chip_sub"
                         android:textSize="12sp" />
 
@@ -104,7 +98,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:maxLines="1"
-                        android:text="还剩 32:10"
+                        android:text="@string/label_widget_classes_preview_4"
                         android:textColor="@color/w_accent"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -137,7 +131,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="大学英语"
+                    android:text="@string/label_widget_classes_preview_5"
                     android:textColor="@color/w_ink"
                     android:textSize="14.5sp"
                     android:textStyle="bold" />
@@ -146,7 +140,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="16:00 - 17:40"
+                    android:text="@string/label_widget_classes_preview_6"
                     android:textColor="@color/w_chip_sub"
                     android:textSize="12sp" />
             </LinearLayout>

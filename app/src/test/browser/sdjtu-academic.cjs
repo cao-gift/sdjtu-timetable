@@ -205,7 +205,9 @@ async function syncRegressions(page, requests) {
     // The address bar stays at xsMain.jsp while the JSP submits to its named results frame.
     pages[base+'framework/xsMain.jsp'] = '<html><frameset cols="100%"><frame name="center" src="../kbcx/kbxx_classroom"></frameset></html>';
     pages[base+'kbcx/kbxx_classroom'] = fixture('sdjtu-legacy-room-query.html');
-    pages[base+'kbcx/kbxx_classroom_ifr'] = fixture('sdjtu-legacy-room-grid.html');
+    pages[base+'kbcx/kbxx_classroom_ifr'] = fixture('sdjtu-legacy-room-grid.html')
+        .replace('<td>占用</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>',
+            '<td>占用</td><td>&nbsp;</td><td><span title="未占用"></span></td><td aria-label="未占用"></td>');
     await page.goto(host+base+'framework/xsMain.jsp');
     const old = roomQuery(page, 'test', '1');
     const from = requests.length;

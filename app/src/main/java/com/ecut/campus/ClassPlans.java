@@ -3,6 +3,7 @@ package com.ecut.campus;
 import android.content.Context;
 
 import com.ecut.campus.data.DayPlan;
+import com.ecut.campus.data.ExamCountdown;
 import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.TimetableStore;
 
@@ -18,6 +19,7 @@ final class ClassPlans {
 
     static final class Ctx {
         Timetable t;
+        List<ExamCountdown.Entry> exams = java.util.Collections.emptyList();
         String start = "";
         int[] secStart, secEnd;
         int totalWeeks;
@@ -26,6 +28,7 @@ final class ClassPlans {
     static Ctx load(Context c) {
         Ctx x = new Ctx();
         x.t = TimetableStore.load(c);
+        x.exams = ExamReminder.entriesForTerm(c, x.t);
         x.start = WeekMath.normalizeToMonday(Prefs.semesterStartDate(c));
         ScheduleSettings ss = ScheduleSettingsStore.load(c);
         int n = ScheduleSettings.MAX_SECTIONS;
@@ -40,7 +43,9 @@ final class ClassPlans {
     }
 
     static List<DayPlan.Item> day(Ctx x, String ymd) {
-        return DayPlan.of(x.t, x.start, ymd, x.secStart, x.secEnd);
+        List<DayPlan.Item> items = DayPlan.of(x.t, x.start, ymd, x.secStart, x.secEnd);
+        items.removeIf(it -> ExamCountdown.replacesClass(x.exams, ymd, it.courseCode, it.name, it.startMin, it.endMin));
+        return items;
     }
 
     static String ymd(long millis) {

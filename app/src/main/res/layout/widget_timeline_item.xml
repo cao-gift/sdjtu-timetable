@@ -14,7 +14,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
         android:maxLines="1"
-        android:text="08:30"
+        android:text="@string/label_et_first_class_start"
         android:textColor="@color/w_sub"
         android:textSize="11.5sp" />
 
@@ -24,7 +24,7 @@
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
         android:gravity="center"
-        android:text="○"
+        android:text="@string/label_wtli_dot"
         android:textColor="@color/w_ink"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -61,7 +61,7 @@
                 android:fontFamily="monospace"
                 android:maxLines="1"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 

@@ -95,7 +95,6 @@ public final class DiagBundle {
                 + "report.txt      全局诊断报告（设备、设置、登录状态、课表结构、运行日志）\n"
                 + "snapshots/      解析失败快照 " + snapshotCount + " 份（已脱敏，可直接整理成测试 fixture）\n"
                 + "page_sample.json  最近一次「导入此页」的页面结构样本（只含标签与字段名）\n"
-                + "kblist.json     最近一次教务原始课表（只留排课字段）\n\n"
-                + "隐私：不含账号密码、Cookie、会话令牌；学号等长数字、姓名、邮箱、URL 参数均已去除。\n";
+                + "诊断包不含账号密码，可能含课程、教室和设备信息。请检查后再分享。\n";
     }
 }

@@ -16,6 +16,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.ecut.campus.data.Timetable;
+import org.json.JSONArray;
+import org.json.JSONException;
 import com.ecut.campus.data.TimetableStore;
 import com.ecut.campus.data.WeekRange;
 
@@ -75,6 +77,9 @@ public class CourseEditActivity extends AppCompatActivity {
     private final Set<Integer> selectedWeeks = new LinkedHashSet<>();
     private boolean loadingForm;
     private boolean dirty;
+    private TextView todoButton;
+    private String originalCourse;
+    private String originalTerm;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -109,9 +114,33 @@ public class CourseEditActivity extends AppCompatActivity {
             }
         }
 
+        if (courseKey != null && editingCourse == null) {
+            GaugeNotice.show(getApplicationContext(), "原课程已变更，请重新打开");
+            finish();
+            return;
+        }
         bindViews();
         prepareDraft(sessionIndex);
-        renderAll();
+        try {
+            originalTerm = timetable.semester.id;
+            originalCourse = editingCourse == null ? null : editingCourse.toJson().toString();
+            if (savedInstanceState != null && savedInstanceState.containsKey("courseDraft")) {
+                originalCourse = savedInstanceState.getString("baseCourse");
+                originalTerm = savedInstanceState.getString("baseTerm");
+                JSONArray rows = new JSONArray(savedInstanceState.getString("courseDraft"));
+                draftSessions.clear();
+                for (int i = 0; i < rows.length(); i++) {
+                    draftSessions.add(Timetable.Session.fromJson(rows.getJSONObject(i)));
+                }
+                selectedSessionIndex = savedInstanceState.getInt("slot");
+                selectedColor = savedInstanceState.getInt("color");
+            }
+            renderAll();
+        } catch (JSONException e) {
+            GaugeNotice.show(getApplicationContext(), "无法读取课程草稿，请重新打开");
+            finish();
+            return;
+        }
 
         findViewById(R.id.btn_course_back).setOnClickListener(v -> confirmExit());
         findViewById(R.id.btn_course_save).setOnClickListener(v -> save());
@@ -120,6 +149,57 @@ public class CourseEditActivity extends AppCompatActivity {
         View deleteCourseBtn = findViewById(R.id.btn_delete_course);
         deleteCourseBtn.setVisibility(editingCourse == null ? View.GONE : View.VISIBLE);
         deleteCourseBtn.setOnClickListener(v -> confirmDeleteCourse());
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (draftSessions.isEmpty()) return;
+        // 保存所有草稿，当前表单单独保存，避免未完成的时间被归一化。
+        JSONArray rows = new JSONArray();
+        try {
+            for (Timetable.Session session : draftSessions) rows.put(session.toJson());
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        out.putString("courseDraft", rows.toString());
+        out.putString("baseCourse", originalCourse);
+        out.putString("baseTerm", originalTerm);
+        out.putInt("slot", selectedSessionIndex);
+        out.putInt("color", selectedColor);
+        out.putInt("day", selectedDay);
+        out.putInt("start", selectedStart);
+        out.putInt("end", selectedEnd);
+        out.putBoolean("custom", customTime);
+        out.putString("from", timeStart);
+        out.putString("until", timeEnd);
+        out.putInt("weekMode", weekMode);
+        out.putIntegerArrayList("weeks", new ArrayList<>(selectedWeeks));
+        if (continuousStart != null) out.putInt("anchor", continuousStart);
+        out.putBoolean("dirty", dirty);
+    }
+
+    @Override protected void onRestoreInstanceState(Bundle state) {
+        loadingForm = true;
+        super.onRestoreInstanceState(state);
+        if (state.containsKey("courseDraft")) {
+            selectedDay = state.getInt("day");
+            selectedStart = state.getInt("start");
+            selectedEnd = state.getInt("end");
+            customTime = state.getBoolean("custom");
+            timeStart = state.getString("from", "");
+            timeEnd = state.getString("until", "");
+            weekMode = state.getInt("weekMode");
+            selectedWeeks.clear();
+            selectedWeeks.addAll(state.getIntegerArrayList("weeks"));
+            continuousStart = state.containsKey("anchor") ? state.getInt("anchor") : null;
+            renderDaySelector();
+            renderSectionSelector();
+            renderWeekModeSelector();
+            renderWeekChips();
+            updateWeeksPreview();
+            dirty = state.getBoolean("dirty");
+        }
+        loadingForm = false;
     }
 
     private void bindViews() {
@@ -167,7 +247,7 @@ public class CourseEditActivity extends AppCompatActivity {
             etName.setText(editingCourse.name);
             if (editingCourse.code != null && !editingCourse.code.isEmpty()) {
                 TextView code = findViewById(R.id.tv_course_code);
-                code.setText("课程号　" + editingCourse.code);
+                code.setText(code.getContext().getString(R.string.text_course_edit_activity_code, editingCourse.code));
                 code.setVisibility(View.VISIBLE);
             }
             etTeacher.setText(editingCourse.teacher);
@@ -251,10 +331,11 @@ public class CourseEditActivity extends AppCompatActivity {
             final int idx = i;
             Timetable.Session s = draftSessions.get(i);
             TextView chip = new TextView(this);
-            chip.setText("周" + DAY_LABELS[clamp(s.dayOfWeek, 1, 7) - 1]
-                    + " " + (s.hasCustomTime() ? s.timeStart
+            chip.setText(chip.getContext().getString(R.string.text_course_edit_activity_chip,
+                    DAY_LABELS[clamp(s.dayOfWeek, 1, 7) - 1],
+                    (s.hasCustomTime() ? s.timeStart
                     : (s.startSection == s.endSection ? s.startSection + "节"
-                    : s.startSection + "-" + s.endSection)));
+                    : s.startSection + "-" + s.endSection))));
             chip.setTextSize(12.5f);
             chip.setPadding(dp(14), dp(10), dp(14), dp(10));
             Ui.choice(chip, idx == selectedSessionIndex, false);
@@ -279,8 +360,8 @@ public class CourseEditActivity extends AppCompatActivity {
         Timetable.Session s = currentSession();
         loadingForm = true;
         selectedDay = clamp(s.dayOfWeek, 1, 7);
-        selectedStart = clamp(s.startSection, 1, maxSec());
-        selectedEnd = clamp(Math.max(s.startSection, s.endSection), selectedStart, maxSec());
+        selectedStart = Math.max(1, s.startSection);
+        selectedEnd = Math.max(selectedStart, s.endSection);
         customTime = s.hasCustomTime();
         timeStart = customTime ? s.timeStart : "";
         timeEnd = customTime ? s.timeEnd : "";
@@ -307,18 +388,28 @@ public class CourseEditActivity extends AppCompatActivity {
         loadingForm = false;
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        if (todoButton != null) todoButton.setText(todoLabel());
+    }
+
+    private String todoLabel() {
+        String name = editingCourse != null ? editingCourse.name : etName.getText().toString().trim();
+        int n = CourseTodoStore.load(this).pendingForCourse(name).size();
+        return n > 0 ? "作业与待办（" + n + " 项未完成）  ›" : "添加课程作业 / 待办  ›";
+    }
+
     private void attachTodoEntry() {
         android.widget.LinearLayout extras = findViewById(R.id.course_extras);
         if (extras == null) return;
         String name = editingCourse != null ? editingCourse.name : etName.getText().toString().trim();
+        todoButton = null;
         if (name.isEmpty()) return;
-        int n = CourseTodoStore.load(this).pendingForCourse(name).size();
-        String label = n > 0 ? "作业与待办（" + n + " 项未完成）  ›" : "添加课程作业 / 待办  ›";
-        TextView btn = Ui.button(this, label, false, v ->
-                CourseBlockActions.showTodoDialog(this, name, this::loadSessionIntoForm));
+        todoButton = Ui.button(this, todoLabel(), false, v ->
+                startActivity(CourseTodoActivity.intent(this, name)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(10);
-        extras.addView(btn, lp);
+        extras.addView(todoButton, lp);
     }
 
     private void renderDaySelector() {
@@ -389,6 +480,7 @@ public class CourseEditActivity extends AppCompatActivity {
         hint.setPadding(dp(2), dp(6), 0, 0);
         hint.setText(customTime
                 ? "按真实时间显示在课表上，不用和其他课对齐（适合考试、讲座）"
+                : selectedEnd > maxSec() ? "超出当前作息范围，保留原节次。可在作息设置中增加节数。"
                 : sched.startTime(selectedStart) + " – " + sched.endTime(selectedEnd)
                         + " · 共 " + (selectedEnd - selectedStart + 1) + " 节");
         sectionSelectorRow.addView(hint);
@@ -605,12 +697,11 @@ public class CourseEditActivity extends AppCompatActivity {
         String raw = etWeeks.getText().toString().trim();
         WeekRange.Parsed parsed = WeekRange.parse(raw);
         if (parsed.ok()) {
-            tvWeeksPreview.setText("共 " + parsed.weeks.size() + " 周 · "
-                    + WeekRange.compress(parsed.weeks) + " 周");
+            tvWeeksPreview.setText(tvWeeksPreview.getContext().getString(R.string.text_course_edit_activity_tv_weeks_preview, parsed.weeks.size(), WeekRange.compress(parsed.weeks)));
         } else if (!selectedWeeks.isEmpty()) {
             List<Integer> sorted = new ArrayList<>(selectedWeeks);
             sorted.sort(Integer::compareTo);
-            tvWeeksPreview.setText("已选 " + sorted.size() + " 周 · " + WeekRange.compress(sorted));
+            tvWeeksPreview.setText(tvWeeksPreview.getContext().getString(R.string.text_course_edit_activity_tv_weeks_preview_2, sorted.size(), WeekRange.compress(sorted)));
         } else {
             tvWeeksPreview.setText("未识别周次，保存后将按全周显示");
         }
@@ -669,7 +760,48 @@ public class CourseEditActivity extends AppCompatActivity {
         return draftSessions.get(Math.max(0, Math.min(draftSessions.size() - 1, selectedSessionIndex)));
     }
 
+    // 仅在归档锁内使用新读取的对象，写入失败时丢弃整个临时副本。
+    private boolean commit(boolean delete) {
+        try {
+            return CampusSyncClient.commitCourseEdit(() -> {
+                Timetable latest = TimetableStore.load(this);
+                if (!java.util.Objects.equals(originalTerm, latest.semester.id)) {
+                    GaugeNotice.showLong(this, "当前学期已切换，请返回原学期重新打开");
+                    return false;
+                }
+                Timetable.Course target = null;
+                if (editingCourse != null) {
+                    for (Timetable.Course c : latest.courses) {
+                        if (editingCourse.key.equals(c.key)) {
+                            if (target != null) {
+                                GaugeNotice.showLong(this, "课程标识重复，无法安全保存");
+                                return false;
+                            }
+                            target = c;
+                        }
+                    }
+                    if (target == null || !target.toJson().toString().equals(originalCourse)) {
+                        GaugeNotice.showLong(this, "这门课已更新或删除，草稿仍保留。请核对后重新打开");
+                        return false;
+                    }
+                }
+                if (delete) removeCourse(latest, target);
+                else updateCourse(latest, target);
+                if (!TimetableStore.save(this, latest)) {
+                    GaugeNotice.show(this, delete ? "删除失败，请重试" : "保存失败，请重试");
+                    return false;
+                }
+                timetable = latest;
+                return true;
+            });
+        } catch (Exception e) {
+            GaugeNotice.show(this, "课表写入失败，请重试");
+            return false;
+        }
+    }
+
     private void save() {
+        if (isFinishing()) return;
         String name = etName.getText().toString().trim();
         if (name.isEmpty()) {
             GaugeNotice.show(this, "请填写课程名称");
@@ -678,7 +810,41 @@ public class CourseEditActivity extends AppCompatActivity {
         if (!validateCurrentForm()) return;
         saveFormIntoSession();
 
-        Timetable.Course target = editingCourse;
+        if (!commit(false)) return;
+        String oldName = editingCourse == null ? null : editingCourse.name;
+        if (oldName != null && !oldName.isEmpty() && !oldName.equals(name)) {
+            com.ecut.campus.fun.FunPrefs.renameAbsence(this, timetable, oldName, name);
+            if (timetable.courses.stream().noneMatch(c -> oldName.equals(c.name))) {
+                CourseTodoStore.mutate(this, todoBook -> {
+                    String oldKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(oldName);
+                    String newKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(name);
+                    boolean todoChanged = false;
+                    for (com.ecut.campus.data.CourseTodo.Item it : todoBook.items) {
+                        if (it == null) continue;
+                        if (oldKey.equals(it.courseKey)
+                                || oldKey.equals(com.ecut.campus.data.CourseTodo.normalizeCourseKey(it.courseName))) {
+                            it.courseName = name;
+                            it.courseKey = newKey;
+                            todoChanged = true;
+                        }
+                    }
+                    return todoChanged;
+                });
+            }
+        }
+        dirty = false;
+        android.content.Context app = getApplicationContext();
+        ClassWidget.updateAll(app);
+        ClassReminder.reschedule(app);
+        NextClassNotice.update(app);
+        CalendarSyncManager.syncIfEnabledAsync(app);
+        GaugeNotice.show(app, "已保存课程：" + name);
+        setResult(RESULT_OK);
+        finish();
+    }
+
+    private void updateCourse(Timetable timetable, Timetable.Course target) {
+        String name = etName.getText().toString().trim();
         if (target == null) {
             target = new Timetable.Course();
             target.key = "custom_" + UUID.randomUUID().toString().substring(0, 8);
@@ -709,8 +875,8 @@ public class CourseEditActivity extends AppCompatActivity {
         }
 
         // 改名时同步迁移归属于该课程的停调课记录，保持原课与调整关联不丢失
-        boolean anotherCourseHasOldName = false;
         if (renamed) {
+            boolean anotherCourseHasOldName = false;
             for (Timetable.Course other : timetable.courses) {
                 if (other != target && oldName.equals(other.name)) {
                     anotherCourseHasOldName = true;
@@ -729,38 +895,29 @@ public class CourseEditActivity extends AppCompatActivity {
                 }
             }
         }
+    }
 
-        if (TimetableStore.save(this, timetable)) {
-            if (renamed) {
-                com.ecut.campus.fun.FunPrefs.renameAbsence(this, timetable, oldName, name);
-                if (!anotherCourseHasOldName) {
-                    com.ecut.campus.data.CourseTodo todoBook = CourseTodoStore.load(this);
-                    String oldKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(oldName);
-                    String newKey = com.ecut.campus.data.CourseTodo.normalizeCourseKey(name);
-                    boolean todoChanged = false;
-                    for (com.ecut.campus.data.CourseTodo.Item it : todoBook.items) {
-                        if (it == null) continue;
-                        if (oldKey.equals(it.courseKey)
-                                || oldKey.equals(com.ecut.campus.data.CourseTodo.normalizeCourseKey(it.courseName))) {
-                            it.courseName = name;
-                            it.courseKey = newKey;
-                            todoChanged = true;
-                        }
-                    }
-                    if (todoChanged) CourseTodoStore.save(this, todoBook);
-                }
+    private static void removeCourse(Timetable timetable, Timetable.Course target) {
+        String removedKey = target.key;
+        String removedName = target.name;
+        timetable.courses.remove(target);
+        boolean anotherSameName = false;
+        for (Timetable.Course c : timetable.courses) {
+            if (removedName != null && removedName.equals(c.name)) {
+                anotherSameName = true;
+                break;
             }
-            dirty = false;
-            android.content.Context app = getApplicationContext();
-            ClassWidget.updateAll(app);
-            ClassReminder.reschedule(app);
-            NextClassNotice.update(app);
-            CalendarSyncManager.syncIfEnabledAsync(app);
-            GaugeNotice.show(app, "已保存课程：" + name);
-            setResult(RESULT_OK);
-            finish();
-        } else {
-            GaugeNotice.show(this, "保存失败，请重试");
+        }
+        if (timetable.adjusts != null) {
+            for (int i = timetable.adjusts.size() - 1; i >= 0; i--) {
+                Timetable.Adjust adj = timetable.adjusts.get(i);
+                if (adj == null) continue;
+                boolean keyHit = adj.courseKey != null && !adj.courseKey.isEmpty()
+                        && adj.courseKey.equals(removedKey);
+                boolean nameHit = (adj.courseKey == null || adj.courseKey.isEmpty())
+                        && !anotherSameName && removedName != null && removedName.equals(adj.name);
+                if (keyHit || nameHit) timetable.adjusts.remove(i);
+            }
         }
     }
 
@@ -778,28 +935,8 @@ public class CourseEditActivity extends AppCompatActivity {
         GaugeDialog.confirm(this, "DANGER · 删除课程", "删除整门课程",
                 "确定从本地课表中移除「" + editingCourse.name + "」及其全部时段吗？",
                 "删除", true, () -> {
-                    String removedKey = editingCourse.key;
                     String removedName = editingCourse.name;
-                    timetable.courses.remove(editingCourse);
-                    boolean anotherSameName = false;
-                    for (Timetable.Course c : timetable.courses) {
-                        if (removedName != null && removedName.equals(c.name)) {
-                            anotherSameName = true;
-                            break;
-                        }
-                    }
-                    if (timetable.adjusts != null) {
-                        for (int i = timetable.adjusts.size() - 1; i >= 0; i--) {
-                            Timetable.Adjust adj = timetable.adjusts.get(i);
-                            if (adj == null) continue;
-                            boolean keyHit = adj.courseKey != null && !adj.courseKey.isEmpty()
-                                    && adj.courseKey.equals(removedKey);
-                            boolean nameHit = (adj.courseKey == null || adj.courseKey.isEmpty())
-                                    && !anotherSameName && removedName != null && removedName.equals(adj.name);
-                            if (keyHit || nameHit) timetable.adjusts.remove(i);
-                        }
-                    }
-                    if (TimetableStore.save(this, timetable)) {
+                    if (commit(true)) {
                         dirty = false;
                         android.content.Context app = getApplicationContext();
                         ClassWidget.updateAll(app);
@@ -809,8 +946,6 @@ public class CourseEditActivity extends AppCompatActivity {
                         GaugeNotice.show(app, "已删除课程：" + removedName);
                         setResult(RESULT_OK);
                         finish();
-                    } else {
-                        GaugeNotice.show(this, "删除失败，请重试");
                     }
                 });
     }

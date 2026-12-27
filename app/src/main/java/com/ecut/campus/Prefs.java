@@ -202,7 +202,7 @@ public final class Prefs {
 
     /** 0 纸墨，1 磨砂玻璃（默认）。 */
     public static int theme(Context ctx) { return sp(ctx).getInt("ui_theme", G.THEME_GLASS); }
-    public static void setTheme(Context ctx, int t) { sp(ctx).edit().putInt("ui_theme", t).commit(); }
+    public static void setTheme(Context ctx, int t) { sp(ctx).edit().putInt("ui_theme", t).apply(); }
 
     /** 深色模式：0 跟随系统，1 浅色（默认），2 深色。 */
     public static int nightMode(Context ctx) { return sp(ctx).getInt("night_mode", 1); }
@@ -385,11 +385,11 @@ public final class Prefs {
 
     /** 小组件背景：false = 默认纸色，true = 自选图片（files/widget_bg.jpg）。版本号每换一次图 / 改一次遮罩就变，用来刷新缓存。 */
     public static boolean widgetBgImage(Context ctx) { return sp(ctx).getBoolean("widget_bg_image", false); }
-    public static void setWidgetBgImage(Context ctx, boolean on) { sp(ctx).edit().putBoolean("widget_bg_image", on).putLong("widget_bg_ver", System.currentTimeMillis()).commit(); }
+    public static void setWidgetBgImage(Context ctx, boolean on) { sp(ctx).edit().putBoolean("widget_bg_image", on).putLong("widget_bg_ver", System.currentTimeMillis()).apply(); }
     public static long widgetBgVer(Context ctx) { return sp(ctx).getLong("widget_bg_ver", 0L); }
     /** 遮罩强度 %，默认 35（见 data/WidgetLook）。 */
     public static int widgetMask(Context ctx) { return com.ecut.campus.data.WidgetLook.clampMask(sp(ctx).getInt("widget_mask", com.ecut.campus.data.WidgetLook.MASK_DEFAULT)); }
-    public static void setWidgetMask(Context ctx, int p) { sp(ctx).edit().putInt("widget_mask", com.ecut.campus.data.WidgetLook.clampMask(p)).putLong("widget_bg_ver", System.currentTimeMillis()).commit(); }
+    public static void setWidgetMask(Context ctx, int p) { sp(ctx).edit().putInt("widget_mask", com.ecut.campus.data.WidgetLook.clampMask(p)).putLong("widget_bg_ver", System.currentTimeMillis()).apply(); }
     // ===== 1.2.7 =====
     /** 通知栏常驻「下一节课」，默认关。 */
     public static boolean nextClassNotice(Context ctx) { return sp(ctx).getBoolean("next_class_notice", false); }

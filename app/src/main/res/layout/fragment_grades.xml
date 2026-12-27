@@ -3,7 +3,6 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?attr/gBg"
     android:clipToPadding="false"
     android:overScrollMode="never"
     android:paddingHorizontal="18dp"
@@ -22,7 +21,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
             android:paddingHorizontal="2dp"
-            android:text="GPA 与加权分仅供参考"
+            android:text="@string/label_tv_grades_subtitle"
             android:textColor="?attr/gMute"
             android:textSize="11.5sp" />
 
@@ -75,7 +74,7 @@
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
                             android:letterSpacing="0.08"
-                            android:text="GPA"
+                            android:text="@string/label_fragment_grades"
                             android:textColor="?attr/gMute"
                             android:textSize="11sp" />
 
@@ -86,7 +85,7 @@
                             android:layout_marginTop="2dp"
                             android:fontFamily="monospace"
                             android:includeFontPadding="false"
-                            android:text="0.00"
+                            android:text="@string/label_tv_gpa_value"
                             android:textColor="?attr/gInk"
                             android:textSize="40sp"
                             android:textStyle="bold" />
@@ -108,7 +107,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:letterSpacing="0.04"
-                            android:text="加权平均分"
+                            android:text="@string/label_fragment_grades_2"
                             android:textColor="?attr/gMute"
                             android:textSize="11sp" />
 
@@ -119,7 +118,7 @@
                             android:layout_marginTop="2dp"
                             android:fontFamily="monospace"
                             android:includeFontPadding="false"
-                            android:text="0.0"
+                            android:text="@string/label_tv_weighted_value"
                             android:textColor="?attr/gInk"
                             android:textSize="40sp"
                             android:textStyle="bold" />
@@ -148,7 +147,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:text="全部学期"
+                        android:text="@string/label_tv_grades_scope_tag"
                         android:textColor="?attr/gMute"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -179,7 +178,7 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:letterSpacing="0.08"
-                android:text="COURSES · 成绩明细"
+                android:text="@string/label_fragment_grades_3"
                 android:textColor="?attr/gMute"
                 android:textSize="11sp" />
 
@@ -218,7 +217,7 @@
                 android:id="@+id/tv_empty_grades_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="暂无本地成绩档案"
+                android:text="@string/label_tv_empty_grades_title"
                 android:textColor="?attr/gInk"
                 android:textSize="15sp"
                 android:textStyle="bold" />
@@ -229,7 +228,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center"
-                android:text="点「同步」获取成绩。可在设置中保存统一门户账号，登录过期后自动重新登录。"
+                android:text="@string/label_tv_empty_grades_sub"
                 android:textColor="?attr/gSub"
                 android:textSize="13sp" />
 
@@ -244,7 +243,7 @@
                     style="@style/Gauge.Button"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="同步成绩" />
+                    android:text="@string/label_btn_empty_sync_grades" />
 
             </LinearLayout>
         </LinearLayout>

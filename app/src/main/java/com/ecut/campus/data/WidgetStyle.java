@@ -273,7 +273,7 @@ public final class WidgetStyle {
         Matcher dm = BUILDING_DASH.matcher(s);
         if (dm.find()) return dm.group(1).trim() + "号楼";
         Matcher pm = BUILDING_PREFIX.matcher(s);
-        if (pm.find()) return pm.group(1).toUpperCase() + "楼";
+        if (pm.find()) return pm.group(1).toUpperCase(java.util.Locale.ROOT) + "楼";
         int sp = s.indexOf(' ');
         if (sp > 0) return s.substring(0, sp).trim();
         return "";

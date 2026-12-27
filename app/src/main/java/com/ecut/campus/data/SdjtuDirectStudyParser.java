@@ -461,6 +461,7 @@ public final class SdjtuDirectStudyParser {
         public boolean confirmedEmpty;
         public boolean valid;
         public String nextPageUrl = "";
+        public boolean requiresBrowser;
     }
 
     /** 解析考试查询表单（期末 / 提前期末考试）；遇到脚本动态改 action 时返回 null 交由 WebView 兜底。 */
@@ -576,12 +577,14 @@ public final class SdjtuDirectStudyParser {
             }
             if (cols == null) continue;
             out.valid = true;
+            int countBefore = out.exams.length();
+            boolean emptyTable = false;
             for (int i = start; i < rows.size(); i++) {
                 List<RawCell> cells = rows.get(i);
                 StringBuilder rowText = new StringBuilder();
                 for (RawCell c : cells) rowText.append(c.text);
                 if (EMPTY_EXAM_TEXT.matcher(compact(rowText.toString())).matches()) {
-                    out.confirmedEmpty = true;
+                    emptyTable = out.confirmedEmpty = true;
                     continue;
                 }
                 if (cells.size() <= 1) continue;
@@ -592,7 +595,8 @@ public final class SdjtuDirectStudyParser {
                     String s = cleanExamTime(readExamCell(cells, cols.get("start")));
                     String e = cleanExamTime(readExamCell(cells, cols.get("end")));
                     if (!s.isEmpty() && !e.isEmpty()) time = s + "–" + e;
-                    else time = !s.isEmpty() ? s : e;
+                    else if (!s.isEmpty()) time = s;
+                    else if (!e.isEmpty()) time = "开考待定，结束 " + e;
                 }
                 String date = cleanExamOptional(readExamCell(cells, cols.get("date")));
                 if (!date.isEmpty() && !time.contains(date)) time = cleanExamTime(date + " " + time);
@@ -606,7 +610,8 @@ public final class SdjtuDirectStudyParser {
                     out.exams.put(item);
                 } catch (JSONException ignored) {}
             }
-            if (out.exams.length() > 0 || out.confirmedEmpty) break;
+            // 同一页可能按类别拆表。遇到缺失内容的表，不能只用其他表的结果覆盖完整缓存。
+            if (!emptyTable && countBefore == out.exams.length()) out.requiresBrowser = true;
         }
 
         if (!out.valid && EMPTY_EXAM_TEXT.matcher(compact(stripTags(html))).find()) {
@@ -614,20 +619,48 @@ public final class SdjtuDirectStudyParser {
             out.confirmedEmpty = true;
         }
 
-        // 检查非脚本的「下一页」链接
-        Matcher am = ANCHOR.matcher(html);
+        if (out.exams.length() > 0) out.confirmedEmpty = false;
+
+        // 可见的下一页无法直接 GET 时，交给已有浏览器流程，不提交部分结果。
+        Matcher am = Pattern.compile("<(?:a|button)\\b([^>]*)>(.*?)</(?:a|button)>", FLAGS).matcher(html);
         while (am.find()) {
             String label = compact(stripTags(am.group(2)));
-            if (!label.matches("^(?:下一页|下页|下一頁)$")) continue;
             Map<String, String> attrs = parseAttrs(am.group(1));
-            if (attrs.containsKey("disabled") || attrs.getOrDefault("class", "").contains("disabled")) continue;
+            if (!isNextPage(label, attrs) && !compact(am.group(2)).matches("(?is).*<img[^>]*alt=['\"]?(?:下一页|下页|下一頁).*")) continue;
+            if (attrs.containsKey("disabled") || attrs.getOrDefault("class", "").contains("disabled")
+                    || "true".equalsIgnoreCase(attrs.get("aria-disabled"))) continue;
             String nextUrl = resolveAcademicUrl(pageUrl, attrs.get("href"));
-            if (!nextUrl.isEmpty() && nextUrl.contains("/jsxsd/")) {
+            if (nextUrl.isEmpty() || !nextUrl.contains("/jsxsd/") || attrs.containsKey("onclick")) {
+                out.requiresBrowser = true;
+            } else {
                 out.nextPageUrl = nextUrl;
-                break;
+            }
+        }
+        Matcher input = Pattern.compile("<input\\b([^>]*)>", FLAGS).matcher(html);
+        while (input.find()) {
+            Map<String, String> attrs = parseAttrs(input.group(1));
+            if (isNextPage(attrs.getOrDefault("value", ""), attrs)
+                    && !attrs.containsKey("disabled") && !"hidden".equalsIgnoreCase(attrs.get("type"))) {
+                out.requiresBrowser = true;
+            }
+        }
+        if (out.nextPageUrl.isEmpty()) {
+            Matcher pages = Pattern.compile("(?:第(\\d+)页?[,，]?共(\\d+)|(\\d+)/(\\d+))页")
+                    .matcher(compact(stripTags(html)));
+            while (pages.find()) {
+                int group = pages.group(1) != null ? 1 : 3;
+                if (parsePositiveInt(pages.group(group)) < parsePositiveInt(pages.group(group + 1))) {
+                    out.requiresBrowser = true;
+                }
             }
         }
         return out;
+    }
+
+    private static boolean isNextPage(String label, Map<String, String> attrs) {
+        return compact(label).matches("下一页|下页|下一頁")
+                || compact(attrs.getOrDefault("title", "")).matches("下一页|下页|下一頁")
+                || compact(attrs.getOrDefault("aria-label", "")).matches("下一页|下页|下一頁");
     }
 
     private static String readExamCell(List<RawCell> cells, Integer col) {
@@ -1153,32 +1186,21 @@ public final class SdjtuDirectStudyParser {
             String combinedRaw = cell.rawAttrs + " " + rawInner;
             String combinedLower = combinedRaw.toLowerCase(Locale.ROOT);
             Matcher labelM = Pattern.compile("(?is)\\b(?:title|aria-label)\\s*=\\s*([\"'])(.*?)\\1").matcher(combinedRaw);
-            boolean hasAnyLabel = false;
-            boolean sawFreeLabel = false;
+            boolean freeLabel = false;
+            boolean busyLabel = combinedLower.matches("(?s).*\\bclass\\s*=\\s*[\"'][^\"']*\\b(?:busy|occupied|booked|used|full|red)\\b.*");
             while (labelM.find()) {
                 String lbl = compact(decodeEntities(labelM.group(2)));
                 if (lbl.isEmpty()) continue;
-                hasAnyLabel = true;
-                if (ROOM_BUSY_WORD.matcher(lbl).matches()
-                        || lbl.contains("占用") || lbl.contains("有课") || lbl.contains("借用")
-                        || lbl.contains("考试") || lbl.contains("停用") || lbl.contains("不可用")) {
-                    return "busy";
-                }
-                if (ROOM_FREE_WORD.matcher(lbl).matches()) {
-                    sawFreeLabel = true;
-                } else {
-                    return "unknown";
-                }
+                if (ROOM_FREE_WORD.matcher(lbl).matches()) freeLabel = true;
+                else if (ROOM_BUSY_WORD.matcher(lbl).matches() || lbl.contains("占用") || lbl.contains("有课")
+                        || lbl.contains("借用") || lbl.contains("考试") || lbl.contains("停用")
+                        || lbl.contains("不可用")) busyLabel = true;
+                else return "unknown";
             }
-            if (combinedLower.matches("(?s).*\\bclass\\s*=\\s*[\"'][^\"']*\\b(?:busy|occupied|booked|used|full|red)\\b.*")) {
-                return "busy";
-            }
+            if (busyLabel) return freeLabel ? "unknown" : "busy";
             if (combinedLower.contains("bgcolor") || combinedLower.contains("background")
                     || combinedLower.matches("(?s).*\\bclass\\s*=\\s*[\"'][^\"']*(?:busy|occupied|booked|disabled|used).*")
                     || rawInner.toLowerCase(Locale.ROOT).matches("(?s).*<(?:img|a|svg|button|input|iframe|canvas|i)\\b.*")) {
-                return "unknown";
-            }
-            if (hasAnyLabel && !sawFreeLabel) {
                 return "unknown";
             }
             return "free";

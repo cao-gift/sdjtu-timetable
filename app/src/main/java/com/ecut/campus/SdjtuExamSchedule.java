@@ -133,12 +133,14 @@ final class SdjtuExamSchedule {
                 if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
                     Matcher clock = CLOCK.matcher(parts[2]);
                     int hhmm = 2400;
-                    if (clock.find(date.end())) {
+                    if (!parts[2].contains("开考待定") && clock.find(date.end())) {
                         hhmm = Integer.parseInt(clock.group(1)) * 100 + Integer.parseInt(clock.group(2));
                         hasTime = true;
                     }
                     order = ((year * 100L + month) * 100 + day) * 10000 + hhmm;
                     String normalized = date.replaceFirst(String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day));
+                    // 仅忽略独立的星期标记，保留场次、批次等有意义的附注。
+                    normalized = normalized.replaceAll("[（(]?\\s*(?:星期|周|礼拜)[一二三四五六日天]\\s*[）)]?", " ");
                     clock = CLOCK.matcher(normalized);
                     StringBuffer joined = new StringBuffer();
                     while (clock.find()) clock.appendReplacement(joined,

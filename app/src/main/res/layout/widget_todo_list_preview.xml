@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -32,7 +32,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="待办作业"
+                android:text="@string/label_wt_title"
                 android:textColor="@color/w_ink"
                 android:textSize="16sp"
                 android:textStyle="bold" />
@@ -41,7 +41,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="2 项  ＋"
+                android:text="@string/label_widget_todo_list_preview"
                 android:textColor="@color/w_sub"
                 android:textSize="11.5sp" />
         </LinearLayout>
@@ -58,7 +58,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="○"
+                android:text="@string/label_wtli_dot"
                 android:textColor="@color/w_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -74,7 +74,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="高等数学 A · 第三章习题"
+                    android:text="@string/label_widget_todo_list_preview_2"
                     android:textColor="@color/w_ink"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -84,9 +84,9 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:text="今天截止"
+                    android:text="@string/label_widget_todo_list_preview_3"
                     android:textColor="@color/w_accent"
-                    android:textSize="10.5sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
 
@@ -102,7 +102,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="○"
+                android:text="@string/label_wtli_dot"
                 android:textColor="@color/w_ink"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -118,7 +118,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:maxLines="1"
-                    android:text="大学英语 · 听力打卡"
+                    android:text="@string/label_widget_todo_list_preview_4"
                     android:textColor="@color/w_ink"
                     android:textSize="13sp"
                     android:textStyle="bold" />
@@ -128,9 +128,9 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:text="后天截止"
+                    android:text="@string/label_widget_todo_list_preview_5"
                     android:textColor="@color/w_sub"
-                    android:textSize="10.5sp" />
+                    android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -143,7 +143,7 @@ final class WidgetPrefs {
                 .putInt(k + "room_target", cfg.freeRoomTarget)
                 .putString(k + "grad_date", cfg.graduationDate == null ? "" : cfg.graduationDate.trim())
                 .putLong("ver", System.currentTimeMillis())
-                .commit();
+                .apply();
     }
 
     static void clearInstanceOverride(Context c, int appWidgetId) {
@@ -186,7 +186,7 @@ final class WidgetPrefs {
         sp(c).edit()
                 .putString("st_" + appWidgetId + "_day_ymd", todayYmd == null ? "" : todayYmd)
                 .putInt("st_" + appWidgetId + "_day_off", next)
-                .commit();
+                .apply();
         return next;
     }
 
@@ -198,7 +198,7 @@ final class WidgetPrefs {
     static void setWeekOffset(Context c, int appWidgetId, int offset) {
         if (appWidgetId <= 0) return;
         int clamped = Math.max(-30, Math.min(30, offset));
-        sp(c).edit().putInt("st_" + appWidgetId + "_wk_off", clamped).commit();
+        sp(c).edit().putInt("st_" + appWidgetId + "_wk_off", clamped).apply();
     }
 
     // ===== 交互状态：考试倒计时多场切换 =====
@@ -208,7 +208,7 @@ final class WidgetPrefs {
 
     static void setExamIndex(Context c, int appWidgetId, int idx) {
         if (appWidgetId <= 0) return;
-        sp(c).edit().putInt("st_" + appWidgetId + "_ex_idx", idx).commit();
+        sp(c).edit().putInt("st_" + appWidgetId + "_ex_idx", idx).apply();
     }
 
     // ===== 交互状态：作业待办清单短时间撤销（按 appWidgetId 实例隔离，#138） =====
@@ -230,7 +230,7 @@ final class WidgetPrefs {
                 .putString("st_" + appWidgetId + "_undo_id", todoId == null ? "" : todoId)
                 .putLong("st_" + appWidgetId + "_undo_at", nowMs)
                 .putLong("st_" + appWidgetId + "_undo_exp", nowMs + com.ecut.campus.data.WidgetTodo.UNDO_WINDOW_MS)
-                .commit();
+                .apply();
     }
 
     static void clearTodoUndo(Context c, int appWidgetId) {
@@ -239,7 +239,7 @@ final class WidgetPrefs {
                 .remove("st_" + appWidgetId + "_undo_id")
                 .remove("st_" + appWidgetId + "_undo_at")
                 .remove("st_" + appWidgetId + "_undo_exp")
-                .commit();
+                .apply();
     }
 
     // ===== 交互状态：#07 学期进度统计模式切换 =====
@@ -252,7 +252,7 @@ final class WidgetPrefs {
     static int cycleTermMode(Context c, int appWidgetId) {
         int next = com.ecut.campus.data.WidgetTermProgress.clampMode(termMode(c, appWidgetId) + 1);
         if (appWidgetId > 0) {
-            sp(c).edit().putInt("st_" + appWidgetId + "_term_mode", next).commit();
+            sp(c).edit().putInt("st_" + appWidgetId + "_term_mode", next).apply();
         }
         return next;
     }

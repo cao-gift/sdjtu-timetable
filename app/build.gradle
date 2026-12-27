@@ -14,7 +14,7 @@ if (keystorePropsFile.exists()) {
 
 android {
     namespace = 'com.ecut.campus'
-    compileSdk = 35
+    compileSdk = 37
 
     buildFeatures {
         buildConfig = true
@@ -23,9 +23,9 @@ android {
     defaultConfig {
         applicationId = "app.lvlv.timetable"
         minSdk = 29
-        targetSdk = 35
-        versionCode = 90
-        versionName = "1.8.1"
+        targetSdk = 37
+        versionCode = 91
+        versionName = "1.8.2"
         buildConfigField "String", "RELEASE_REPOSITORY", groovy.json.JsonOutput.toJson(providers.gradleProperty("lvlvReleaseRepository").getOrElse("cao-gift/sdjtu-timetable"))
         buildConfigField "String", "UPDATE_BASE_URL", groovy.json.JsonOutput.toJson(providers.gradleProperty("lvlvUpdateBaseUrl").getOrElse("https://lvlv.freeblock.cn"))
     }
@@ -44,7 +44,7 @@ android {
     buildTypes {
         release {
             // 开启 R8 精简第三方库并优化字节码，冷启动更快、安装包更小；
-            // 本应用代码全部 keep，不混淆（见 proguard-rules.pro）
+            // 保留系统入口和 WorkManager 持久化类名，其他业务类允许混淆。
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -63,18 +63,26 @@ android {
     }
 }
 
+// 显式保留 Release 单测，确保交接文档中的回归命令实际运行。
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.enableUnitTest = true
+    }
+}
+
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.7.1'
-    implementation 'com.google.android.material:material:1.12.0'
-    implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
-    implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    implementation 'androidx.appcompat:appcompat:1.8.0'
+    implementation 'com.google.android.material:material:1.14.0'
+    implementation 'androidx.constraintlayout:constraintlayout:2.2.2'
+    implementation 'androidx.dynamicanimation:dynamicanimation:1.1.0'
     // 0.4：后台查成绩、课表二维码
-    implementation 'androidx.work:work-runtime:2.10.0'
+    implementation 'androidx.work:work-runtime:2.12.0'
     // 安装后按 baseline-prof.txt 预编译启动路径，冷启动不再全靠解释执行
     implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
-    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.google.zxing:core:3.6.0'
 
     // 单元测试。org.json 在 JVM 上是空壳，必须显式引入真实实现
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.json:json:20261213'
 }

@@ -4,7 +4,7 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:clipToOutline="true">
+    style="@style/WidgetCardOutline">
 
     <ImageView
         android:layout_width="match_parent"
@@ -30,7 +30,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:fontFamily="monospace"
-                android:text="第 08 周 · 本周课表"
+                android:text="@string/label_widget_week_grid_preview"
                 android:textColor="@color/w_ink"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -39,7 +39,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
-                android:text="‹  本周  ›"
+                android:text="@string/label_widget_week_grid_preview_2"
                 android:textColor="@color/w_sub"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -56,9 +56,9 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="一"
+                android:text="@string/label_widget_week_grid_preview_3"
                 android:textColor="@color/w_accent"
-                android:textSize="10.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -67,9 +67,9 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="二"
+                android:text="@string/label_widget_week_grid_preview_4"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:layout_width="0dp"
@@ -77,9 +77,9 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="三"
+                android:text="@string/label_widget_week_grid_preview_5"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:layout_width="0dp"
@@ -87,9 +87,9 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="四"
+                android:text="@string/label_widget_week_grid_preview_6"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:layout_width="0dp"
@@ -97,76 +97,76 @@
                 android:layout_weight="1"
                 android:fontFamily="monospace"
                 android:gravity="center"
-                android:text="五"
+                android:text="@string/label_widget_week_grid_preview_7"
                 android:textColor="@color/w_sub"
-                android:textSize="10.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <LinearLayout
+        <GridLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_marginTop="6dp"
             android:layout_weight="1"
-            android:orientation="horizontal">
+            android:columnCount="5" android:rowCount="1">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="3dp"
-                android:layout_weight="1"
+                android:layout_columnWeight="1"
                 android:background="@drawable/w_chip_3"
                 android:padding="5dp"
-                android:text="高等数学 A\n3-201"
+                android:text="@string/label_widget_week_grid_preview_8"
                 android:textColor="@color/w_ink"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="3dp"
-                android:layout_weight="1"
+                android:layout_columnWeight="1"
                 android:background="@drawable/w_chip_2"
                 android:padding="5dp"
-                android:text="大学英语\n2-408"
+                android:text="@string/label_widget_week_grid_preview_9"
                 android:textColor="@color/w_ink"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="3dp"
-                android:layout_weight="1"
+                android:layout_columnWeight="1"
                 android:background="@drawable/w_chip_1"
                 android:padding="5dp"
-                android:text="数据结构\n实验楼 302"
+                android:text="@string/label_widget_week_grid_preview_10"
                 android:textColor="@color/w_ink"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginEnd="3dp"
-                android:layout_weight="1"
+                android:layout_columnWeight="1"
                 android:background="@drawable/w_chip_0"
                 android:padding="5dp"
-                android:text="线性代数\n1-105"
+                android:text="@string/label_widget_week_grid_preview_11"
                 android:textColor="@color/w_ink"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
+                android:layout_columnWeight="1"
                 android:background="@drawable/w_chip_4"
                 android:padding="5dp"
-                android:text="大学物理\n4-310"
+                android:text="@string/label_widget_week_grid_preview_12"
                 android:textColor="@color/w_ink"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:textStyle="bold" />
-        </LinearLayout>
+        </GridLayout>
     </LinearLayout>
 </FrameLayout>

@@ -133,10 +133,22 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         if (saved != null && saved.getBoolean("syncing")) sync(allowLoginPrompt);
     }
 
+    private final Runnable minuteTick = new Runnable() {
+        @Override public void run() {
+            render();
+            status.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L);
+        }
+    };
+
+    @Override protected void onPause() {
+        status.removeCallbacks(minuteTick);
+        super.onPause();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (Prefs.hasPortalSession(this) && !Prefs.sessionExpired(this)) loginRequired = false;
-        render();
+        minuteTick.run();
     }
 
     private void sync() {
@@ -168,6 +180,8 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                     syncedAt = now;
                     message = "";
                     ExamReminder.reschedule(SdjtuExamActivity.this);
+                    ClassReminder.reschedule(getApplicationContext());
+                    NextClassNotice.update(getApplicationContext());
                     CalendarSyncManager.syncExamsIfEnabledAsync(getApplicationContext());
                     ClassWidget.updateAll(getApplicationContext());
                     GaugeNotice.show(SdjtuExamActivity.this, count > 0 ? "考试安排已更新：" + count + " 场" : "考试安排同步完毕：本学期暂无考试");
@@ -469,7 +483,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
             h.locationTv.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
 
             if (!entry.invigilator.isEmpty()) {
-                h.invigilatorTv.setText("监考老师 " + entry.invigilator);
+                h.invigilatorTv.setText(h.invigilatorTv.getContext().getString(R.string.text_sdjtu_exam_activity_h_invigilator_tv, entry.invigilator));
                 h.invigilatorTv.setTextColor(muted ? G.MUTE : G.SUB);
                 h.invigilatorTv.setVisibility(View.VISIBLE);
             } else {
