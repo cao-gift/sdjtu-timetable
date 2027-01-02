@@ -132,11 +132,17 @@ final class SdjtuStudyRoomsRenderer {
         String periodLbl = cond == null ? "" : labelOfOption(cond, "periods", cond.optString("period"), cond.optString("periodLabel"));
         String roomFilter = cond == null ? "" : cond.optString("room").trim();
 
+        boolean isTodayQuery = weekInt == defaultWeek && dayNum == WeekMath.todayDayOfWeek();
         TextView cap = text(11, G.MUTE);
         cap.setTypeface(Typeface.MONOSPACE);
-        cap.setText(syncedAt > 0
-                ? "QUERY · 实时查询 " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(syncedAt)) + "（不缓存）"
-                : "QUERY · 实时查询（不缓存）");
+        if (syncedAt > 0) {
+            String hm = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(syncedAt));
+            cap.setText(isTodayQuery
+                    ? "QUERY · 本日缓存 " + hm + "（次日自动清除）"
+                    : "QUERY · 实时查询 " + hm + "（仅缓存本日）");
+        } else {
+            cap.setText("QUERY · 默认缓存本日教室（次日自动清除）");
+        }
         heroCard.addView(cap);
 
         TextView place = text(16, G.INK);
@@ -240,7 +246,11 @@ final class SdjtuStudyRoomsRenderer {
             bg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
         }
         tv.setBackground(bg);
-        tv.setOnClickListener(onClick);
+        GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
+        tv.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            onClick.onClick(v);
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMarginEnd(dp(8));
         periodBarBox.addView(tv, lp);
@@ -290,8 +300,6 @@ final class SdjtuStudyRoomsRenderer {
         int totalRecords = records == null ? 0 : records.length();
         int totalFree = 0;
         int nowFreeCount = 0;
-        int untilEndCount = 0;
-        String untilEndTime = "";
         boolean fromNowActive = false;
         LinkedHashSet<String> distinctBuildings = new LinkedHashSet<>();
         int hiddenByFilterMatchCount = 0;
@@ -328,10 +336,6 @@ final class SdjtuStudyRoomsRenderer {
                     fromNowActive = true;
                     if (rec.streakSections > 0) {
                         nowFreeCount++;
-                        if (rec.untilDayEnd) {
-                            untilEndCount++;
-                            if (untilEndTime.isEmpty()) untilEndTime = rec.untilTime;
-                        }
                     }
                 }
                 if (freeOnly && !"free".equals(state)) {
@@ -378,7 +382,6 @@ final class SdjtuStudyRoomsRenderer {
             items.add(SdjtuStudyActivity.Item.room(e, showBuildingOnCard));
         }
 
-        String legend = "\n浅绿 空闲 · 浅灰 占用 · — 未知 · 竖线 当前节次";
         String countText;
         if (data == null) {
             countText = "";
@@ -399,20 +402,15 @@ final class SdjtuStudyRoomsRenderer {
             }
         } else if (rangeActive) {
             countText = "第 " + targetStartSec + "–" + targetEndSec + " 节全段连空 "
-                    + matched.size() + "/" + totalRecords + " 间" + legend;
+                    + matched.size() + "/" + totalRecords + " 间";
         } else if (fromNowActive && selectedPeriodFilter.isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            sb.append("显示 ").append(matched.size()).append(" 间 · 此刻起空闲 ")
-                    .append(nowFreeCount).append("/").append(totalRecords).append(" 间");
-            if (untilEndCount > 0 && !untilEndTime.isEmpty()) {
-                sb.append("（").append(untilEndCount).append(" 间可连坐至 ").append(untilEndTime).append("）");
-            }
-            countText = sb.append(legend).toString();
+            countText = "显示 " + matched.size() + " 间 · 此刻起空闲 "
+                    + nowFreeCount + "/" + totalRecords + " 间";
         } else {
             String scopeLbl = selectedPeriodFilter.isEmpty()
                     ? "当天有空闲" : SdjtuStudyFormat.shortPeriodLabel(selectedPeriodFilter) + "空闲";
             countText = "显示 " + matched.size() + " 间 · " + scopeLbl + " "
-                    + totalFree + "/" + totalRecords + " 间" + legend;
+                    + totalFree + "/" + totalRecords + " 间";
         }
         return new RowsResult(items, countText);
     }
@@ -600,7 +598,7 @@ final class SdjtuStudyRoomsRenderer {
             h.stateTvs[i].setTypeface(isFree ? Typeface.DEFAULT_BOLD : Typeface.MONOSPACE);
             h.stateTvs[i].setText(isFree ? "空" : (isUnknown ? "—" : "占"));
 
-            h.cursors[i].setVisibility(isCurrentSlot ? View.VISIBLE : View.GONE);
+            h.cursors[i].setVisibility(View.GONE);
             h.cellWraps[i].setContentDescription(slot.shortLabel
                     + (isFree ? " 空闲" : isUnknown ? " 未知" : " 占用")
                     + (isCurrentSlot ? "，当前节次" : ""));

@@ -101,7 +101,7 @@ public final class ArchiveQuarantine {
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(newBytes);
                 fos.flush();
-                try { fos.getFD().sync(); } catch (IOException ignored) {}
+                fos.getFD().sync();
             }
         } catch (Throwable e) {
             fileOps.delete(tmp);
@@ -109,8 +109,7 @@ public final class ArchiveQuarantine {
         }
 
         // 仅有备份可读时，必须先恢复并重新读取，不能用基于空数据的修改覆盖最后的有效副本。
-        if (bak.isFile() && verifier != null && (!target.isFile() || !safeTest(verifier, target))
-                && safeTest(verifier, bak)) {
+        if (bak.isFile() && (!target.isFile() || (verifier != null && !safeTest(verifier, target)))) {
             fileOps.delete(tmp);
             return false;
         }
@@ -152,14 +151,24 @@ public final class ArchiveQuarantine {
         File bak = new File(dir, target.getName() + ".bak");
         if (!bak.isFile()) return false;
 
-        boolean targetOk = target.isFile() && (verifier == null || safeTest(verifier, target));
-        if (targetOk) return false;
-
-        boolean bakOk = (verifier == null || safeTest(verifier, bak));
-        if (!bakOk) return false;
-
-        if (target.exists() && !fileOps.delete(target)) {
+        try {
+            if (target.isFile() && (verifier == null || verifier.test(target))) return false;
+            if (verifier != null && !verifier.test(bak)) return false;
+        } catch (RuntimeException | OutOfMemoryError unavailable) {
+            // 无法执行校验不等于文件损坏。保留两份原件，待下次读取。
             return false;
+        }
+
+        // 检验失败也可能来自暂时的读取错误，切勿在确认可替换前删除主文件。
+        if (target.exists() && fileOps == DEFAULT_OPS) {
+            try {
+                java.nio.file.Files.move(bak.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            } catch (IOException | UnsupportedOperationException e) {
+                return false;
+            }
         }
         return fileOps.rename(bak, target);
     }

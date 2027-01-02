@@ -50,9 +50,19 @@ public class DockBlurView extends View {
         int bh = Math.max(1, (h + extraTopPx) / SCALE);
         if (snapshot != null && snapshot.getWidth() == bw && snapshot.getHeight() == bh) return;
         // RenderThread 可能还在引用上一帧，交由系统回收旧位图。
-        snapshot = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-        snapshotCanvas = new Canvas(snapshot);
-        dirty = true;
+        snapshotCanvas = null;
+        snapshot = null;
+        // 极端窗口尺寸或内存紧张时只跳过模糊层，避免每帧反复尝试分配。
+        if ((long) bw * bh > 1024 * 1024) return;
+        try {
+            Bitmap next = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            snapshotCanvas = new Canvas(next);
+            snapshot = next;
+            dirty = true;
+        } catch (OutOfMemoryError unavailable) {
+            snapshotCanvas = null;
+            snapshot = null;
+        }
     }
 
     public DockBlurView(Context context) {
@@ -104,7 +114,7 @@ public class DockBlurView extends View {
                 snapshotCanvas.scale(1f / SCALE, 1f / SCALE);
                 snapshotCanvas.translate(-getLeft(), -srcTop);
                 source.draw(snapshotCanvas);
-            } catch (IllegalArgumentException | IllegalStateException unsupported) {
+            } catch (IllegalArgumentException | IllegalStateException | OutOfMemoryError unsupported) {
                 // 部分硬件位图不能画到软件画布，保留胶囊自己的底色。
                 snapshot.eraseColor(0);
             } finally {

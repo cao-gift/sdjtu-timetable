@@ -192,15 +192,19 @@ public final class NextClassNotice {
                     || isSystemRefresh(act) || Intent.ACTION_DATE_CHANGED.equals(act)
                     || exactPermChanged;
             if (!known) return;
-            if (exactPermChanged) {
-                ClassReminder.reschedule(c);
-                ExamReminder.reschedule(c);
-                TodoReminder.reschedule(c);
+            Context app = c.getApplicationContext();
+            if (!Prefs.isPrivacyAccepted(app)) return;
+            if (exactPermChanged || Intent.ACTION_DATE_CHANGED.equals(act)) {
+                ClassReminder.reschedule(app);
+                ExamReminder.reschedule(app);
+                TodoReminder.reschedule(app);
             }
-            // 顺带刷新桌面小组件（updateAll 里会先刷通知）：两边互为备份，开机 / 改时间 / 跨天 / 升级后小组件也跟着翻页
-            if (ClassWidget.placedCount(c) > 0) Prefs.markWidgetBgRefresh(c);
-            ClassWidget.updateAll(c);
-            if (ClassWidget.placedCount(c) > 0) WidgetRefreshWorker.schedule(c);
+            Wake.receive(this, app, () -> {
+                boolean placed = ClassWidget.placedCount(app) > 0;
+                if (placed) Prefs.markWidgetBgRefresh(app);
+                ClassWidget.updateAll(app);
+                if (placed) WidgetRefreshWorker.schedule(app);
+            });
         }
     }
 }

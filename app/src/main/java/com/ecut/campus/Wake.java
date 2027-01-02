@@ -15,6 +15,40 @@ final class Wake {
     private Wake() {
     }
 
+    // 同一队列串行更新三类闹钟，避免一个旧任务在新任务之后取消或覆盖新计划。
+    private static final java.util.concurrent.Executor QUEUE =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final java.util.Set<Class<?>> WAITING = new java.util.HashSet<>();
+
+    static void enqueue(Context c, Class<?> kind, Runnable task) {
+        synchronized (WAITING) {
+            if (!WAITING.add(kind)) return;
+        }
+        QUEUE.execute(() -> {
+            synchronized (WAITING) { WAITING.remove(kind); }
+            safely(c, task);
+        });
+    }
+
+    static void receive(android.content.BroadcastReceiver receiver, Context c, Runnable task) {
+        android.content.BroadcastReceiver.PendingResult pending = receiver.goAsync();
+        QUEUE.execute(() -> {
+            try {
+                safely(c, task);
+            } finally {
+                if (pending != null) pending.finish();
+            }
+        });
+    }
+
+    static void safely(Context c, Runnable task) {
+        try {
+            task.run();
+        } catch (RuntimeException | OutOfMemoryError failure) {
+            DiagLog.error(c, "alarm", "提醒或组件任务失败", failure);
+        }
+    }
+
     static boolean canScheduleExact(Context c) {
         if (c == null) return false;
         if (Build.VERSION.SDK_INT < 31) return true;
@@ -29,15 +63,14 @@ final class Wake {
     static void at(Context c, long when, PendingIntent pi) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
-            } else {
+        if (canScheduleExact(c)) {
+            try {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
+                return;
+            } catch (RuntimeException denied) {
+                // 权限可能在检查后撤销，继续尝试普通闹钟。
             }
-        } catch (SecurityException e) {
-            // 个别系统收回了精确闹钟权限：退回到不精确但休眠中也能响的
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi);
         }
+        safely(c, () -> am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, pi));
     }
 }

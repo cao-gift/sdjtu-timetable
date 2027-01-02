@@ -99,4 +99,14 @@ public class WidgetLayoutRemoteViewsTest {
         assertTrue(item.contains("<Chronometer\n                android:id=\"@+id/wi_cd_live\""));
         assertTrue(item.contains("<Chronometer\n                android:id=\"@+id/wi_cd_soon\""));
     }
+
+    @Test
+    public void v31WidgetOutlineSuppliesRoundedBackgroundMask() throws Exception {
+        String outline = read("src/main/res/values-v31/widget_outline.xml");
+        assertTrue(outline.contains("@drawable/w_outline_mask"));
+        assertTrue(outline.contains("android:clipToOutline"));
+        String mask = read("src/main/res/drawable-v31/w_outline_mask.xml");
+        assertTrue(mask.contains("@android:color/transparent"));
+        assertTrue(mask.contains("@android:dimen/system_app_widget_background_radius"));
+    }
 }

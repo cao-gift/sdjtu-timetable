@@ -42,8 +42,18 @@ public final class GradesStore {
         try {
             parseStored(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
             return true;
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             return false;
+        }
+    }
+
+    /** 后台更新需分清没有历史记录与既有记录不可读。 */
+    public static Grades loadForBackground(Context ctx) throws Exception {
+        synchronized (IO_LOCK) {
+            File file = new File(ctx.getFilesDir(), FILE_NAME);
+            ArchiveQuarantine.recoverInterruptedReplace(file, GradesStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
+            if (!file.exists() && !new File(ctx.getFilesDir(), BAK_NAME).exists()) return new Grades();
+            return parseStored(readAll(new FileInputStream(file)));
         }
     }
 

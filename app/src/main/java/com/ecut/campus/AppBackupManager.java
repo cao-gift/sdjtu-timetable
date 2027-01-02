@@ -46,13 +46,42 @@ final class AppBackupManager {
     static final int REQ_RESTORE = 2002;
     private static final String ARCHIVE_FILE = "timetable_semesters.json";
 
+    // 预览、导出、确认写入共用一个后台队列，避免同名导出及读到恢复中的半套数据。
+    private static final java.util.concurrent.Executor BACKUP_IO =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     private AppBackupManager() {}
+
+    // 只在主线程读写，覆盖预览等待确认的间隙，以及页面重建后的重复点击。
+    private static boolean busy;
+
+    static boolean checkIdle(Activity a) {
+        if (!busy) return true;
+        GaugeNotice.show(a, "备份或恢复正在进行，请稍后重试");
+        return false;
+    }
+
+    static void cleanupInterrupted(Context c) {
+        // 启动时排在同一队列的首次导出和预览之前。
+        BACKUP_IO.execute(() -> {
+            AppBackup.interruptedStageCleanup(c.getNoBackupFilesDir()).run();
+            File external = c.getExternalFilesDir(null);
+            for (File root : new File[]{c.getFilesDir(), external}) {
+                if (root == null) continue;
+                File[] partial = new File(root, "export").listFiles(f ->
+                        f.getName().matches("lvlv_backup_[0-9_]+[.]zip[.]tmp"));
+                if (partial != null) for (File file : partial) file.delete();
+            }
+        });
+    }
 
     static void exportBackup(Activity a) {
         if (a == null || a.isFinishing() || a.isDestroyed()) return;
+        if (!checkIdle(a)) return;
         android.app.Dialog progress = showBusyDialog(a, "BACKUP · 正在打包", "正在导出全量备份…");
+        busy = true;
         Context app = a.getApplicationContext();
-        Bg.run(() -> {
+        BACKUP_IO.execute(() -> {
             File outFile = null;
             String dialogTitle = null;
             String dialogMsg = null;
@@ -71,7 +100,7 @@ final class AppBackupManager {
                             JSONObject o = new JSONObject(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
                             AppBackup.validateArchiveObject(o);
                             return true;
-                        } catch (Throwable ignored) {
+                        } catch (Exception ignored) {
                             return false;
                         }
                     }, ArchiveQuarantine.DEFAULT_OPS);
@@ -87,7 +116,11 @@ final class AppBackupManager {
                             archErrMsg[0] = "检测到本地课表归档损坏或无法读取，为避免生成缺少课表的残缺备份包，已停止导出。请先重新同步课表或从有效备份恢复。\n\n详情：" + e.getMessage();
                             return null;
                         }
-                    } else if (mirrorFile.exists()) {
+                    } else if (new File(filesDir, ARCHIVE_FILE + ".bak").exists()) {
+                        archErrTitle[0] = "无法导出全量备份";
+                        archErrMsg[0] = "课表归档的备用文件未能恢复，已停止导出并保留原文件。";
+                        return null;
+                    } else if (mirrorFile.exists() || new File(filesDir, "timetable.json.bak").exists()) {
                         try {
                             com.ecut.campus.data.TimetableStore.load(app);
                             if (archFile.exists()) {
@@ -122,7 +155,7 @@ final class AppBackupManager {
                         JSONObject fun = exportFun(app);
                         JSONObject widgetPrefs = WidgetPrefs.exportGlobalJson(app);
 
-                        Map<String, byte[]> photos = readPhotos(app, todos);
+                        Map<String, File> photos = readPhotos(app, todos);
 
                         long nowMs = System.currentTimeMillis();
                         String now = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(nowMs));
@@ -137,32 +170,30 @@ final class AppBackupManager {
                         File tmpOut = new File(out.getParentFile(), finalName + ".tmp");
                         try {
                             try (FileOutputStream fos = new FileOutputStream(tmpOut)) {
-                                AppBackup.writeZipBundle(fos, bundle, photos);
+                                AppBackup.writeZipFiles(fos, bundle, photos);
                                 fos.flush();
                             }
-                            photos.clear();
-                            AppBackup.Bundle verify;
-                            try (InputStream in = new FileInputStream(tmpOut)) {
-                                verify = AppBackup.readStream(in);
-                            }
-                            AppBackup.validateBundleBeforeRestore(verify);
-                            int[] expectedSc = AppBackup.countSemestersAndCourses(archive);
-                            int[] actualSc = AppBackup.countSemestersAndCourses(verify.json.optJSONObject("timetableArchive"));
-                            if (expectedSc[0] != actualSc[0] || expectedSc[1] != actualSc[1]) {
-                                throw new IllegalStateException("导出回读校验不一致（预期 " + expectedSc[1] + " 门课，实际 " + actualSc[1] + " 门）");
+                            try (InputStream in = new FileInputStream(tmpOut);
+                                 AppBackup.Bundle verify = AppBackup.readStaged(in, app.getNoBackupFilesDir())) {
+                                AppBackup.validateBundleBeforeRestore(verify);
+                                int[] expectedSc = AppBackup.countSemestersAndCourses(archive);
+                                int[] actualSc = AppBackup.countSemestersAndCourses(verify.json.optJSONObject("timetableArchive"));
+                                if (expectedSc[0] != actualSc[0] || expectedSc[1] != actualSc[1]) {
+                                    throw new IllegalStateException("导出回读校验不一致（预期 " + expectedSc[1] + " 门课，实际 " + actualSc[1] + " 门）");
+                                }
                             }
                             if (!tmpOut.renameTo(out)) {
                                 throw new IllegalStateException("无法写入目标备份文件");
                             }
                             outFile = out;
-                        } catch (Exception e) {
+                        } catch (Exception | OutOfMemoryError e) {
                             //noinspection ResultOfMethodCallIgnored
                             tmpOut.delete();
                             throw e;
                         }
                     }
                 }
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError e) {
                 DiagLog.error(app, "backup", "导出全量备份失败", e);
                 toastErr = "备份失败：" + e.getMessage();
             }
@@ -170,6 +201,7 @@ final class AppBackupManager {
             File readyFile = outFile;
             String fTitle = dialogTitle, fMsg = dialogMsg, fErr = toastErr;
             Bg.main(() -> {
+                busy = false;
                 dismissQuietly(progress);
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (fTitle != null) {
@@ -184,19 +216,19 @@ final class AppBackupManager {
         });
     }
 
-    static Map<String, byte[]> readPhotos(Context app, JSONObject todos) throws Exception {
-        Map<String, byte[]> photos = new LinkedHashMap<>();
+    static Map<String, File> readPhotos(Context app, JSONObject todos) throws Exception {
+        Map<String, File> photos = new LinkedHashMap<>();
         Set<String> refNames = AppBackup.referencedPhotoNames(todos);
         int remaining = AppBackup.MAX_TOTAL_PHOTO_BYTES;
         for (String fn : refNames) {
             File pf = TodoPhotoStore.fileOf(app, fn);
             if (pf == null || !pf.isFile() || pf.length() == 0)
                 throw new java.io.IOException("作业附图缺失，已停止备份：" + fn);
-            try (InputStream in = new FileInputStream(pf)) {
-                byte[] photo = AppBackup.readLimited(in, Math.min(remaining, AppBackup.MAX_PHOTO_BYTES));
-                remaining -= photo.length;
-                photos.put(fn, photo);
-            }
+            long size = pf.length();
+            if (size > AppBackup.MAX_PHOTO_BYTES) throw new java.io.IOException("单张作业附图超过 12 MB");
+            if (size > remaining) throw new java.io.IOException("作业附图合计超过 80 MB");
+            remaining -= (int) size;
+            photos.put(fn, pf);
         }
         return photos;
     }
@@ -230,29 +262,35 @@ final class AppBackupManager {
 
     static void handleRestoreUri(Activity a, Uri uri, Runnable onRestored) {
         if (uri == null || a == null || a.isFinishing() || a.isDestroyed()) return;
+        if (!checkIdle(a)) return;
         android.app.Dialog readingDlg = showBusyDialog(a, "RESTORE · 读取校验", "正在校验备份文件…");
+        busy = true;
         Context app = a.getApplicationContext();
-        Bg.run(() -> {
+        BACKUP_IO.execute(() -> {
             AppBackup.Bundle parsed = null;
             AppBackup.LocalSnapshot localSnap = null;
             List<AppBackup.CompareRow> compareRows = null;
-            Exception err = null;
+            Throwable err = null;
             try {
                 try (InputStream input = app.getContentResolver().openInputStream(uri)) {
-                    parsed = AppBackup.readStream(input);
+                    parsed = AppBackup.readStaged(input, app.getNoBackupFilesDir());
                 }
                 AppBackup.validateBundleBeforeRestore(parsed);
                 localSnap = captureLocalSnapshot(app);
                 compareRows = AppBackup.buildComparison(localSnap, parsed);
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError | StackOverflowError e) {
                 DiagLog.error(app, "backup", "恢复备份解析失败", e);
                 err = e;
             }
             AppBackup.Bundle finalBundle = parsed;
             List<AppBackup.CompareRow> finalRows = compareRows;
-            Exception finalErr = err;
+            Throwable finalErr = err;
             Bg.main(() -> {
                 dismissQuietly(readingDlg);
+                if (finalBundle == null || finalErr != null || a.isFinishing() || a.isDestroyed()) {
+                    busy = false;
+                    if (finalBundle != null) BACKUP_IO.execute(finalBundle::close);
+                }
                 if (a.isFinishing() || a.isDestroyed()) return;
                 if (finalErr != null || finalBundle == null) {
                     DiagLog.failDialog(a, "备份文件无法恢复", "原因：" + (finalErr == null ? "未知错误" : finalErr.getMessage()));
@@ -264,17 +302,23 @@ final class AppBackupManager {
                 String meta = "来自 v" + ver + (at.isEmpty() ? "" : " · " + at)
                         + (finalBundle.zipArchive ? " · 完整备份包" : " · 旧版 JSON");
 
-                GaugeDialog.centerCustom(a,
+                java.util.concurrent.atomic.AtomicBoolean handled = new java.util.concurrent.atomic.AtomicBoolean();
+                android.app.Dialog confirmation = GaugeDialog.centerCustom(a,
                         "RESTORE · 恢复确认",
                         "确认覆盖本机数据",
                         meta,
                         table,
                         "一键恢复",
                         () -> {
+                            if (!handled.compareAndSet(false, true)) return;
                             android.app.Dialog writingDlg = showBusyDialog(a, "RESTORE · 正在恢复", "正在写入并核验数据…");
-                            Bg.run(() -> {
-                                RestoreOutcome outcome = applyRestoreDetailed(app, finalBundle);
+                            BACKUP_IO.execute(() -> {
+                                RestoreOutcome outcome;
+                                try (finalBundle) {
+                                    outcome = applyRestoreDetailed(app, finalBundle);
+                                }
                                 Bg.main(() -> {
+                                    busy = false;
                                     dismissQuietly(writingDlg);
                                     if (a.isFinishing() || a.isDestroyed()) return;
                                     if (outcome.status == RestoreStatus.SUCCESS) {
@@ -293,6 +337,11 @@ final class AppBackupManager {
                         "取消",
                         null,
                         true);
+                confirmation.setOnDismissListener(d -> {
+                    if (!handled.compareAndSet(false, true)) return;
+                    busy = false;
+                    BACKUP_IO.execute(finalBundle::close);
+                });
             });
         });
     }
@@ -409,129 +458,6 @@ final class AppBackupManager {
         }
     }
 
-    /** 恢复前的完整快照恢复点：保存关键数据文件与 SharedPreferences，任一步失败时统一回滚并核验。 */
-    private static final class RecoveryPoint {
-        private final File filesDir;
-        private final Map<String, byte[]> fileSnapshots = new LinkedHashMap<>();
-        private final Map<String, Boolean> fileExisted = new LinkedHashMap<>();
-        private final Map<String, File> photoSnapshots = new LinkedHashMap<>();
-        private final Map<String, Map<String, ?>> prefSnapshots = new LinkedHashMap<>();
-        private static final String[] TRACKED_FILES = {
-                ARCHIVE_FILE, "timetable.json", "schedule_settings.json", "course_todos.json"
-        };
-        private static final String[] TRACKED_PREFS = {"ecut_campus", "friends", "fun", "widget_style_prefs"};
-
-        private RecoveryPoint(Context c, Set<String> incoming) throws Exception {
-            this.filesDir = c.getApplicationContext().getFilesDir();
-            for (String name : TRACKED_FILES) {
-                File f = new File(filesDir, name);
-                boolean exists = f.isFile();
-                fileExisted.put(name, exists);
-                if (exists) {
-                    fileSnapshots.put(name, ArchiveQuarantine.readAllBytes(f));
-                }
-            }
-            for (String spName : TRACKED_PREFS) {
-                SharedPreferences sp = c.getApplicationContext().getSharedPreferences(spName, Context.MODE_PRIVATE);
-                prefSnapshots.put(spName, new LinkedHashMap<>(sp.getAll()));
-            }
-            // 仅保存可能被覆盖的文件。恢复点放在私有目录，避免同时持有两套照片。
-            try {
-                for (String name : incoming) {
-                    File photo = TodoPhotoStore.fileOf(c, name);
-                    if (photo == null) throw new java.io.IOException("无效的附图文件名");
-                    File copy = photo.exists() ? File.createTempFile("todo_restore_", ".tmp", c.getNoBackupFilesDir()) : null;
-                    photoSnapshots.put(name, copy);
-                    if (copy != null) java.nio.file.Files.copy(photo.toPath(), copy.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
-            } catch (Exception error) {
-                discard();
-                throw error;
-            }
-        }
-
-        void discard() {
-            for (File copy : photoSnapshots.values()) {
-                if (copy != null && copy.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    copy.delete();
-                }
-            }
-        }
-
-        /** 回滚全部已修改文件与偏好，并返回回滚后核验是否全部完整恢复。 */
-        boolean rollback(Context c) {
-            boolean ok = true;
-            for (String name : TRACKED_FILES) {
-                File f = new File(filesDir, name);
-                boolean existed = Boolean.TRUE.equals(fileExisted.get(name));
-                if (existed) {
-                    byte[] orig = fileSnapshots.get(name);
-                    if (orig == null || !ArchiveQuarantine.replaceFileSafely(f, orig,
-                            file -> file.isFile() && file.length() == orig.length,
-                            ArchiveQuarantine.DEFAULT_OPS)) {
-                        ok = false;
-                    }
-                } else if (f.exists() && !f.delete()) {
-                    ok = false;
-                }
-            }
-            for (Map.Entry<String, File> pe : photoSnapshots.entrySet()) {
-                File dest = TodoPhotoStore.fileOf(c, pe.getKey());
-                File copy = pe.getValue();
-                try {
-                    if (dest == null) ok = false;
-                    else if (copy == null) {
-                        if (dest.exists() && !dest.delete()) ok = false;
-                    } else {
-                        java.nio.file.Files.move(copy.toPath(), dest.toPath(),
-                                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    }
-                } catch (Exception failed) {
-                    ok = false;
-                }
-            }
-            for (Map.Entry<String, Map<String, ?>> se : prefSnapshots.entrySet()) {
-                SharedPreferences sp = c.getApplicationContext().getSharedPreferences(se.getKey(), Context.MODE_PRIVATE);
-                SharedPreferences.Editor ed = sp.edit().clear();
-                for (Map.Entry<String, ?> kv : se.getValue().entrySet()) {
-                    Object v = kv.getValue();
-                    if (v instanceof Boolean) ed.putBoolean(kv.getKey(), (Boolean) v);
-                    else if (v instanceof Integer) ed.putInt(kv.getKey(), (Integer) v);
-                    else if (v instanceof Long) ed.putLong(kv.getKey(), (Long) v);
-                    else if (v instanceof Float) ed.putFloat(kv.getKey(), (Float) v);
-                    else if (v instanceof String) ed.putString(kv.getKey(), (String) v);
-                    else if (v instanceof Set) {
-                        @SuppressWarnings("unchecked")
-                        Set<String> ss = (Set<String>) v;
-                        ed.putStringSet(kv.getKey(), new java.util.LinkedHashSet<>(ss));
-                    }
-                }
-                if (!ed.commit()) ok = false;
-            }
-            // 核验课表归档与待办文件确已回到原字节
-            if (Boolean.TRUE.equals(fileExisted.get(ARCHIVE_FILE))) {
-                try {
-                    byte[] after = ArchiveQuarantine.readAllBytes(new File(filesDir, ARCHIVE_FILE));
-                    if (!java.util.Arrays.equals(after, fileSnapshots.get(ARCHIVE_FILE))) ok = false;
-                } catch (Throwable ignored) {
-                    ok = false;
-                }
-            }
-            if (Boolean.TRUE.equals(fileExisted.get("course_todos.json"))) {
-                try {
-                    byte[] after = ArchiveQuarantine.readAllBytes(new File(filesDir, "course_todos.json"));
-                    if (!java.util.Arrays.equals(after, fileSnapshots.get("course_todos.json"))) ok = false;
-                } catch (Throwable ignored) {
-                    ok = false;
-                }
-            }
-            return ok;
-        }
-    }
-
     private static boolean applyRestore(Context c, AppBackup.Bundle bundle) {
         return applyRestoreDetailed(c, bundle).status == RestoreStatus.SUCCESS;
     }
@@ -545,19 +471,21 @@ final class AppBackupManager {
                 CampusSyncClient.invalidateInFlightSyncs();
                 synchronized (CourseTodoStore.IO_LOCK) {
                     synchronized (ScheduleSettingsStore.IO_LOCK) {
-                        return restoreLocked(c, bundle);
+                        synchronized (FriendStore.class) {
+                            return restoreLocked(c, bundle);
+                        }
                     }
                 }
             });
             if (outcome.status == RestoreStatus.SUCCESS) {
                 try {
                     refreshAfterRestore(c, oldRainCampus, oldRainHint);
-                } catch (Exception e) {
+                } catch (Exception | OutOfMemoryError e) {
                     DiagLog.error(c, "backup", "数据已恢复，刷新提醒或组件失败", e);
                 }
             }
             return outcome;
-        } catch (Exception e) {
+        } catch (Exception | OutOfMemoryError e) {
             DiagLog.error(c, "backup", "备份校验失败", e);
             return new RestoreOutcome(RestoreStatus.ROLLED_BACK, e.getMessage());
         }
@@ -583,9 +511,9 @@ final class AppBackupManager {
     }
 
     private static RestoreOutcome restoreLocked(Context c, AppBackup.Bundle bundle) {
-        RecoveryPoint rp;
+        BackupRecovery rp;
         try {
-            rp = new RecoveryPoint(c, bundle.todoPhotos.keySet());
+            rp = new BackupRecovery(c, bundle.photoNames());
         } catch (Throwable t) {
             DiagLog.error(c, "backup", "恢复前校验或建立恢复点失败", t);
             return new RestoreOutcome(RestoreStatus.ROLLED_BACK, t.getMessage());
@@ -638,7 +566,7 @@ final class AppBackupManager {
                             });
                         }
                     }
-                    if (!restoreTodoPhotos(c, bundle.todoPhotos)) {
+                    if (!restoreTodoPhotos(c, bundle, rp)) {
                         failStep = "作业附图写入失败";
                     } else if (!CourseTodoStore.save(c, book)) {
                         failStep = "作业待办写入失败";
@@ -681,13 +609,7 @@ final class AppBackupManager {
                         failStep);
             }
 
-            // 提交全部通过后，清理不再被恢复后待办引用的旧附图与陈旧临时运行态
-            JSONObject restoredTodos = backup.optJSONObject("todos");
-            if (restoredTodos != null) {
-                pruneOrphanedTodoPhotos(c, AppBackup.referencedPhotoNames(restoredTodos));
-            }
-            rp.discard();
-            return new RestoreOutcome(RestoreStatus.SUCCESS, "");
+            rp.commit();
         } catch (Throwable t) {
             DiagLog.error(c, "backup", "应用全量备份异常，开始全量回滚", t);
             boolean rolled = rp.rollback(c);
@@ -695,36 +617,30 @@ final class AppBackupManager {
                     rolled ? RestoreStatus.ROLLED_BACK : RestoreStatus.ROLLBACK_FAILED,
                     t.getMessage() == null ? "未知错误" : t.getMessage());
         }
+        // 提交点之后的清理失败不能撤销成功的恢复。
+        try {
+            JSONObject todos = bundle.json.optJSONObject("todos");
+            if (todos != null) rp.pruneReplacedPhotos(c, AppBackup.referencedPhotoNames(todos));
+        } catch (Exception | OutOfMemoryError e) {
+            DiagLog.error(c, "backup", "已保留未清理的旧附图", e);
+        } finally {
+            rp.discard();
+        }
+        return new RestoreOutcome(RestoreStatus.SUCCESS, "");
     }
 
-    private static boolean restoreTodoPhotos(Context c, Map<String, byte[]> photos) {
-        if (photos == null || photos.isEmpty()) return true;
-        for (Map.Entry<String, byte[]> e : photos.entrySet()) {
-            String name = e.getKey();
-            byte[] data = e.getValue();
-            if (!AppBackup.isSafePhotoFilename(name) || data == null || data.length == 0) continue;
+    private static boolean restoreTodoPhotos(Context c, AppBackup.Bundle bundle, BackupRecovery rp) {
+        for (String name : bundle.photoNames()) {
             File dst = TodoPhotoStore.fileOf(c, name);
-            if (dst == null) return false;
-            boolean ok = ArchiveQuarantine.replaceFileSafely(dst, data,
-                    f -> f.isFile() && f.length() == data.length,
-                    ArchiveQuarantine.DEFAULT_OPS);
-            if (!ok) return false;
+            if (dst == null || !AppBackup.isSafePhotoFilename(name)) return false;
+            try {
+                bundle.installPhoto(name, dst, rp.directory);
+            } catch (java.io.IOException failure) {
+                DiagLog.error(c, "backup", "作业附图写入失败", failure);
+                return false;
+            }
         }
         return true;
-    }
-
-    private static void pruneOrphanedTodoPhotos(Context c, Set<String> keep) {
-        try {
-            File dir = TodoPhotoStore.dir(c);
-            File[] fs = dir.listFiles(File::isFile);
-            if (fs == null) return;
-            for (File f : fs) {
-                if (!keep.contains(f.getName())) {
-                    //noinspection ResultOfMethodCallIgnored
-                    f.delete();
-                }
-            }
-        } catch (Throwable ignored) {}
     }
 
     private static JSONObject exportPrefs(Context c) throws Exception {

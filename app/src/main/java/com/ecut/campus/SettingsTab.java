@@ -83,13 +83,20 @@ final class SettingsTab {
                     a.startActivity(new Intent(a, GradesActivity.class)));
         }
         View autoLoginNowBtn = settingsFragment.findViewById(R.id.btn_settings_auto_login);
-        if (autoLoginNowBtn != null) autoLoginNowBtn.setOnClickListener(v -> a.autoLogin());
+        if (autoLoginNowBtn != null) {
+            autoLoginNowBtn.setOnClickListener(v -> a.autoLogin());
+            GaugeMotion.attachPress(autoLoginNowBtn, GaugeMotion.PRESS_BUTTON);
+        }
 
         View openPortalBtn = settingsFragment.findViewById(R.id.btn_settings_open_portal);
-        if (openPortalBtn != null) openPortalBtn.setOnClickListener(v -> a.openPortal());
+        if (openPortalBtn != null) {
+            openPortalBtn.setOnClickListener(v -> a.openPortal());
+            GaugeMotion.attachPress(openPortalBtn, GaugeMotion.PRESS_BUTTON);
+        }
 
-        settingsFragment.findViewById(R.id.btn_sdjtu_auto_login)
-                .setOnClickListener(v -> SdjtuCredentialsDialog.show(a, this::refresh));
+        View credBtn = settingsFragment.findViewById(R.id.btn_sdjtu_auto_login);
+        credBtn.setOnClickListener(v -> SdjtuCredentialsDialog.show(a, this::refresh));
+        GaugeMotion.attachPress(credBtn, GaugeMotion.PRESS_BUTTON);
     }
 
     private void bindTimetablePage() {
@@ -182,10 +189,23 @@ final class SettingsTab {
         View advBody = settingsFragment.findViewById(R.id.box_advanced_body);
         TextView advChev = settingsFragment.findViewById(R.id.tv_advanced_chevron);
         if (advToggle != null && advBody != null) {
+            if (advChev != null) {
+                advChev.setText("▸");
+                advChev.setRotation(advBody.getVisibility() == View.VISIBLE ? 90f : 0f);
+            }
             advToggle.setOnClickListener(v -> {
                 boolean open = advBody.getVisibility() != View.VISIBLE;
-                advBody.setVisibility(open ? View.VISIBLE : View.GONE);
-                if (advChev != null) advChev.setText(open ? "▾" : "▸");
+                GaugeMotion.expandCollapse(advBody, open, a::refreshDockBlur);
+                if (advChev != null) {
+                    if (GaugeMotion.enabled()) {
+                        advChev.animate().rotation(open ? 90f : 0f)
+                                .setDuration(GaugeMotion.DUR_STANDARD)
+                                .setInterpolator(GaugeMotion.EASE_OUT)
+                                .start();
+                    } else {
+                        advChev.setRotation(open ? 90f : 0f);
+                    }
+                }
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 a.refreshDockBlur();
             });
@@ -197,6 +217,11 @@ final class SettingsTab {
                     "DANGER · 清空数据", "清空本地数据",
                     "将清空课表（含损坏隔离副本）、成绩、空教室、培养方案、考试安排、作业待办、上课时间、通知栏旧提醒与门户登录会话，并删除本机保存的自动登录账号密码。清空后无法恢复。",
                     "清空", true, () -> {
+                        if (!AppBackupManager.checkIdle(a)) return;
+                        if (!BackupRecovery.cancelForClear(a)) {
+                            GaugeNotice.showLong(a, "无法清除待回滚的恢复点，已取消清空");
+                            return;
+                        }
                         CampusSyncClient.invalidateInFlightSyncs();
                         boolean credentialsCleared = SdjtuCredentials.clear(a);
                         Prefs.setPortalSession(a, false);
@@ -221,6 +246,7 @@ final class SettingsTab {
                         ShareFiles.clearExportDir(a);
                         deleteDirFiles(new java.io.File(a.getFilesDir(), "diag"));
                         Prefs.setLastSyncTime(a, "");
+                        Prefs.setInitialSyncDone(a, false);
                         Prefs.setTimetableSyncedAt(a, 0L);
                         Prefs.setGradesSyncedAt(a, 0L);
                         Prefs.setGradesDemo(a, false);
@@ -275,6 +301,7 @@ final class SettingsTab {
     }
 
     private int settingsPage = R.id.settings_page_root;
+    private int pageTransitionToken;
 
     void showPage(int pageId) {
         showPage(pageId, true);
@@ -293,25 +320,51 @@ final class SettingsTab {
                 refresh();
             }
         }
+        int prevPage = settingsPage;
+        int token = ++pageTransitionToken;
         int[] pages = {R.id.settings_page_root, R.id.settings_page_timetable, R.id.settings_page_general};
         boolean forward = pageId != R.id.settings_page_root;
+        float d = a.getResources().getDisplayMetrics().density;
+        boolean doAnim = animate && prevPage != pageId && GaugeMotion.enabled();
+
         for (int id : pages) {
             View p = settingsFragment.findViewById(id);
             if (p == null) continue;
             p.animate().cancel();
             if (id == pageId) {
                 p.setVisibility(View.VISIBLE);
-                if (animate) {
+                if (doAnim) {
                     p.setAlpha(0f);
-                    p.setTranslationX((forward ? 1 : -1) * 36 * a.getResources().getDisplayMetrics().density);
-                    p.animate().alpha(1f).translationX(0f).setDuration(220)
-                            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+                    p.setTranslationX((forward ? 1f : -1f) * 28f * d);
+                    p.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .setDuration(GaugeMotion.DUR_STANDARD)
+                            .setInterpolator(GaugeMotion.EASE_OUT)
+                            .withEndAction(a::refreshDockBlur)
+                            .start();
                 } else {
                     p.setAlpha(1f);
                     p.setTranslationX(0f);
                 }
+            } else if (doAnim && id == prevPage && p.getVisibility() == View.VISIBLE) {
+                p.animate()
+                        .alpha(0f)
+                        .translationX((forward ? -1f : 1f) * 14f * d)
+                        .setDuration(GaugeMotion.DUR_MICRO)
+                        .setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> {
+                            if (pageTransitionToken == token) {
+                                p.setVisibility(View.GONE);
+                                p.setAlpha(1f);
+                                p.setTranslationX(0f);
+                            }
+                        })
+                        .start();
             } else {
                 p.setVisibility(View.GONE);
+                p.setAlpha(1f);
+                p.setTranslationX(0f);
             }
         }
         settingsPage = pageId;
@@ -348,24 +401,23 @@ final class SettingsTab {
 
     private interface SegmentPick { void pick(View v, int index); }
 
-    /** 分段选择器：外框（纸墨发丝描边 / 玻璃浅底）+ 选中段墨色实底。主题、深色模式共用。 */
+    /** 分段选择器：外框（纸墨发丝描边 / 玻璃浅底）+ 弹性滑行墨块。主题、深色模式共用。 */
     private void renderSegment(int segId, String[] labels, int cur, SegmentPick onPick) {
         LinearLayout seg = settingsFragment.findViewById(segId);
         if (seg == null) return;
-        seg.removeAllViews();
-        float d = a.getResources().getDisplayMetrics().density;
-        seg.setBackground(Ui.segmentBox(a));
-        seg.setPadding(Math.round(3 * d), Math.round(3 * d), Math.round(3 * d), Math.round(3 * d));
-        for (int i = 0; i < labels.length; i++) {
-            final int index = i;
-            TextView tv = new TextView(a);
-            tv.setText(labels[i]);
-            tv.setGravity(android.view.Gravity.CENTER);
-            tv.setTextSize(12.5f);
-            Ui.segmentItem(tv, i == cur);
-            tv.setOnClickListener(v -> onPick.pick(v, index));
-            seg.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        com.ecut.campus.view.GaugeSegmentBar bar;
+        if (seg.getChildCount() == 1 && seg.getChildAt(0) instanceof com.ecut.campus.view.GaugeSegmentBar) {
+            bar = (com.ecut.campus.view.GaugeSegmentBar) seg.getChildAt(0);
+        } else {
+            seg.removeAllViews();
+            seg.setBackground(null);
+            seg.setPadding(0, 0, 0, 0);
+            bar = new com.ecut.campus.view.GaugeSegmentBar(a);
+            bar.setStyle(12.5f, false, true, 8);
+            seg.addView(bar, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        bar.setItems(labels, cur, onPick::pick);
     }
 
     boolean isInSubPage() {
@@ -913,14 +965,14 @@ final class SettingsTab {
     void onWidgetImagePicked(android.net.Uri uri) {
         GaugeNotice.show(a, "正在处理图片…");
         android.content.Context app = a.getApplicationContext();
+        long generation = WidgetBg.beginImport();
         Bg.io(() -> {
-            boolean ok = WidgetBg.importFrom(app, uri);
-            if (ok) {
+            boolean ok = WidgetBg.importFrom(app, uri, generation, () -> {
                 com.ecut.campus.data.WidgetStyle.Config gc = WidgetPrefs.loadGlobal(app);
                 gc.style = com.ecut.campus.data.WidgetStyle.STYLE_PHOTO;
                 WidgetPrefs.saveGlobal(app, gc);
-                ClassWidget.updateAll(app);
-            }
+            });
+            if (ok) ClassWidget.updateAll(app);
             return ok;
         }, ok -> {
             if (a.isFinishing() || a.isDestroyed()) return;

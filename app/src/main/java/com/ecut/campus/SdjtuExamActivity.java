@@ -2,9 +2,11 @@ package com.ecut.campus;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -19,13 +21,13 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.ecut.campus.data.ExamCountdown;
+import com.google.android.material.button.MaterialButton;
 
 import org.json.JSONObject;
 
-import java.text.DateFormat;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /** 山东交通学院考试安排：按时间轴排序，最近一场标朱砂（整屏朱砂 ≤ 2 处）。 */
 public final class SdjtuExamActivity extends AppCompatActivity {
@@ -33,7 +35,12 @@ public final class SdjtuExamActivity extends AppCompatActivity {
     private static final SdjtuAcademicPages.Feature EXAMS = SdjtuAcademicPages.Feature.EXAMS;
     private final Exams adapter = new Exams();
     private Button syncButton;
-    private TextView status, scope, exportBtn, remindBtn;
+    private MaterialButton exportBtn, remindBtn;
+    private TextView status, scope;
+    private LinearLayout summaryCard, nextExamRow;
+    private TextView statUpcoming, statTbd, statFinished, nextExamTag, nextExamText, timelineCaption;
+    private View nextExamDivider;
+    private ExamCountdown.Entry currentNextExam;
     private LinearLayout emptyBox;
     private TextView emptyTitle, emptySub, emptyAction;
     private SessionBanner banner;
@@ -50,9 +57,23 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         setContentView(R.layout.activity_sdjtu_study);
         EdgeToEdge.applyContent(this, false);
         ((TextView) findViewById(R.id.study_title)).setText("考试安排");
-        findViewById(R.id.study_back).setOnClickListener(v -> finish());
+        View backBtn = findViewById(R.id.study_back);
+        backBtn.setOnClickListener(v -> finish());
+        GaugeMotion.attachPress(backBtn, GaugeMotion.PRESS_ICON);
         syncButton = findViewById(R.id.study_sync);
         syncButton.setOnClickListener(v -> sync());
+        GaugeMotion.attachPress(syncButton, GaugeMotion.PRESS_BUTTON);
+        exportBtn = findViewById(R.id.study_export);
+        if (exportBtn != null) {
+            exportBtn.setOnClickListener(v -> showExportPicker());
+            GaugeMotion.attachPress(exportBtn, GaugeMotion.PRESS_BUTTON);
+        }
+        remindBtn = findViewById(R.id.study_remind);
+        if (remindBtn != null) {
+            remindBtn.setVisibility(View.VISIBLE);
+            remindBtn.setOnClickListener(v -> toggleExamRemind());
+            GaugeMotion.attachPress(remindBtn, GaugeMotion.PRESS_BUTTON);
+        }
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
@@ -67,18 +88,64 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         status.setPadding(0, dp(4), 0, 0);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
-        actLp.topMargin = dp(10);
-        exportBtn = Ui.button(this, "导出到日历", false, v -> exportExamsIcs());
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        actionRow.addView(exportBtn, btnLp);
-        remindBtn = Ui.button(this, "", false, v -> toggleExamRemind());
-        LinearLayout.LayoutParams btn2Lp = new LinearLayout.LayoutParams(0, -2, 1f);
-        btn2Lp.setMarginStart(dp(8));
-        actionRow.addView(remindBtn, btn2Lp);
-        header.addView(actionRow, actLp);
+        // 顶部统计汇总卡（待考场次 / 时间待定 / 已结束 + 下一场考试摘要）
+        summaryCard = makeCard(false);
+        summaryCard.setPadding(dp(14), dp(16), dp(14), dp(14));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.topMargin = dp(10);
+        LinearLayout metricsRow = new LinearLayout(this);
+        metricsRow.setOrientation(LinearLayout.HORIZONTAL);
+        metricsRow.setGravity(Gravity.CENTER_VERTICAL);
+        statUpcoming = addMetricColumn(metricsRow, "待考场次");
+        addVerticalDivider(metricsRow);
+        statTbd = addMetricColumn(metricsRow, "时间待定");
+        addVerticalDivider(metricsRow);
+        statFinished = addMetricColumn(metricsRow, "已结束");
+        summaryCard.addView(metricsRow, new LinearLayout.LayoutParams(-1, -2));
+
+        nextExamDivider = new View(this);
+        nextExamDivider.setBackgroundColor(G.LINE);
+        LinearLayout.LayoutParams ndLp = new LinearLayout.LayoutParams(-1, 1);
+        ndLp.topMargin = dp(14);
+        ndLp.bottomMargin = dp(12);
+        summaryCard.addView(nextExamDivider, ndLp);
+
+        nextExamRow = new LinearLayout(this);
+        nextExamRow.setOrientation(LinearLayout.HORIZONTAL);
+        nextExamRow.setGravity(Gravity.CENTER_VERTICAL);
+        nextExamRow.setBackgroundResource(Ui.selectable(this, false));
+        nextExamRow.setPadding(dp(2), dp(2), dp(2), dp(2));
+        nextExamRow.setOnClickListener(v -> {
+            if (currentNextExam != null) copyExamInfo(currentNextExam);
+        });
+        GaugeMotion.attachPress(nextExamRow, GaugeMotion.PRESS_CARD);
+        nextExamTag = new TextView(this);
+        nextExamTag.setText("下一场");
+        nextExamTag.setTextSize(11.5f);
+        nextExamTag.setTypeface(Typeface.DEFAULT_BOLD);
+        nextExamTag.setTextColor(G.alarm());
+        nextExamTag.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable nextTagBg = new GradientDrawable();
+        nextTagBg.setCornerRadius(dp(G.GLASS ? 12 : 4));
+        nextTagBg.setColor(G.alpha(G.alarm(), G.NIGHT ? 0x33 : 0x1A));
+        nextExamTag.setBackground(nextTagBg);
+        nextExamRow.addView(nextExamTag, new LinearLayout.LayoutParams(-2, -2));
+        nextExamText = new TextView(this);
+        nextExamText.setTextSize(13f);
+        nextExamText.setTextColor(G.INK);
+        nextExamText.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams ntLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        ntLp.setMarginStart(dp(8));
+        nextExamRow.addView(nextExamText, ntLp);
+        summaryCard.addView(nextExamRow, new LinearLayout.LayoutParams(-1, -2));
+        summaryCard.setVisibility(View.GONE);
+        header.addView(summaryCard, cardLp);
+
+        timelineCaption = Ui.text(this, header, "TIMELINE · 考试日程", 11.5f, G.MUTE);
+        timelineCaption.setTypeface(Typeface.MONOSPACE);
+        timelineCaption.setLetterSpacing(0.04f);
+        timelineCaption.setPadding(dp(2), dp(14), 0, dp(4));
+        timelineCaption.setVisibility(View.GONE);
 
         // 统一空状态块（首次进入 / 同步失败一致排版）
         emptyBox = new LinearLayout(this);
@@ -255,27 +322,61 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 : ExamCountdown.sortTimeline(ExamCountdown.parseAll(shown), now);
         boolean hasExams = !entries.isEmpty();
 
-        String summary = shown == null ? "" : shown.optString("term") + " 学期";
-        if (shown != null && shown == cached) {
-            summary += "  ·  " + com.ecut.campus.data.SyncTimeFormat.formatLabel(syncedAt, now);
+        String termStr = shown == null ? "" : shown.optString("term", "").trim();
+        StringBuilder scopeSb = new StringBuilder();
+        if (!termStr.isEmpty()) scopeSb.append(termStr);
+        if (hasExams) {
+            if (scopeSb.length() > 0) scopeSb.append("  ·  ");
+            scopeSb.append("共 ").append(entries.size()).append(" 场");
         }
-        scope.setText(summary);
-        scope.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
+        if (shown != null && shown == cached) {
+            String syncLbl = com.ecut.campus.data.SyncTimeFormat.formatLabel(syncedAt, now);
+            if (!syncLbl.isEmpty()) {
+                if (scopeSb.length() > 0) scopeSb.append("  ·  ");
+                scopeSb.append(syncLbl);
+            }
+        }
+        String scopeText = scopeSb.toString();
+        scope.setText(scopeText);
+        scope.setVisibility(scopeText.isEmpty() ? View.GONE : View.VISIBLE);
+
+        // 顶部统计卡片 + 下一场考试摘要
+        if (summaryCard != null) {
+            if (hasExams) {
+                ExamCountdown.Summary stats = ExamCountdown.summarize(entries, now);
+                statUpcoming.setText(String.valueOf(stats.upcomingCount));
+                statTbd.setText(String.valueOf(stats.tbdCount));
+                statFinished.setText(String.valueOf(stats.finishedCount));
+                currentNextExam = stats.nextExam;
+                boolean hasNext = stats.nextExam != null;
+                nextExamDivider.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+                nextExamRow.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+                if (hasNext) {
+                    nextExamText.setText(ExamCountdown.formatNextExamSummary(stats.nextExam));
+                }
+                summaryCard.setVisibility(View.VISIBLE);
+            } else {
+                currentNextExam = null;
+                summaryCard.setVisibility(View.GONE);
+            }
+        }
+        if (timelineCaption != null) timelineCaption.setVisibility(hasExams ? View.VISIBLE : View.GONE);
 
         // 有列表或加载中时，在头部展示状态行；空态时统一收进 emptyBox，不重复显示两份文案。
         String inlineNotice = (busy || hasExams) ? message : "";
         status.setText(inlineNotice);
         status.setVisibility(inlineNotice.isEmpty() ? View.GONE : View.VISIBLE);
 
-        if (exportBtn != null) exportBtn.setVisibility(hasExams ? View.VISIBLE : View.GONE);
-        if (remindBtn != null) {
-            remindBtn.setVisibility(hasExams ? View.VISIBLE : View.GONE);
-            remindBtn.setText(Prefs.examRemind(this) ? "考前提醒：开" : "考前提醒：关");
+        if (exportBtn != null) {
+            exportBtn.setVisibility(hasExams ? View.VISIBLE : View.GONE);
+            exportBtn.setEnabled(!busy);
         }
-        if (skeleton != null) skeleton.setVisibility(busy && !hasExams ? View.VISIBLE : View.GONE);
+        if (remindBtn != null) {
+            styleRemindButton(Prefs.examRemind(this));
+        }
+        if (skeleton != null) GaugeMotion.fadeVisibility(skeleton, busy && !hasExams);
         if (emptyBox != null) {
             boolean showEmpty = !busy && !hasExams;
-            emptyBox.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
             if (showEmpty) {
                 if (failed) {
                     emptyTitle.setText("考试安排同步失败");
@@ -292,6 +393,7 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 }
                 emptyAction.setEnabled(!awaitingLogin);
             }
+            GaugeMotion.fadeVisibility(emptyBox, showEmpty);
         }
         adapter.now = now;
         adapter.entries = entries;
@@ -299,13 +401,91 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         adapter.notifyDataSetChanged();
     }
 
+    private void styleRemindButton(boolean on) {
+        if (remindBtn == null) return;
+        remindBtn.setText("提醒");
+        remindBtn.setContentDescription(on ? "考前提醒已开启，点击关闭" : "考前提醒已关闭，点击开启");
+        if (on) {
+            remindBtn.setBackgroundTintList(ColorStateList.valueOf(G.INK));
+            remindBtn.setTextColor(G.ON_INK);
+            remindBtn.setIconTint(ColorStateList.valueOf(G.ON_INK));
+            remindBtn.setStrokeWidth(0);
+        } else {
+            remindBtn.setBackgroundTintList(ColorStateList.valueOf(G.GLASS ? G.CHIP : 0x00000000));
+            remindBtn.setTextColor(G.SUB);
+            remindBtn.setIconTint(ColorStateList.valueOf(G.SUB));
+            remindBtn.setStrokeWidth(Math.max(1, dp(1)));
+            remindBtn.setStrokeColor(ColorStateList.valueOf(G.CARD_STROKE));
+        }
+    }
+
     private void toggleExamRemind() {
         boolean next = !Prefs.examRemind(this);
         Prefs.setExamRemind(this, next);
         if (next) Notify.requestPermissionIfNeeded(this);
         ExamReminder.reschedule(this);
+        if (remindBtn != null) {
+            remindBtn.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            GaugeMotion.pop(remindBtn, 0.90f);
+        }
         render();
         GaugeNotice.show(this, next ? "已开启考前一天与考前一小时提醒" : "已关闭考试提醒");
+    }
+
+    private void showExportPicker() {
+        List<ExamCountdown.Entry> list = ExamCountdown.parseAll(shown);
+        if (list.isEmpty()) {
+            GaugeNotice.show(this, "暂无考试安排可导出");
+            return;
+        }
+        String[] items = {
+                "导出 Excel 表格（.xlsx）",
+                "导出到系统日历（.ics）"
+        };
+        GaugeDialog.pickList(this, "EXPORT · 考试安排", "导出考试安排", items, -1, which -> {
+            if (which == 0) exportExamsXlsx();
+            else exportExamsIcs();
+        });
+    }
+
+    private void exportExamsXlsx() {
+        List<ExamCountdown.Entry> list = ExamCountdown.parseAll(shown);
+        if (list.isEmpty()) {
+            GaugeNotice.show(this, "暂无考试安排可导出");
+            return;
+        }
+        String term = shown == null ? "" : shown.optString("term", "").trim();
+        long now = System.currentTimeMillis();
+        String exportedAt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                .format(new java.util.Date(now));
+        String dateStamp = new java.text.SimpleDateFormat("yyyyMMdd", Locale.US)
+                .format(new java.util.Date(now));
+        Context app = getApplicationContext();
+        Bg.io(() -> {
+            byte[] xlsx = com.ecut.campus.data.ExamExporter.toXlsx(list, term, now, exportedAt);
+            if (xlsx.length == 0) return null;
+            try {
+                String fileName = com.ecut.campus.data.ExamExporter.suggestedFileName(term, dateStamp);
+                java.io.File out = ShareFiles.exportFile(app, fileName);
+                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    fos.write(xlsx);
+                }
+                return out;
+            } catch (Exception e) {
+                return new java.io.File("");
+            }
+        }, out -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (out == null) {
+                GaugeNotice.show(this, "暂无考试安排可导出");
+            } else if (out.getPath().isEmpty()) {
+                GaugeNotice.showLong(this, "导出失败，请重试");
+            } else {
+                String subject = (term.isEmpty() ? "考试安排" : term + " 考试安排") + " · 驴驴课表";
+                ShareFiles.send(this, out, com.ecut.campus.data.ExamExporter.MIME_XLSX,
+                        subject, "导出考试安排（Excel）");
+            }
+        });
     }
 
     private void exportExamsIcs() {
@@ -337,59 +517,127 @@ public final class SdjtuExamActivity extends AppCompatActivity {
         });
     }
 
+    private LinearLayout makeCard(boolean highlight) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        applyCardChrome(card, highlight);
+        return card;
+    }
+
+    private void applyCardChrome(View card, boolean highlight) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(G.GLASS ? 18 : 8));
+        bg.setColor(G.CARD);
+        bg.setStroke(Math.max(1, dp(1)), highlight ? G.alpha(G.alarm(), G.NIGHT ? 0x80 : 0x55) : G.CARD_STROKE);
+        card.setBackground(bg);
+    }
+
+    private TextView addMetricColumn(LinearLayout parent, String label) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView num = new TextView(this);
+        num.setText("0");
+        num.setTextSize(24f);
+        num.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        num.setTextColor(G.INK);
+        num.setGravity(Gravity.CENTER);
+        col.addView(num);
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextSize(12f);
+        lbl.setTextColor(G.SUB);
+        lbl.setGravity(Gravity.CENTER);
+        lbl.setPadding(0, dp(3), 0, 0);
+        col.addView(lbl);
+        parent.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        return num;
+    }
+
+    private void addVerticalDivider(LinearLayout parent) {
+        View div = new View(this);
+        div.setBackgroundColor(G.LINE);
+        parent.addView(div, new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(28)));
+    }
+
     /** 左侧发丝时间轴轨：首项无上轨、末项无下轨；仅最近一场实心朱砂点。 */
     private static final class TimelineRail extends View {
         boolean first, last, nearest, muted;
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dotStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         TimelineRail(Context c) {
             super(c);
             line.setStyle(Paint.Style.STROKE);
             dotFill.setStyle(Paint.Style.FILL);
-            dotStroke.setStyle(Paint.Style.STROKE);
         }
 
         @Override protected void onDraw(Canvas canvas) {
             float d = getResources().getDisplayMetrics().density;
             float cx = getWidth() / 2f;
             float cy = 22f * d;
-            float r = (nearest ? 4.5f : 3.5f) * d;
+            float r = (nearest ? 4.2f : 3.4f) * d;
             line.setColor(G.LINE);
             line.setStrokeWidth(Math.max(1f, d));
-            if (!first) canvas.drawLine(cx, 0, cx, Math.max(0, cy - r - 2 * d), line);
-            if (!last) canvas.drawLine(cx, cy + r + 2 * d, cx, getHeight(), line);
+            if (!first) canvas.drawLine(cx, 0, cx, Math.max(0, cy - r - 3 * d), line);
+            if (!last) canvas.drawLine(cx, cy + r + 3 * d, cx, getHeight(), line);
 
             if (nearest) {
+                dotFill.setColor(G.alpha(G.alarm(), G.NIGHT ? 0x38 : 0x26));
+                canvas.drawCircle(cx, cy, r + 3.2f * d, dotFill);
                 dotFill.setColor(G.alarm());
                 canvas.drawCircle(cx, cy, r, dotFill);
             } else if (muted) {
                 dotFill.setColor(G.MUTE);
-                canvas.drawCircle(cx, cy, r * 0.75f, dotFill);
+                canvas.drawCircle(cx, cy, r * 0.85f, dotFill);
             } else {
-                dotFill.setColor(G.PAPER);
-                dotStroke.setColor(G.INK);
-                dotStroke.setStrokeWidth(1.5f * d);
+                dotFill.setColor(G.INK);
                 canvas.drawCircle(cx, cy, r, dotFill);
-                canvas.drawCircle(cx, cy, r, dotStroke);
             }
         }
     }
 
     private static final class ExamRowHolder {
         final TimelineRail rail;
-        final TextView nameTv, cdTv, timeTv, locationTv, invigilatorTv;
+        final LinearLayout card;
+        final TextView nameTv, codeTv, cdTv, timeTv, locationTv, invigilatorTv;
+        final View locationRow, invigilatorRow;
 
-        ExamRowHolder(TimelineRail rail, TextView nameTv, TextView cdTv,
-                      TextView timeTv, TextView locationTv, TextView invigilatorTv) {
+        ExamRowHolder(TimelineRail rail, LinearLayout card, TextView nameTv, TextView codeTv, TextView cdTv,
+                      TextView timeTv, View locationRow, TextView locationTv,
+                      View invigilatorRow, TextView invigilatorTv) {
             this.rail = rail;
+            this.card = card;
             this.nameTv = nameTv;
+            this.codeTv = codeTv;
             this.cdTv = cdTv;
             this.timeTv = timeTv;
+            this.locationRow = locationRow;
             this.locationTv = locationTv;
+            this.invigilatorRow = invigilatorRow;
             this.invigilatorTv = invigilatorTv;
         }
+    }
+
+    private TextView addInfoRow(LinearLayout parent, String label, int topMarginDp, boolean mono) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(topMarginDp);
+        TextView key = new TextView(this);
+        key.setText(label);
+        key.setTextSize(12.5f);
+        key.setTextColor(G.MUTE);
+        line.addView(key, new LinearLayout.LayoutParams(dp(40), -2));
+        TextView val = new TextView(this);
+        val.setTextSize(13f);
+        val.setTextColor(G.INK);
+        if (mono) val.setTypeface(Typeface.MONOSPACE);
+        val.setLineSpacing(dp(1), 1.15f);
+        line.addView(val, new LinearLayout.LayoutParams(0, -2, 1f));
+        parent.addView(line, lp);
+        return val;
     }
 
     private final class Exams extends BaseAdapter {
@@ -408,14 +656,16 @@ public final class SdjtuExamActivity extends AppCompatActivity {
             if (row == null) {
                 row = new LinearLayout(SdjtuExamActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setBackgroundResource(Ui.selectable(SdjtuExamActivity.this, false));
+                row.setClipToPadding(false);
 
                 TimelineRail rail = new TimelineRail(SdjtuExamActivity.this);
                 row.addView(rail, new LinearLayout.LayoutParams(dp(22), ViewGroup.LayoutParams.MATCH_PARENT));
 
-                LinearLayout body = new LinearLayout(SdjtuExamActivity.this);
-                body.setOrientation(LinearLayout.VERTICAL);
-                body.setPadding(dp(8), dp(12), 0, 0);
+                LinearLayout card = makeCard(false);
+                card.setPadding(dp(14), dp(13), dp(14), dp(13));
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(0, -2, 1f);
+                cardLp.setMarginStart(dp(4));
+                cardLp.bottomMargin = dp(10);
 
                 LinearLayout top = new LinearLayout(SdjtuExamActivity.this);
                 top.setOrientation(LinearLayout.HORIZONTAL);
@@ -426,31 +676,28 @@ public final class SdjtuExamActivity extends AppCompatActivity {
                 nameTv.setTypeface(Typeface.DEFAULT_BOLD);
                 top.addView(nameTv, new LinearLayout.LayoutParams(0, -2, 1f));
                 TextView cdTv = new TextView(SdjtuExamActivity.this);
-                cdTv.setTextSize(12f);
+                cdTv.setTextSize(11.5f);
                 cdTv.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-                cdTv.setPadding(dp(8), 0, 0, 0);
-                top.addView(cdTv);
-                body.addView(top);
+                cdTv.setPadding(dp(10), dp(4), dp(10), dp(4));
+                LinearLayout.LayoutParams cdLp = new LinearLayout.LayoutParams(-2, -2);
+                cdLp.setMarginStart(dp(8));
+                top.addView(cdTv, cdLp);
+                card.addView(top);
 
-                TextView time = Ui.text(SdjtuExamActivity.this, body, "", 13.5f, G.INK);
-                time.setTypeface(Typeface.MONOSPACE);
-                time.setPadding(0, dp(4), 0, 0);
+                TextView codeTv = Ui.text(SdjtuExamActivity.this, card, "", 11.5f, G.MUTE);
+                codeTv.setTypeface(Typeface.MONOSPACE);
+                codeTv.setPadding(0, dp(2), 0, 0);
 
-                TextView location = Ui.text(SdjtuExamActivity.this, body, "", 13f, G.SUB);
-                location.setPadding(0, dp(2), 0, 0);
+                TextView time = addInfoRow(card, "时间", 8, true);
+                TextView location = addInfoRow(card, "考场", 5, false);
+                View locationRow = (View) location.getParent();
+                TextView invigilator = addInfoRow(card, "监考", 5, false);
+                View invigilatorRow = (View) invigilator.getParent();
 
-                TextView invigilator = Ui.text(SdjtuExamActivity.this, body, "", 12.5f, G.SUB);
-                invigilator.setPadding(0, dp(2), 0, 0);
-                invigilator.setLineSpacing(0f, 1.25f);
-
-                View line = new View(SdjtuExamActivity.this);
-                line.setBackgroundColor(G.LINE);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
-                lp.topMargin = dp(12);
-                body.addView(line, lp);
-
-                row.addView(body, new LinearLayout.LayoutParams(0, -2, 1f));
-                h = new ExamRowHolder(rail, nameTv, cdTv, time, location, invigilator);
+                row.addView(card, cardLp);
+                GaugeMotion.attachPress(card, GaugeMotion.PRESS_CARD);
+                h = new ExamRowHolder(rail, card, nameTv, codeTv, cdTv,
+                        time, locationRow, location, invigilatorRow, invigilator);
                 row.setTag(h);
             } else {
                 h = (ExamRowHolder) row.getTag();
@@ -466,31 +713,51 @@ public final class SdjtuExamActivity extends AppCompatActivity {
             h.rail.muted = muted;
             h.rail.invalidate();
 
+            applyCardChrome(h.card, nearest);
+
             h.nameTv.setText(entry.name);
             h.nameTv.setTextColor(muted ? G.MUTE : G.INK);
 
-            h.cdTv.setText(cd);
-            // 仅最近一场未考使用朱砂色（确保整屏朱砂 ≤ 2 处）
-            h.cdTv.setTextColor(muted ? G.MUTE : (nearest ? G.alarm() : G.INK));
+            if (!entry.code.isEmpty()) {
+                h.codeTv.setText(entry.code);
+                h.codeTv.setVisibility(View.VISIBLE);
+            } else {
+                h.codeTv.setText("");
+                h.codeTv.setVisibility(View.GONE);
+            }
 
-            h.timeTv.setText(entry.timeRaw.isEmpty() ? "考试时间待公布" : entry.timeRaw);
+            h.cdTv.setText(cd);
+            GradientDrawable pill = new GradientDrawable();
+            pill.setCornerRadius(dp(G.GLASS ? 999 : 4));
+            if (nearest) {
+                pill.setColor(G.alarm());
+                h.cdTv.setTextColor(G.ON_INK);
+            } else {
+                pill.setColor(G.CHIP);
+                h.cdTv.setTextColor(muted ? G.MUTE : G.SUB);
+            }
+            h.cdTv.setBackground(pill);
+
+            h.timeTv.setText(ExamCountdown.formatExamTime(entry));
             h.timeTv.setTextColor(muted ? G.MUTE : G.INK);
 
-            String detail = entry.room.isEmpty() ? "" : "考场 " + entry.room;
-            if (!entry.seat.isEmpty()) detail += (detail.isEmpty() ? "" : "  ·  ") + "座位号 " + entry.seat;
+            String detail = entry.room;
+            if (!entry.seat.isEmpty()) detail += (detail.isEmpty() ? "座位号 " : " · 座") + entry.seat;
             h.locationTv.setText(detail);
-            h.locationTv.setTextColor(muted ? G.MUTE : G.SUB);
-            h.locationTv.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
+            h.locationTv.setTextColor(muted ? G.MUTE : G.INK);
+            h.locationRow.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
 
             if (!entry.invigilator.isEmpty()) {
-                h.invigilatorTv.setText(h.invigilatorTv.getContext().getString(R.string.text_sdjtu_exam_activity_h_invigilator_tv, entry.invigilator));
+                h.invigilatorTv.setText(entry.invigilator);
                 h.invigilatorTv.setTextColor(muted ? G.MUTE : G.SUB);
-                h.invigilatorTv.setVisibility(View.VISIBLE);
+                h.invigilatorRow.setVisibility(View.VISIBLE);
             } else {
                 h.invigilatorTv.setText("");
-                h.invigilatorTv.setVisibility(View.GONE);
+                h.invigilatorRow.setVisibility(View.GONE);
             }
-            row.setOnClickListener(v -> copyExamInfo(entry));
+            View.OnClickListener copyClick = v -> copyExamInfo(entry);
+            h.card.setOnClickListener(copyClick);
+            row.setOnClickListener(copyClick);
             return row;
         }
     }

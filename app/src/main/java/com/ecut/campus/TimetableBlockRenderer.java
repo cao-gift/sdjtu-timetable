@@ -57,6 +57,14 @@ final class TimetableBlockRenderer {
     /** 绘制单个课块背景（含正在上课进度、雨效、倒计时、错层叠卡切边与非本周虚框），返回最终文字色。 */
     int drawBlockChrome(Canvas canvas, RectF rect, int colorIdx, boolean isActive, String tag,
                         int stackDepth, float progress, boolean endingSoon, int rainLv, int minutesUntil) {
+        return drawBlockChrome(canvas, rect, colorIdx, isActive, tag,
+                stackDepth, progress, endingSoon, rainLv, minutesUntil, false);
+    }
+
+    /** 绘制单个课块背景；{@code dimmed} 为 true 时以柔和灰底绘制已过去的课程卡片。 */
+    int drawBlockChrome(Canvas canvas, RectF rect, int colorIdx, boolean isActive, String tag,
+                        int stackDepth, float progress, boolean endingSoon, int rainLv, int minutesUntil,
+                        boolean dimmed) {
         int bgColor = TimetableView.PALETTE_BG[colorIdx];
         int fgColor = TimetableView.PALETTE_FG[colorIdx];
         float radius = G.GLASS ? dp(10f) : dp(3f);
@@ -76,7 +84,26 @@ final class TimetableBlockRenderer {
             painter.drawRainOuterGlow(canvas, rect, radius, rainLv, live);
         }
         if (isActive) {
-            if (live) {
+            if (dimmed && !live) {
+                blockPaint.setStyle(Paint.Style.FILL);
+                if (G.GLASS) {
+                    int stone = G.mix(G.PAPER, G.INK, G.NIGHT ? 0.12f : 0.10f);
+                    blockPaint.setColor(G.alpha(stone, G.NIGHT ? 0xC4 : 0xBA));
+                    canvas.drawRoundRect(rect, radius, radius, blockPaint);
+                    blockPaint.setStyle(Paint.Style.STROKE);
+                    blockPaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
+                    blockPaint.setColor(G.alpha(G.INK, G.NIGHT ? 0x1A : 0x16));
+                    canvas.drawRoundRect(rect, radius, radius, blockPaint);
+                    blockPaint.setStyle(Paint.Style.FILL);
+                } else {
+                    blockPaint.setColor(G.mix(G.PAPER, G.INK, G.NIGHT ? 0.10f : 0.07f));
+                    canvas.drawRoundRect(rect, radius, radius, blockPaint);
+                    accentPaint.setStyle(Paint.Style.FILL);
+                    accentPaint.setColor(G.mix(G.PAPER, G.INK, G.NIGHT ? 0.30f : 0.26f));
+                    canvas.drawRect(rect.left, rect.top, rect.left + dp(2f), rect.bottom, accentPaint);
+                }
+                textColor = dimmedTextColor();
+            } else if (live) {
                 int fill = bgColor;
                 if (G.GLASS) {
                     int glass = TimetableView.PALETTE_GLASS[colorIdx];
@@ -161,10 +188,24 @@ final class TimetableBlockRenderer {
         return textColor;
     }
 
-    /** 绘制考试卡片底框（实底混合纸色，绝不半透明透出底层文字）。 */
-    void drawExamChrome(Canvas canvas, RectF rect) {
+    static int dimmedTextColor() {
+        return G.mix(G.SUB, G.MUTE, G.NIGHT ? 0.42f : 0.32f);
+    }
+
+    /** 绘制考试卡片底框（实底混合纸色，绝不半透明透出底层文字）；{@code dimmed} 为 true 时置灰。 */
+    void drawExamChrome(Canvas canvas, RectF rect, boolean dimmed) {
         float radius = G.GLASS ? dp(10f) : dp(3f);
         blockPaint.setStyle(Paint.Style.FILL);
+        if (dimmed) {
+            int stoneFill = G.mix(G.PAPER, G.INK, G.NIGHT ? 0.14f : 0.11f);
+            blockPaint.setColor(stoneFill);
+            canvas.drawRoundRect(rect, radius, radius, blockPaint);
+            blockPaint.setStyle(Paint.Style.STROKE);
+            blockPaint.setStrokeWidth(dp(1.2f));
+            blockPaint.setColor(G.mix(G.PAPER, G.INK, G.NIGHT ? 0.36f : 0.32f));
+            canvas.drawRoundRect(rect, radius, radius, blockPaint);
+            return;
+        }
         int solidFill = G.mix(G.alarm(), G.CARD, G.NIGHT ? 0.78f : 0.88f);
         blockPaint.setColor(solidFill);
         canvas.drawRoundRect(rect, radius, radius, blockPaint);
@@ -182,6 +223,21 @@ final class TimetableBlockRenderer {
                        Map<String, Integer> todoCounts, Set<String> urgentTodoCourses,
                        Set<String> warnCourses, int stackDepth, int clusterSize,
                        @Nullable RectF outTodoHitRect) {
+        drawBlockText(canvas, rect, textRect, headerHeight, course, s, currentWeek, isActive,
+                textColor, tag, liveLeft, rainLv, showCourseCode, hiddenLocationPhrases,
+                todoCounts, urgentTodoCourses, warnCourses, stackDepth, clusterSize,
+                outTodoHitRect, null, false);
+    }
+
+    /** 绘制课块内文字，并支持在底部固定位置绘制紧凑角标文案（如考试块「剩 N 天」）。 */
+    void drawBlockText(Canvas canvas, RectF rect, RectF textRect, float headerHeight,
+                       Timetable.Course course, Timetable.Session s, int currentWeek,
+                       boolean isActive, int textColor, String tag, int liveLeft, int rainLv,
+                       boolean showCourseCode, List<String> hiddenLocationPhrases,
+                       Map<String, Integer> todoCounts, Set<String> urgentTodoCourses,
+                       Set<String> warnCourses, int stackDepth, int clusterSize,
+                       @Nullable RectF outTodoHitRect,
+                       @Nullable String footerLabel, boolean footerMuted) {
         int todoN = 0;
         String normCourseKey = "";
         if (isActive && course.name != null) {
@@ -192,8 +248,12 @@ final class TimetableBlockRenderer {
             }
         }
         boolean showConflictTag = isActive && clusterSize > 1 && stackDepth > 0;
+        boolean showFooterLabel = footerLabel != null && !footerLabel.isEmpty()
+                && !showConflictTag && todoN == 0 && textRect.height() >= dp(42f);
         boolean hasBottomPill = todoN > 0 || showConflictTag;
-        float footerReserve = (hasBottomPill && textRect.height() >= dp(46f)) ? dp(15f) : 0f;
+        float footerReserve = showFooterLabel
+                ? dp(14.5f)
+                : ((hasBottomPill && textRect.height() >= dp(46f)) ? dp(15f) : 0f);
 
         float innerLeft = textRect.left + (isActive ? dp(6.0f) : dp(4.0f));
         float innerRight = textRect.right - dp(2.4f);
@@ -326,6 +386,8 @@ final class TimetableBlockRenderer {
 
         if (showConflictTag && textRect.bottom > headerHeight + dp(14f)) {
             drawConflictPill(canvas, textRect, innerLeft, todoLeftEdge, clusterSize, textColor);
+        } else if (showFooterLabel && textRect.bottom > headerHeight + dp(14f)) {
+            drawBlockFooterLabel(canvas, textRect, headerHeight, innerLeft, innerWidth, footerLabel, footerMuted);
         }
 
         if (isActive && !warnCourses.isEmpty() && warnCourses.contains(AbsenceBook.key(course.name))) {
@@ -497,6 +559,69 @@ final class TimetableBlockRenderer {
         canvas.drawCircle(cx, cy, dp(3.8f), badgePaint);
         badgePaint.setColor(G.alpha(textColor, 0xC8));
         canvas.drawCircle(cx, cy, dp(1.9f), badgePaint);
+    }
+
+    /** 课块底部固定单行短角标（如考试卡片底部的「剩 5 天」），按数字等宽、中文粗体混排且自适应防溢出。 */
+    private void drawBlockFooterLabel(Canvas canvas, RectF textRect, float headerHeight,
+                                      float innerLeft, float innerWidth, String label, boolean muted) {
+        int color = muted ? G.MUTE : G.alarm();
+        TextPaint cn = bpTagCn;
+        cn.set(subTextPaint);
+        cn.setTypeface(Typeface.DEFAULT_BOLD);
+        cn.setColor(color);
+        cn.setAlpha(255);
+        cn.setTextAlign(Paint.Align.LEFT);
+
+        TextPaint num = bpTagNum;
+        num.set(cn);
+        num.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+
+        float sizeSp = 8.4f;
+        cn.setTextSize(sp(sizeSp));
+        num.setTextSize(sp(sizeSp));
+        float totalW = measureMixedWidth(label, cn, num);
+        if (totalW > innerWidth && innerWidth > dp(14f)) {
+            sizeSp = Math.max(7.0f, sizeSp * (innerWidth / totalW));
+            cn.setTextSize(sp(sizeSp));
+            num.setTextSize(sp(sizeSp));
+        }
+
+        Paint.FontMetrics fm = cn.getFontMetrics();
+        float baseline = textRect.bottom - dp(4.2f) - fm.descent;
+        if (baseline + fm.ascent < Math.max(textRect.top + dp(2f), headerHeight)) return;
+
+        canvas.save();
+        canvas.clipRect(textRect.left + dp(2f), Math.max(textRect.top + dp(2f), headerHeight),
+                textRect.right - dp(2f), textRect.bottom - dp(1.5f));
+        float x = innerLeft;
+        int n = label.length();
+        for (int i = 0; i < n;) {
+            boolean digit = isAsciiDigit(label.charAt(i));
+            int j = i + 1;
+            while (j < n && isAsciiDigit(label.charAt(j)) == digit) j++;
+            TextPaint p = digit ? num : cn;
+            canvas.drawText(label, i, j, x, baseline, p);
+            x += p.measureText(label, i, j);
+            i = j;
+        }
+        canvas.restore();
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static float measureMixedWidth(String s, TextPaint cn, TextPaint num) {
+        float w = 0f;
+        int n = s.length();
+        for (int i = 0; i < n;) {
+            boolean digit = isAsciiDigit(s.charAt(i));
+            int j = i + 1;
+            while (j < n && isAsciiDigit(s.charAt(j)) == digit) j++;
+            w += (digit ? num : cn).measureText(s, i, j);
+            i = j;
+        }
+        return w;
     }
 
     /** 绘制左轨当前时刻胶囊与今日现在线。 */

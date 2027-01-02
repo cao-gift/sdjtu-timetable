@@ -104,12 +104,20 @@ public class TimetableSettingsActivity extends AppCompatActivity {
             previewBox.setBackground(pbg);
         }
 
-        findViewById(R.id.btn_timetable_settings_back).setOnClickListener(v -> finish());
-        findViewById(R.id.btn_timetable_settings_save).setOnClickListener(v -> save());
+        View backBtn = findViewById(R.id.btn_timetable_settings_back);
+        backBtn.setOnClickListener(v -> finish());
+        GaugeMotion.attachPress(backBtn, GaugeMotion.PRESS_ICON);
+        View saveBtn = findViewById(R.id.btn_timetable_settings_save);
+        saveBtn.setOnClickListener(v -> save());
+        GaugeMotion.attachPress(saveBtn, GaugeMotion.PRESS_BUTTON);
         findViewById(R.id.row_semester_start).setOnClickListener(v -> showDatePicker());
-        findViewById(R.id.btn_calibrate_week).setOnClickListener(v -> showWeekCalibration());
+        View calBtn = findViewById(R.id.btn_calibrate_week);
+        calBtn.setOnClickListener(v -> showWeekCalibration());
+        GaugeMotion.attachPress(calBtn, GaugeMotion.PRESS_CHIP);
         btnSeven.setOnClickListener(v -> selectDays(7));
         btnFive.setOnClickListener(v -> selectDays(5));
+        GaugeMotion.attachPress(btnSeven, GaugeMotion.PRESS_CHIP);
+        GaugeMotion.attachPress(btnFive, GaugeMotion.PRESS_CHIP);
 
         findViewById(R.id.btn_hidden_location_phrases).setOnClickListener(v ->
                 new LocationPhrasesDialog().show(getSupportFragmentManager(), "location_phrases"));
@@ -154,6 +162,9 @@ public class TimetableSettingsActivity extends AppCompatActivity {
 
         addToggleRow(toggles, "05", "课表显示考试安排", "将已同步的考试卡片叠加显示到对应时间槽",
                 Prefs.examInTimetable(this), on -> Prefs.setExamInTimetable(this, on));
+
+        addToggleRow(toggles, "06", "已过去课程与考试变灰", "自动将已结束的课程和考试卡片置灰，方便聚焦后续安排",
+                Prefs.dimPastCourses(this), on -> Prefs.setDimPastCourses(this, on));
     }
 
     private interface ToggleCallback {
@@ -213,26 +224,37 @@ public class TimetableSettingsActivity extends AppCompatActivity {
         pill.setGravity(Gravity.CENTER);
         pill.setMinWidth(dp(44));
         pill.setPadding(dp(10), dp(5), dp(10), dp(5));
-        styleTogglePill(pill, initialOn);
+        styleTogglePill(pill, initialOn, false);
         row.addView(pill);
 
         final boolean[] state = {initialOn};
         row.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             state[0] = !state[0];
-            styleTogglePill(pill, state[0]);
+            styleTogglePill(pill, state[0], true);
             callback.onToggle(state[0]);
         });
         parent.addView(row, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
-    private void styleTogglePill(TextView pill, boolean on) {
+    private void styleTogglePill(TextView pill, boolean on, boolean animate) {
         pill.setText(on ? "ON" : "OFF");
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(G.GLASS ? 12 : 4));
-        bg.setColor(on ? G.INK : G.CHIP);
-        pill.setBackground(bg);
-        pill.setTextColor(on ? G.ON_INK : G.MUTE);
+        float corner = dp(G.GLASS ? 12 : 4);
+        int toBg = on ? G.INK : G.CHIP;
+        int toFg = on ? G.ON_INK : G.MUTE;
+        if (animate) {
+            int fromBg = on ? G.CHIP : G.INK;
+            int fromFg = on ? G.MUTE : G.ON_INK;
+            GaugeMotion.morphPill(pill, fromBg, toBg, fromFg, toFg, corner);
+            GaugeMotion.pop(pill, 0.88f);
+        } else {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(corner);
+            bg.setColor(toBg);
+            pill.setBackground(bg);
+            pill.setTextColor(toFg);
+        }
     }
 
     private void buildMoreSection() {
@@ -340,6 +362,7 @@ public class TimetableSettingsActivity extends AppCompatActivity {
         }
         chip.setBackground(bg);
         chip.setForeground(androidx.appcompat.content.res.AppCompatResources.getDrawable(this, Ui.selectable(this, false)));
+        GaugeMotion.attachPress(chip, GaugeMotion.PRESS_CHIP);
         chip.setOnClickListener(click);
         return chip;
     }

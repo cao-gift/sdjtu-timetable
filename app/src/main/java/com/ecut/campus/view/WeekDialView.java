@@ -56,7 +56,8 @@ public class WeekDialView extends View {
     private VelocityTracker velocityTracker;
     private float downY, lastY;
     private boolean dragging, dragMoved;
-    private ValueAnimator fling;
+    private androidx.dynamicanimation.animation.SpringAnimation flingSpring;
+    private static final float SPRING_SCALE = 100f;
 
     public WeekDialView(Context context) {
         super(context);
@@ -253,27 +254,30 @@ public class WeekDialView extends View {
                     int tapped = Math.max(1, Math.min(totalWeeks,
                             Math.round(scrollPos + (event.getY() - getHeight() / 2f) / rowH) + 1));
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                    setWeek(tapped);
-                    performClick();
+                    if (tapped == week) {
+                        performClick();
+                    } else {
+                        animateTo(tapped - 1, 0f, false);
+                    }
                     return true;
                 }
                 float maxPos = totalWeeks - 1;
                 boolean overscrolled = scrollPos < 0f || scrollPos > maxPos;
+                float velRows = -vy / rowH;
                 float target;
                 if (overscrolled) {
                     target = scrollPos < 0f ? 0f : maxPos;
                 } else {
-                    float flingPx = vy * 0.30f;
-                    target = Math.max(0f, Math.min(maxPos, Math.round(scrollPos - flingPx / rowH)));
+                    target = Math.max(0f, Math.min(maxPos, Math.round(scrollPos + velRows * 0.24f)));
                 }
-                animateTo(target, overscrolled);
+                animateTo(target, overscrolled ? 0f : velRows, overscrolled);
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
                 if (velocityTracker != null) { velocityTracker.recycle(); velocityTracker = null; }
                 float clamped = Math.max(0f, Math.min(totalWeeks - 1, Math.round(scrollPos)));
-                animateTo(clamped, scrollPos < 0f || scrollPos > totalWeeks - 1);
+                animateTo(clamped, 0f, scrollPos < 0f || scrollPos > totalWeeks - 1);
                 return true;
         }
         return super.onTouchEvent(event);
@@ -289,44 +293,47 @@ public class WeekDialView extends View {
     }
 
     private void cancelFlingSilently() {
-        if (fling != null) {
-            fling.removeAllListeners();
-            fling.cancel();
-            fling = null;
+        if (flingSpring != null) {
+            flingSpring.cancel();
+            flingSpring = null;
         }
     }
 
-    private void animateTo(float target, boolean bounce) {
+    private void animateTo(float target, float rowVelocity, boolean bounce) {
         cancelFlingSilently();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!com.ecut.campus.GaugeMotion.enabled()) {
             scrollPos = target;
             updateWeek(false);
             invalidate();
             return;
         }
-        final float start = scrollPos;
-        float dist = Math.abs(target - start);
-        long dur = dist < 0.01f ? 0 : Math.round(160 + 180 * Math.sqrt(Math.min(1f, dist / 6f)));
-        fling = ValueAnimator.ofFloat(0f, 1f);
-        fling.setDuration(dur);
-        fling.setInterpolator(bounce ? new OvershootInterpolator(1.35f) : new DecelerateInterpolator(2.0f));
-        fling.addUpdateListener(a -> {
-            scrollPos = start + (target - start) * (float) a.getAnimatedValue();
+        androidx.dynamicanimation.animation.FloatValueHolder holder =
+                new androidx.dynamicanimation.animation.FloatValueHolder(scrollPos * SPRING_SCALE);
+        androidx.dynamicanimation.animation.SpringAnimation anim =
+                new androidx.dynamicanimation.animation.SpringAnimation(holder);
+        anim.setSpring(bounce
+                ? com.ecut.campus.GaugeMotion.smooth(target * SPRING_SCALE)
+                : com.ecut.campus.GaugeMotion.gentle(target * SPRING_SCALE));
+        anim.setMinimumVisibleChange(1f);
+        if (Math.abs(rowVelocity) > 0.2f) {
+            float cap = 22f;
+            anim.setStartVelocity(Math.max(-cap, Math.min(cap, rowVelocity)) * SPRING_SCALE);
+        }
+        anim.addUpdateListener((a, val, vel) -> {
+            scrollPos = val / SPRING_SCALE;
             updateWeek(true);
             invalidate();
         });
-        fling.addListener(new android.animation.AnimatorListenerAdapter() {
-            private boolean canceled;
-            @Override public void onAnimationCancel(android.animation.Animator a) { canceled = true; }
-            @Override public void onAnimationEnd(android.animation.Animator a) {
-                fling = null;
-                if (canceled) return;
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (flingSpring == a) flingSpring = null;
+            if (!canceled) {
                 scrollPos = target;
                 updateWeek(false);
                 invalidate();
             }
         });
-        fling.start();
+        flingSpring = anim;
+        anim.start();
     }
 
     @Override

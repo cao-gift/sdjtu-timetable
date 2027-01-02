@@ -141,17 +141,19 @@ final class SdjtuDirectGrades {
         int remaining = totalPages - 1;
         ExecutorService pool = Executors.newFixedThreadPool(Math.min(MAX_PAGE_THREADS, remaining));
         try {
-            List<Future<PageResponse>> futures = new ArrayList<>(remaining);
-            for (int pg = 2; pg <= totalPages; pg++) {
+            // 仅保留固定数量的整页响应。先发出的慢请求不能让后续 19 份 HTML 堆积在 Future 内。
+            java.util.ArrayDeque<Future<PageResponse>> futures = new java.util.ArrayDeque<>();
+            for (int pg = 2; pg <= Math.min(totalPages, MAX_PAGE_THREADS + 1); pg++) {
                 final int pageNum = pg;
                 futures.add(pool.submit(() -> postPage(url, referer, pageNum, cancelled)));
             }
             StringBuilder merged = new StringBuilder(table1);
             Set<String> seen = new HashSet<>();
             seen.add(table1);
-            for (Future<PageResponse> f : futures) {
+            int nextPage = MAX_PAGE_THREADS + 2;
+            while (!futures.isEmpty()) {
                 if (cancelled.get()) return null;
-                PageResponse resp = f.get();
+                PageResponse resp = futures.removeFirst().get();
                 if (resp != null && resp.ipBlocked) {
                     if (ipBlockedOut != null) ipBlockedOut.set(true);
                     return null;
@@ -159,10 +161,18 @@ final class SdjtuDirectGrades {
                 if (resp == null || resp.expired || resp.body == null) return null;
                 String tbl = QiangzhiGrades.extractDataListTable(resp.body);
                 if (tbl.isEmpty() || QiangzhiGrades.countDataRows(tbl) <= 0 || !seen.add(tbl)) return null;
+                if (merged.length() + 1L + tbl.length() > QiangzhiGrades.MAX_TABLE_CHARS) return null;
                 merged.append('\n').append(tbl);
+                if (nextPage <= totalPages) {
+                    final int pageNum = nextPage++;
+                    futures.add(pool.submit(() -> postPage(url, referer, pageNum, cancelled)));
+                }
             }
             return merged.toString();
-        } catch (Throwable ignored) {
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception ignored) {
             return null;
         } finally {
             pool.shutdownNow();
@@ -194,6 +204,7 @@ final class SdjtuDirectGrades {
         byte[] payload = QiangzhiGrades.pageQueryBody(page).getBytes(StandardCharsets.UTF_8);
         try {
             Http.Options opts = new Http.Options();
+            opts.cancelled = cancelled;
             opts.connectTimeoutMs = CONNECT_TIMEOUT_MS;
             opts.readTimeoutMs = READ_TIMEOUT_MS;
             opts.maxRedirects = MAX_REDIRECTS;

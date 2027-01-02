@@ -196,33 +196,34 @@ public final class WeekScrubber {
     }
 
     private void springEdgeBump(View v, float offsetPx) {
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             v.setTranslationX(0f);
             return;
         }
         if (edgeSpring != null) edgeSpring.cancel();
         v.setTranslationX(offsetPx);
         edgeSpring = new SpringAnimation(v, DynamicAnimation.TRANSLATION_X, 0f);
-        edgeSpring.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.55f);
+        edgeSpring.setSpring(GaugeMotion.snappy(0f));
         edgeSpring.start();
     }
 
     /** 里程表式弹性滚动：新数字从拖动方向弹入，系统关闭动画时直接到位。 */
     private void roll(View v, int dir) {
         if (!(v instanceof TextView)) return;
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             v.setTranslationY(0f);
             v.setAlpha(1f);
             return;
         }
         if (rollSpring != null) rollSpring.cancel();
         v.animate().cancel();
-        float h = Math.max(12f, v.getHeight() * 0.34f);
+        float h = Math.max(12f, v.getHeight() * 0.30f);
         v.setTranslationY(dir * h);
         v.setAlpha(0.45f);
-        v.animate().alpha(1f).setDuration(120L).start();
+        v.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                .setInterpolator(GaugeMotion.EASE_OUT).start();
         rollSpring = new SpringAnimation(v, DynamicAnimation.TRANSLATION_Y, 0f);
-        rollSpring.getSpring().setStiffness(520f).setDampingRatio(0.74f);
+        rollSpring.setSpring(GaugeMotion.snappy(0f));
         rollSpring.start();
     }
 }

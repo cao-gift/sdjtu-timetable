@@ -230,7 +230,10 @@ public final class CourseExtras {
         FrameLayout track = new FrameLayout(a);
         track.setBackgroundColor(G.HAIR);
         barFill = new View(a);
-        track.addView(barFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        barFill.setPivotX(0f);
+        barFill.setScaleX(0f);
+        track.addView(barFill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(a, 3));
         tl.topMargin = Ui.dp(a, 12);
         b.addView(track, tl);
@@ -244,8 +247,8 @@ public final class CourseExtras {
         note.setTextColor(G.MUTE);
         note.setPadding(0, Ui.dp(a, 4), 0, 0);
         b.addView(note);
-        render();
-        track.post(this::render);
+        render(false);
+        track.post(() -> render(true));
         return b;
     }
 
@@ -287,6 +290,7 @@ public final class CourseExtras {
         bg.setStroke(Math.max(1, Ui.dp(a, 1)), G.STROKE);
         btn.setBackground(bg);
         btn.setContentDescription(s.equals("+") ? "加一" : "减一");
+        com.ecut.campus.GaugeMotion.attachPress(btn, com.ecut.campus.GaugeMotion.PRESS_ICON);
         btn.setOnClickListener(v -> {
             if (book.get(course.name).count(which) + delta < 0) return;
             step(which, delta);
@@ -302,10 +306,13 @@ public final class CourseExtras {
     private void step(int which, int delta) {
         book.bump(course.name, which, delta);
         FunPrefs.saveAbsence(a, t, book);
-        render();
+        render(true);
+        if (which >= 0 && which < values.length) {
+            com.ecut.campus.GaugeMotion.pop(values[which], delta > 0 ? 1.18f : 0.86f);
+        }
     }
 
-    private void render() {
+    private void render(boolean animateBar) {
         AbsenceBook.Counts c = book.get(course.name);
         values[0].setText(String.valueOf(c.leave));
         values[1].setText(String.valueOf(c.absent));
@@ -314,12 +321,9 @@ public final class CourseExtras {
         int limit = AbsenceBook.limit(sessions);
         boolean warn = AbsenceBook.warn(c, limit);
         int color = warn ? G.alarm() : G.INK;
-        View track = (View) barFill.getParent();
         float ratio = limit <= 0 ? (c.used() > 0 ? 1f : 0f) : Math.min(1f, c.used() / (float) limit);
-        ViewGroup.LayoutParams lp = barFill.getLayoutParams();
-        lp.width = Math.round(track.getWidth() * ratio);
-        barFill.setLayoutParams(lp);
         barFill.setBackgroundColor(color);
+        com.ecut.campus.GaugeMotion.animateBarFraction(barFill, ratio, animateBar);
         String text = sessions == 0 ? "本学期课表里没排这门课，算不了上限"
                 : limit == 0 ? "共 " + sessions + " 次课，缺 1 次就超过 1/3 · 已记 " + c.used()
                 : "请假+缺勤 " + c.used() + " / 上限 " + limit + " · 共 " + sessions + " 次课";

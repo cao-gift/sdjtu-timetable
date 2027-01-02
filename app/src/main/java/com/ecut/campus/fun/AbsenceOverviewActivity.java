@@ -48,6 +48,13 @@ public class AbsenceOverviewActivity extends AppCompatActivity {
     }
 
     private void render() {
+        int savedScrollY = 0;
+        View contentRoot = findViewById(android.R.id.content);
+        if (contentRoot instanceof ViewGroup && ((ViewGroup) contentRoot).getChildCount() > 0) {
+            View first = ((ViewGroup) contentRoot).getChildAt(0);
+            if (first instanceof android.widget.ScrollView) savedScrollY = first.getScrollY();
+        }
+        final int restoreY = savedScrollY;
         timetable = TimetableStore.load(this);
         totalWeeks = Prefs.totalWeeks(this);
         book = FunPrefs.absence(this, timetable);
@@ -99,6 +106,10 @@ public class AbsenceOverviewActivity extends AppCompatActivity {
             }
             listCard.addView(buildCourseRow(entries.get(i)));
         }
+        if (restoreY > 0 && col.getParent() instanceof android.widget.ScrollView) {
+            android.widget.ScrollView sv = (android.widget.ScrollView) col.getParent();
+            sv.post(() -> sv.scrollTo(0, restoreY));
+        }
     }
 
     private LinearLayout metricCol(String value, String caption, int color) {
@@ -138,20 +149,20 @@ public class AbsenceOverviewActivity extends AppCompatActivity {
         top.addView(ratioTv);
         box.addView(top);
 
-        // 3dp 细刻度进度条
+        // 3dp 细刻度进度条（零重排 GPU scaleX）
         FrameLayout track = new FrameLayout(this);
         track.setBackgroundColor(G.HAIR);
         View fill = new View(this);
         fill.setBackgroundColor(entry.warn ? G.alarm() : G.INK);
-        track.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        fill.setPivotX(0f);
+        fill.setScaleX(0f);
+        track.addView(fill, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 3));
         tlp.topMargin = Ui.dp(this, 8);
         box.addView(track, tlp);
-        track.post(() -> {
-            ViewGroup.LayoutParams flp = fill.getLayoutParams();
-            flp.width = Math.round(track.getWidth() * (float) entry.ratio);
-            fill.setLayoutParams(flp);
-        });
+        final float targetRatio = (float) entry.ratio;
+        track.post(() -> com.ecut.campus.GaugeMotion.animateBarFraction(fill, targetRatio, true));
 
         String sub = "请假 " + entry.counts.leave + "  ·  缺勤 " + entry.counts.absent
                 + "  ·  被点名 " + entry.counts.called
@@ -192,6 +203,7 @@ public class AbsenceOverviewActivity extends AppCompatActivity {
         bg.setColor(G.CHIP);
         bg.setStroke(Math.max(1, Ui.dp(this, 0.8f)), highlightDanger ? G.alarm() : G.CARD_STROKE);
         tv.setBackground(bg);
+        com.ecut.campus.GaugeMotion.attachPress(tv, com.ecut.campus.GaugeMotion.PRESS_CHIP);
         tv.setOnClickListener(onClick);
         return tv;
     }

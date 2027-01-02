@@ -301,24 +301,36 @@ public final class CourseTodo {
     public List<DeadlineTrigger> pendingRemindersInWindow(
             long windowStartMs, long nowMs, java.util.Set<String> deliveredKeys) {
         List<DeadlineTrigger> dueNow = new ArrayList<>();
+        List<DeadlineTrigger> next = new ArrayList<>();
+        long earliest = Long.MAX_VALUE;
         for (Item it : items) {
             if (it == null || it.done) continue;
-            long dueDay = parseDueDayStart(it.dueDate);
-            if (dueDay < 0) continue;
-            long[] fires = {dueDay - 4L * 60 * 60 * 1000, dueDay + 8L * 60 * 60 * 1000 + 30L * 60 * 1000};
-            String[] labels = {"明天截止", "今天截止"};
-            for (int k = 0; k < fires.length; k++) {
-                long fireAt = fires[k];
-                if (fireAt > windowStartMs && fireAt <= nowMs) {
-                    DeadlineTrigger t = new DeadlineTrigger(it, fireAt, labels[k]);
-                    if (deliveredKeys == null || !deliveredKeys.contains(triggerKey(t))) {
-                        dueNow.add(t);
-                    }
+            long day = parseDueDayStart(it.dueDate);
+            if (day < 0) continue;
+            Calendar clock = Calendar.getInstance();
+            clock.setTimeInMillis(day);
+            clock.set(Calendar.HOUR_OF_DAY, 8);
+            clock.set(Calendar.MINUTE, 30);
+            long morning = clock.getTimeInMillis();
+            clock.add(Calendar.DAY_OF_MONTH, -1);
+            clock.set(Calendar.HOUR_OF_DAY, 20);
+            clock.set(Calendar.MINUTE, 0);
+            for (int k = 0; k < 2; k++) {
+                long fire = k == 0 ? clock.getTimeInMillis() : morning;
+                if (fire <= windowStartMs && fire <= nowMs) continue;
+                DeadlineTrigger t = new DeadlineTrigger(it, fire, k == 0 ? "明天截止" : "今天截止");
+                // 时间回拨后，已经发过的提醒也可能重新落入「未来」。
+                if (deliveredKeys != null && deliveredKeys.contains(triggerKey(t))) continue;
+                if (fire <= nowMs) {
+                    dueNow.add(t);
+                } else if (fire <= earliest) {
+                    if (fire < earliest) next.clear();
+                    earliest = fire;
+                    next.add(t);
                 }
             }
         }
-        if (!dueNow.isEmpty()) return dueNow;
-        return nextDeadlineReminders(nowMs);
+        return dueNow.isEmpty() ? next : dueNow;
     }
 
     /** 找出下一次应触发的作业截止提醒（首条；截止前一天 20:00 与截止当天 08:30）。 */
@@ -329,34 +341,7 @@ public final class CourseTodo {
 
     /** 找出下一次最早触发时刻的全部作业截止提醒（支持同日多项作业一并提醒，不漏报）。 */
     public List<DeadlineTrigger> nextDeadlineReminders(long nowMs) {
-        long bestTime = Long.MAX_VALUE;
-        List<DeadlineTrigger> best = new ArrayList<>();
-        for (Item it : items) {
-            if (it == null || it.done) continue;
-            long dueDay = parseDueDayStart(it.dueDate);
-            if (dueDay < 0) continue;
-            long eveBefore = dueDay - 4L * 60 * 60 * 1000; // 前一天 20:00
-            long morningOf = dueDay + 8L * 60 * 60 * 1000 + 30L * 60 * 1000; // 当天 08:30
-            if (eveBefore > nowMs) {
-                if (eveBefore < bestTime) {
-                    bestTime = eveBefore;
-                    best.clear();
-                    best.add(new DeadlineTrigger(it, eveBefore, "明天截止"));
-                } else if (eveBefore == bestTime) {
-                    best.add(new DeadlineTrigger(it, eveBefore, "明天截止"));
-                }
-            }
-            if (morningOf > nowMs) {
-                if (morningOf < bestTime) {
-                    bestTime = morningOf;
-                    best.clear();
-                    best.add(new DeadlineTrigger(it, morningOf, "今天截止"));
-                } else if (morningOf == bestTime) {
-                    best.add(new DeadlineTrigger(it, morningOf, "今天截止"));
-                }
-            }
-        }
-        return best;
+        return pendingRemindersInWindow(nowMs, nowMs, null);
     }
 
     /**

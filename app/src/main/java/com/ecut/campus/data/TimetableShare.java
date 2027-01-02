@@ -78,6 +78,7 @@ public final class TimetableShare {
             if (aa.length() > 0) o.put("a", aa);
         }
         byte[] raw = o.toString().getBytes(StandardCharsets.UTF_8);
+        if (raw.length > MAX_DECODED_BYTES) throw new JSONException("课表内容超过分享码上限，请改用课表文件");
         Deflater def = new Deflater(Deflater.BEST_COMPRESSION, true);
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try {
@@ -110,7 +111,7 @@ public final class TimetableShare {
             int total = 0;
             while (!inf.finished()) {
                 int n = inf.inflate(buf);
-                if (n == 0 && (inf.needsInput() || inf.needsDictionary())) break;
+                if (n == 0 && !inf.finished()) return null;
                 total += n;
                 if (total > MAX_DECODED_BYTES) return null;
                 bos.write(buf, 0, n);

@@ -47,6 +47,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     private SdjtuRoomConditions roomDialog;
     private JSONObject request = new JSONObject();
     private long syncedAt;
+    private String roomsCacheYmd = "";
     private String notice = "", term = "";
     private String selectedPeriodFilter = "";
     private int targetStartSec = 0, targetEndSec = 0;
@@ -77,16 +78,20 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         setContentView(R.layout.activity_sdjtu_study);
         EdgeToEdge.applyContent(this, true);
         ((TextView) findViewById(R.id.study_title)).setText(feature.title);
-        findViewById(R.id.study_back).setOnClickListener(v -> finish());
+        View backBtn = findViewById(R.id.study_back);
+        backBtn.setOnClickListener(v -> finish());
+        GaugeMotion.attachPress(backBtn, GaugeMotion.PRESS_ICON);
         exportButton = findViewById(R.id.study_export);
         if (exportButton != null) {
             exportButton.setOnClickListener(v -> exportPlan());
+            GaugeMotion.attachPress(exportButton, GaugeMotion.PRESS_BUTTON);
         }
         syncButton = findViewById(R.id.study_sync);
         syncButton.setOnClickListener(v -> {
             if (rooms()) openRoomConditionPicker();
             else startSync();
         });
+        GaugeMotion.attachPress(syncButton, GaugeMotion.PRESS_BUTTON);
 
         ListView list = findViewById(R.id.study_list);
         list.setItemsCanFocus(true);
@@ -94,8 +99,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         list.setAdapter(adapter);
 
         if (rooms()) {
-            SdjtuStudyStore.clearRooms(this);
-            request = roomsRenderer.defaultQueryRequest(actualCurrentWeek(), WeekMath.todayDayOfWeek());
+            loadTodayRoomsCache();
         } else {
             readCache();
         }
@@ -126,8 +130,43 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();
         if (Prefs.hasPortalSession(this) && !Prefs.sessionExpired(this)) needsLogin = false;
+        if (rooms()) {
+            String todayYmd = ClassPlans.ymd(System.currentTimeMillis());
+            if (data != null && !SdjtuStudyStore.isSameCacheDay(roomsCacheYmd, todayYmd)) {
+                // 跨午夜自动清除昨日空教室缓存
+                SdjtuStudyStore.clearRooms(this);
+                data = null;
+                choiceData = null;
+                syncedAt = 0L;
+                roomsCacheYmd = "";
+                selectedPeriodFilter = "";
+                targetStartSec = 0;
+                targetEndSec = 0;
+                request = roomsRenderer.defaultQueryRequest(actualCurrentWeek(), WeekMath.todayDayOfWeek());
+            } else if (data == null && sync == null) {
+                loadTodayRoomsCache();
+            }
+        }
         if (planRenderer != null) planRenderer.refreshLocalIndex();
         if (banner != null) render();
+    }
+
+    private void loadTodayRoomsCache() {
+        String todayYmd = ClassPlans.ymd(System.currentTimeMillis());
+        JSONObject cachedRooms = SdjtuStudyStore.loadRoomsForDay(this, todayYmd);
+        if (cachedRooms != null) {
+            data = cachedRooms.optJSONObject("data");
+            choiceData = data;
+            syncedAt = cachedRooms.optLong("syncedAt");
+            roomsCacheYmd = cachedRooms.optString("cacheDate", todayYmd);
+            JSONObject savedReq = cachedRooms.optJSONObject("request");
+            request = savedReq != null
+                    ? savedReq
+                    : roomsRenderer.defaultQueryRequest(actualCurrentWeek(), WeekMath.todayDayOfWeek());
+        } else {
+            roomsCacheYmd = "";
+            request = roomsRenderer.defaultQueryRequest(actualCurrentWeek(), WeekMath.todayDayOfWeek());
+        }
     }
 
     private boolean rooms() { return feature == SdjtuAcademicPages.Feature.ROOMS; }
@@ -239,9 +278,12 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
             filterToggleBtn.setPadding(dp(12), dp(10), dp(12), dp(10));
             filterToggleBtn.setMinHeight(dp(44));
             filterToggleBtn.setOnClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 freeOnly = !freeOnly;
+                GaugeMotion.pop(filterToggleBtn, 0.92f);
                 renderRows();
             });
+            GaugeMotion.attachPress(filterToggleBtn, GaugeMotion.PRESS_CHIP);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-2, -2);
             flp.setMarginStart(dp(8));
             filters.addView(filterToggleBtn, flp);
@@ -355,12 +397,17 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                         try { resDow = Integer.parseInt(reqCond.optString("day", "0").trim()); } catch (Exception ignored) {}
                     }
                     if (resWk == todayWk && resDow == todayDow) {
+                        String todayYmd = ClassPlans.ymd(completedAt);
+                        roomsCacheYmd = todayYmd;
+                        SdjtuStudyStore.saveRoomsForDay(SdjtuStudyActivity.this, result, request, completedAt, todayYmd);
                         com.ecut.campus.data.Timetable activeTt = com.ecut.campus.data.TimetableStore.load(SdjtuStudyActivity.this);
                         String semId = activeTt != null && activeTt.semester != null && activeTt.semester.id != null
                                 ? activeTt.semester.id : "";
                         FreeRoomWidgetStore.save(SdjtuStudyActivity.this, result, completedAt,
-                                ClassPlans.ymd(completedAt), resWk, resDow, semId, FreeRoomWidgetStore.currentEpoch());
+                                todayYmd, resWk, resDow, semId, FreeRoomWidgetStore.currentEpoch());
                         ClassWidget.updateAll(SdjtuStudyActivity.this);
+                    } else {
+                        roomsCacheYmd = ClassPlans.ymd(completedAt);
                     }
                     JSONArray list = result.optJSONArray("rooms");
                     int total = list == null ? 0 : list.length();
@@ -617,10 +664,9 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
         }
 
         filters.setVisibility(data != null ? View.VISIBLE : View.GONE);
-        if (skeleton != null) skeleton.setVisibility(busy && data == null ? View.VISIBLE : View.GONE);
+        if (skeleton != null) GaugeMotion.fadeVisibility(skeleton, busy && data == null);
         if (emptyBox != null) {
             boolean showEmpty = !busy && data == null;
-            emptyBox.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
             if (showEmpty) {
                 if (failed) {
                     emptyTitle.setText(rooms() ? "空教室查询失败" : "培养方案同步失败");
@@ -629,7 +675,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                     emptyAction.setVisibility(View.VISIBLE);
                 } else if (rooms()) {
                     emptyTitle.setText("点击上方「查询」获取空教室");
-                    emptySub.setText("可先修改校区、教学楼、周次或星期，查询结果不缓存。");
+                    emptySub.setText("可先修改校区、教学楼、周次或星期；默认缓存本日教室，次日自动清除。");
                     emptyAction.setVisibility(View.GONE);
                 } else {
                     emptyTitle.setText("暂无本地培养方案");
@@ -639,6 +685,7 @@ public final class SdjtuStudyActivity extends AppCompatActivity {
                 }
                 emptyAction.setEnabled(!awaitingLogin);
             }
+            GaugeMotion.fadeVisibility(emptyBox, showEmpty);
         }
         renderRows();
     }

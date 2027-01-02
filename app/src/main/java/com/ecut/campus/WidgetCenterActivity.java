@@ -359,14 +359,14 @@ public final class WidgetCenterActivity extends AppCompatActivity {
             Uri uri = data.getData();
             GaugeNotice.show(this, "正在处理壁纸…");
             Context app = getApplicationContext();
+            long generation = WidgetBg.beginImport();
             Bg.io(() -> {
-                boolean ok = WidgetBg.importFrom(app, uri);
-                if (ok) {
+                boolean ok = WidgetBg.importFrom(app, uri, generation, () -> {
                     cfg.style = WidgetStyle.STYLE_PHOTO;
                     if (instanceId > 0) WidgetPrefs.saveForInstance(app, instanceId, cfg);
                     else WidgetPrefs.saveGlobal(app, cfg);
-                    ClassWidget.updateAll(app);
-                }
+                });
+                if (ok) ClassWidget.updateAll(app);
                 return ok;
             }, ok -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -415,8 +415,10 @@ public final class WidgetCenterActivity extends AppCompatActivity {
             bg.setCornerRadius(Ui.dp(this, 10));
             bg.setColor(on ? G.INK : G.CHIP);
             tv.setBackground(bg);
+            GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
             tv.setOnClickListener(v -> {
                 if (previewBackdropMode == mode) return;
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 previewBackdropMode = mode;
                 renderBackdropToggle();
                 applyPreviewBackdrop();
@@ -543,14 +545,26 @@ public final class WidgetCenterActivity extends AppCompatActivity {
             bg.setCornerRadius(Ui.dp(this, G.GLASS ? 18 : 6));
             bg.setColor(sel ? G.INK : G.CHIP);
             tv.setBackground(bg);
+            GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
             tv.setOnClickListener(v -> {
+                if (selectedTab == idx) return;
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 selectedTab = idx;
                 renderTabStrip();
-                renderPreview();
+                renderPreview(true);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             if (i > 0) lp.leftMargin = Ui.dp(this, 8);
             tabStrip.addView(tv, lp);
+        }
+        if (tabStrip.getParent() instanceof HorizontalScrollView && selectedTab < tabStrip.getChildCount()) {
+            HorizontalScrollView hsv = (HorizontalScrollView) tabStrip.getParent();
+            View selView = tabStrip.getChildAt(selectedTab);
+            tabStrip.post(() -> {
+                int targetX = Math.max(0, selView.getLeft() - (hsv.getWidth() - selView.getWidth()) / 2);
+                if (GaugeMotion.enabled()) hsv.smoothScrollTo(targetX, 0);
+                else hsv.scrollTo(targetX, 0);
+            });
         }
     }
 
@@ -614,7 +628,7 @@ public final class WidgetCenterActivity extends AppCompatActivity {
                 tag.setTextColor(sel ? G.alpha(G.ON_INK, 180) : G.MUTE);
                 tag.setPadding(0, Ui.dp(this, 3), 0, 0);
                 tile.addView(tag);
-
+                GaugeMotion.attachPress(tile, GaugeMotion.PRESS_CARD);
                 tile.setOnClickListener(v -> {
                     if (st == WidgetStyle.STYLE_PHOTO && !WidgetBg.active(this)) {
                         WidgetBg.pick(this);
@@ -686,28 +700,16 @@ public final class WidgetCenterActivity extends AppCompatActivity {
                     });
         } else if (cfg.style == WidgetStyle.STYLE_TRANSPARENT) {
             // 极简透明：文字深浅选择
-            LinearLayout seg = new LinearLayout(this);
-            seg.setOrientation(LinearLayout.HORIZONTAL);
-            seg.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
-            seg.setBackground(Ui.segmentBox(this));
+            com.ecut.campus.view.GaugeSegmentBar toneSeg = new com.ecut.campus.view.GaugeSegmentBar(this);
+            toneSeg.setStyle(12f, false, true, 6);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 42));
             slp.topMargin = Ui.dp(this, 8);
-            extraStyleBox.addView(seg, slp);
+            extraStyleBox.addView(toneSeg, slp);
             String[] tones = {"自动文字色", "浅色字（暗壁纸）", "深色字（亮壁纸）"};
-            for (int i = 0; i < tones.length; i++) {
-                final int tone = i;
-                TextView ch = new TextView(this);
-                ch.setText(tones[i]);
-                ch.setGravity(Gravity.CENTER);
-                ch.setTextSize(12f);
-                Ui.segmentItem(ch, cfg.transparentTextTone == tone);
-                ch.setOnClickListener(v -> {
-                    cfg.transparentTextTone = tone;
-                    commitConfig();
-                    renderExtraStyleControls();
-                });
-                seg.addView(ch, new LinearLayout.LayoutParams(0, -1, 1f));
-            }
+            toneSeg.setItems(tones, cfg.transparentTextTone, (v, tone) -> {
+                cfg.transparentTextTone = tone;
+                commitConfig();
+            });
         } else {
             // 非透明/非壁纸风格：背景不透明度刻度尺
             addDialSection(extraStyleBox, "OPACITY · 背景不透明度", cfg.bgOpacity,
@@ -807,7 +809,24 @@ public final class WidgetCenterActivity extends AppCompatActivity {
     }
 
     private void renderPreview() {
+        renderPreview(false);
+    }
+
+    private void renderPreview(boolean animateTransition) {
         previewHost.removeAllViews();
+        if (animateTransition && GaugeMotion.enabled()) {
+            previewHost.animate().cancel();
+            previewHost.setAlpha(0.55f);
+            previewHost.setScaleX(0.985f);
+            previewHost.setScaleY(0.985f);
+            previewHost.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(GaugeMotion.DUR_STANDARD)
+                    .setInterpolator(GaugeMotion.EASE_OUT)
+                    .start();
+        }
         previewCaption.setText(previewCaption.getContext().getString(R.string.text_widget_center_activity_preview_caption,
                 WIDGET_TITLES[selectedTab],
                 WIDGET_SIZES[selectedTab],

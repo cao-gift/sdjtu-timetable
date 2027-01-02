@@ -50,9 +50,16 @@ public class GpaGaugeChartView extends View {
     private final Paint dotStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path linePath = new Path();
+    private final Path partialPath = new Path();
+    private final android.graphics.PathMeasure pathMeasure = new android.graphics.PathMeasure();
     private android.graphics.DashPathEffect meanDashEffect;
     private float[] xs = new float[0];
     private float[] ys = new float[0];
+    private float drawProgress = 1f;
+    private boolean hasPlayedIntro;
+    private android.animation.ValueAnimator introAnim;
+    private float activeHaloProgress = 1f;
+    private android.animation.ValueAnimator haloAnim;
 
     public GpaGaugeChartView(Context context) {
         this(context, null);
@@ -83,12 +90,51 @@ public class GpaGaugeChartView extends View {
     }
 
     public void setData(List<Point> list, String selectedSemesterId) {
+        String prevSelected = selectedId;
+        int prevCount = points.size();
         points.clear();
         if (list != null) points.addAll(list);
         selectedId = selectedSemesterId == null ? "ALL" : selectedSemesterId;
-        setVisibility(points.size() >= 2 ? VISIBLE : GONE);
+        boolean visible = points.size() >= 2;
+        setVisibility(visible ? VISIBLE : GONE);
         a11yHelper.invalidateRoot();
+        if (visible && com.ecut.campus.GaugeMotion.enabled()) {
+            if (!hasPlayedIntro || prevCount < 2) {
+                hasPlayedIntro = true;
+                if (introAnim != null) introAnim.cancel();
+                drawProgress = 0f;
+                introAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                introAnim.setDuration(com.ecut.campus.GaugeMotion.DUR_EMPHASIS);
+                introAnim.setInterpolator(com.ecut.campus.GaugeMotion.EASE_OUT);
+                introAnim.addUpdateListener(a -> {
+                    drawProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                });
+                introAnim.start();
+            } else if (!selectedId.equals(prevSelected)) {
+                if (haloAnim != null) haloAnim.cancel();
+                activeHaloProgress = 0f;
+                haloAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                haloAnim.setDuration(com.ecut.campus.GaugeMotion.DUR_STANDARD);
+                haloAnim.setInterpolator(com.ecut.campus.GaugeMotion.EASE_OUT);
+                haloAnim.addUpdateListener(a -> {
+                    activeHaloProgress = (float) a.getAnimatedValue();
+                    invalidate();
+                });
+                haloAnim.start();
+            }
+        } else {
+            drawProgress = 1f;
+            activeHaloProgress = 1f;
+        }
         invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (introAnim != null) { introAnim.cancel(); introAnim = null; }
+        if (haloAnim != null) { haloAnim.cancel(); haloAnim = null; }
+        super.onDetachedFromWindow();
     }
 
     public void setOnPointSelectListener(OnPointSelectListener l) {
@@ -194,10 +240,17 @@ public class GpaGaugeChartView extends View {
             else linePath.lineTo(xs[i], ys[i]);
         }
 
-        // 细墨折线
+        // 细墨折线（首次出现时沿路径丝滑描出）
         linePaint.setColor(G.INK);
         linePaint.setStrokeWidth(dp(1.5f));
-        canvas.drawPath(linePath, linePaint);
+        if (drawProgress >= 0.999f) {
+            canvas.drawPath(linePath, linePaint);
+        } else {
+            pathMeasure.setPath(linePath, false);
+            partialPath.reset();
+            pathMeasure.getSegment(0f, pathMeasure.getLength() * drawProgress, partialPath, true);
+            canvas.drawPath(partialPath, linePaint);
+        }
 
         // 竖向短刻度 + 圆点 + 读数（仅选中/最新学期 1 处用朱砂点）
         float r = dp(3.6f);
@@ -212,10 +265,15 @@ public class GpaGaugeChartView extends View {
             gridPaint.setColor(active ? G.alarm() : G.MUTE);
             canvas.drawLine(xs[i], bottom, xs[i], bottom + dp(4f), gridPaint);
 
+            if (active && activeHaloProgress > 0.01f) {
+                dotFillPaint.setColor(G.alpha(G.alarm(), Math.round(0x28 * activeHaloProgress)));
+                canvas.drawCircle(xs[i], ys[i], r + dp(4.2f) * activeHaloProgress, dotFillPaint);
+            }
             dotFillPaint.setColor(active ? G.alarm() : G.PAPER);
             dotStrokePaint.setColor(active ? G.alarm() : G.INK);
-            canvas.drawCircle(xs[i], ys[i], active ? r + dp(0.8f) : r, dotFillPaint);
-            canvas.drawCircle(xs[i], ys[i], active ? r + dp(0.8f) : r, dotStrokePaint);
+            float dotR = active ? r + dp(0.9f) * activeHaloProgress : r;
+            canvas.drawCircle(xs[i], ys[i], dotR, dotFillPaint);
+            canvas.drawCircle(xs[i], ys[i], dotR, dotStrokePaint);
 
             // 点上方等宽 GPA 数值
             textPaint.setTextSize(sp(9.5f));

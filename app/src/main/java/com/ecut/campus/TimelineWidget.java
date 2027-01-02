@@ -105,8 +105,6 @@ public final class TimelineWidget extends AppWidgetProvider {
                 v.setPendingIntentTemplate(R.id.wtl_list, tplPi);
 
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
-                v.setOnClickPendingIntent(R.id.wtl_content, openPi);
-                v.setOnClickPendingIntent(R.id.wtl_bg, openPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

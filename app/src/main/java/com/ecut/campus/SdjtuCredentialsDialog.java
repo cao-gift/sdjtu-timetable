@@ -59,7 +59,7 @@ final class SdjtuCredentialsDialog {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 if (errorTv != null && errorTv.getVisibility() == View.VISIBLE) {
-                    errorTv.setVisibility(View.GONE);
+                    GaugeMotion.fadeVisibility(errorTv, false);
                 }
             }
             @Override public void afterTextChanged(Editable s) {}
@@ -70,6 +70,7 @@ final class SdjtuCredentialsDialog {
         final boolean[] passVisible = {false};
         if (togglePass != null) {
             togglePass.setBackgroundResource(Ui.selectable(activity, false));
+            GaugeMotion.attachPress(togglePass, GaugeMotion.PRESS_CHIP);
             togglePass.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 passVisible[0] = !passVisible[0];
@@ -79,6 +80,7 @@ final class SdjtuCredentialsDialog {
                         : InputType.TYPE_TEXT_VARIATION_PASSWORD));
                 if (sel >= 0) password.setSelection(Math.min(sel, password.length()));
                 togglePass.setText(passVisible[0] ? "隐藏" : "显示");
+                GaugeMotion.pop(togglePass, 0.92f);
             });
         }
 
@@ -157,6 +159,7 @@ final class SdjtuCredentialsDialog {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 boolean removed = SdjtuCredentials.clear(activity);
                 FreeRoomWidgetStore.clear(activity);
+                SdjtuStudyStore.clearRooms(activity);
                 ClassWidget.updateAll(activity.getApplicationContext());
                 dialog.dismiss();
                 if (refresh != null) refresh.run();
@@ -180,12 +183,12 @@ final class SdjtuCredentialsDialog {
         Runnable submitAction = () -> {
             String name = username.getText().toString().trim();
             if (name.isEmpty()) {
-                showError(errorTv, "请输入统一门户账号");
+                showError(errorTv, userBox, "请输入统一门户账号");
                 username.requestFocus();
                 return;
             }
             if (password.length() == 0) {
-                showError(errorTv, "请输入门户密码");
+                showError(errorTv, passBox, "请输入门户密码");
                 password.requestFocus();
                 return;
             }
@@ -202,6 +205,7 @@ final class SdjtuCredentialsDialog {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (saved && (existing == null || !name.equals(existing.username))) {
                     FreeRoomWidgetStore.clear(activity);
+                    SdjtuStudyStore.clearRooms(activity);
                     ClassWidget.updateAll(activity.getApplicationContext());
                 }
                 dialog.dismiss();
@@ -221,8 +225,10 @@ final class SdjtuCredentialsDialog {
         card.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         FrameLayout frame = new FrameLayout(activity);
+        int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+        int cardW = Math.min(screenW - dp(activity, 40), dp(activity, 440));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
         int margin = dp(activity, 20);
         lp.setMargins(margin, margin, margin, margin);
         lp.gravity = Gravity.CENTER;
@@ -233,6 +239,7 @@ final class SdjtuCredentialsDialog {
         if (w != null) {
             w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             w.setBackgroundDrawable(new ColorDrawable(0));
+            w.setWindowAnimations(0);
             w.setDimAmount(G.GLASS ? 0.24f : 0.30f);
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.setGravity(Gravity.CENTER);
@@ -240,12 +247,34 @@ final class SdjtuCredentialsDialog {
         }
         dialog.setOnDismissListener(d -> password.getText().clear());
         dialog.show();
+        if (GaugeMotion.enabled()) {
+            card.setAlpha(0f);
+            card.setScaleX(0.94f);
+            card.setScaleY(0.94f);
+            card.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                    .setInterpolator(GaugeMotion.EASE_OUT).start();
+            androidx.dynamicanimation.animation.SpringAnimation sx =
+                    new androidx.dynamicanimation.animation.SpringAnimation(
+                            card, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+            sx.setSpring(GaugeMotion.snappy(1f));
+            sx.start();
+            androidx.dynamicanimation.animation.SpringAnimation sy =
+                    new androidx.dynamicanimation.animation.SpringAnimation(
+                            card, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+            sy.setSpring(GaugeMotion.snappy(1f));
+            sy.start();
+        }
     }
 
-    private static void showError(TextView tv, String msg) {
-        if (tv == null) return;
-        tv.setText(msg);
-        tv.setVisibility(View.VISIBLE);
+    private static void showError(TextView tv, View fieldBox, String msg) {
+        if (tv != null) {
+            tv.setText(msg);
+            GaugeMotion.setVisible(tv, true, 0f, -4f, 1f);
+        }
+        if (fieldBox != null) {
+            fieldBox.performHapticFeedback(HapticFeedbackConstants.REJECT);
+            GaugeMotion.shake(fieldBox);
+        }
     }
 
     private static void styleFieldBox(Activity a, View box, boolean focused) {
@@ -266,6 +295,7 @@ final class SdjtuCredentialsDialog {
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(a, 14), 0, dp(a, 14), 0);
         tv.setBackgroundResource(Ui.selectable(a, false));
+        GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
         return tv;
     }
 

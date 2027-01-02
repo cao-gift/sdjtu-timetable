@@ -15,6 +15,7 @@ public final class Prefs {
     private static final String KEY_DISPLAY_DAYS = "display_days";
     private static final String KEY_SHOW_INACTIVE = "show_inactive_courses";
     private static final String KEY_SHOW_COURSE_CODE = "show_course_code";
+    private static final String KEY_DIM_PAST_COURSES = "dim_past_courses";
     private static final String KEY_HIDDEN_LOCATION_PHRASES = "hidden_location_phrases";
     private static final String KEY_SEMESTER_START = "semester_start_date";
     private static final String KEY_TOTAL_WEEKS = "semester_total_weeks";
@@ -119,6 +120,15 @@ public final class Prefs {
         sp(ctx).edit().putString(KEY_LAST_SYNC_TIME, text == null ? "" : text).apply();
     }
 
+    /** 首次登录后是否已执行过一次性自动后台同步（清空本地数据后重置）。 */
+    public static boolean initialSyncDone(Context ctx) {
+        return sp(ctx).getBoolean("initial_login_sync_done_v1", false);
+    }
+
+    public static void setInitialSyncDone(Context ctx, boolean done) {
+        sp(ctx).edit().putBoolean("initial_login_sync_done_v1", done).apply();
+    }
+
     /** 课表显示天数：7 或 5，默认七天 */
     public static int displayDays(Context ctx) {
         return sp(ctx).getInt(KEY_DISPLAY_DAYS, 7) == 5 ? 5 : 7;
@@ -143,6 +153,15 @@ public final class Prefs {
 
     public static void setShowCourseCode(Context ctx, boolean show) {
         sp(ctx).edit().putBoolean(KEY_SHOW_COURSE_CODE, show).apply();
+    }
+
+    /** 是否将已过去的课程和考试卡片自动变灰（默认开启）。 */
+    public static boolean dimPastCourses(Context ctx) {
+        return sp(ctx).getBoolean(KEY_DIM_PAST_COURSES, true);
+    }
+
+    public static void setDimPastCourses(Context ctx, boolean dim) {
+        sp(ctx).edit().putBoolean(KEY_DIM_PAST_COURSES, dim).apply();
     }
 
     public static String hiddenLocationPhrases(Context ctx) {

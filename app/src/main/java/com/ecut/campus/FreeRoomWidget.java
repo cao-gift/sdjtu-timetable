@@ -97,8 +97,10 @@ public final class FreeRoomWidget extends AppWidgetProvider {
                 int resDay = out.data.optInt("day", dow);
                 int resWeek = out.data.optInt("week", week);
                 if (resDay == dow && resWeek == week) {
-                    FreeRoomWidgetStore.save(app, out.data, System.currentTimeMillis(),
+                    long savedAt = System.currentTimeMillis();
+                    FreeRoomWidgetStore.save(app, out.data, savedAt,
                             todayYmd, resWeek, resDay, semId, epoch);
+                    SdjtuStudyStore.saveRoomsForDay(app, out.data, req, savedAt, todayYmd);
                     refreshWidgets(app);
                     GaugeNotice.show(app, "空闲教室已更新");
                 } else {
@@ -194,7 +196,6 @@ public final class FreeRoomWidget extends AppWidgetProvider {
                             v.setTextColor(ROOM_IDS[i], tr.ink);
                             v.setTextColor(UNTIL_IDS[i], tr.sub);
                             v.setTextColor(DUR_IDS[i], i == 0 ? tr.accent : tr.ink);
-                            v.setOnClickPendingIntent(ROW_IDS[i], openPi);
                         } else {
                             v.setViewVisibility(ROW_IDS[i], View.GONE);
                         }
@@ -209,8 +210,6 @@ public final class FreeRoomWidget extends AppWidgetProvider {
                 v.setOnClickPendingIntent(R.id.wfr_refresh, refreshPi);
                 v.setOnClickPendingIntent(R.id.wfr_more, cfgPi);
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
-                v.setOnClickPendingIntent(R.id.wfr_content, openPi);
-                v.setOnClickPendingIntent(R.id.wfr_bg, openPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

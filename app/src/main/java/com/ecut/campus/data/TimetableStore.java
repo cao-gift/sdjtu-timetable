@@ -94,14 +94,8 @@ public final class TimetableStore {
         File dst = new File(ctx.getFilesDir(), FILE_NAME);
         try {
             byte[] bytes = t.toJson().toString().getBytes(StandardCharsets.UTF_8);
-            return ArchiveQuarantine.replaceFileSafely(dst, bytes, f -> {
-                try {
-                    Timetable.fromJson(new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
-                    return true;
-                } catch (Throwable ignored) {
-                    return false;
-                }
-            }, ArchiveQuarantine.DEFAULT_OPS);
+            return ArchiveQuarantine.replaceFileSafely(dst, bytes, TimetableStore::validMirror,
+                    ArchiveQuarantine.DEFAULT_OPS);
         } catch (Exception e) {
             Log.e(TAG, "保存课表镜像失败", e);
             return false;
@@ -327,6 +321,8 @@ public final class TimetableStore {
                     throw new JSONException("课程「" + name + "」星期超出范围（" + day + "）");
                 }
                 int startSec = so.optInt("startSection", 0);
+                // 旧单节课可省略结束节次。
+                if (!so.has("endSection") && startSec > 0) so.put("endSection", startSec);
                 int endSec = so.optInt("endSection", startSec);
                 String ts = so.optString("timeStart", "").trim();
                 String te = so.optString("timeEnd", "").trim();
@@ -360,7 +356,8 @@ public final class TimetableStore {
             }
         }
 
-        Timetable t = Timetable.fromJson(root);
+        // 在反序列化前校验原始结构，防止错误的 semester 或 adjusts 被宽松解析静默丢弃。
+        Timetable t = Timetable.fromJsonStrict(root);
         for (int i = 0; i < t.courses.size(); i++) {
             Timetable.Course c = t.courses.get(i);
             c.name = c.name == null ? "" : c.name.trim();
@@ -380,11 +377,21 @@ public final class TimetableStore {
 
     // ---------- 内部 ----------
 
+    private static boolean validMirror(File f) {
+        try {
+            Timetable.fromJsonStrict(new org.json.JSONObject(readAll(new FileInputStream(f))));
+            return true;
+        } catch (Exception invalid) {
+            return false;
+        }
+    }
+
     private static Timetable readMirror(Context ctx) {
         File f = new File(ctx.getFilesDir(), FILE_NAME);
+        ArchiveQuarantine.recoverInterruptedReplace(f, TimetableStore::validMirror, ArchiveQuarantine.DEFAULT_OPS);
         if (!f.exists()) return null;
         try {
-            return Timetable.fromJson(readAll(new FileInputStream(f)));
+            return Timetable.fromJsonStrict(new org.json.JSONObject(readAll(new FileInputStream(f))));
         } catch (Exception e) {
             Log.e(TAG, "timetable.json 镜像损坏，忽略", e);
             return null;

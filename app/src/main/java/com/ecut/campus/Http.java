@@ -36,6 +36,9 @@ public final class Http {
         public int maxBytes = 2 * 1024 * 1024;
         public String userAgent = APP_UA;
         public boolean gzip = true;
+        // 单次 read 超时挡不住持续少量返回的响应。所有跳转和读取共享同一截止时间。
+        public int totalTimeoutMs = 30_000;
+        @Nullable public java.util.concurrent.atomic.AtomicBoolean cancelled;
         public final Map<String, String> headers = new LinkedHashMap<>();
         /** 可选：每一跳跳转前动态读取 Cookie（如从 WebView CookieManager）。 */
         @Nullable public Function<String, String> cookieProvider;
@@ -77,12 +80,14 @@ public final class Http {
     private static Response request(String initialMethod, String startUrl, @Nullable byte[] payload, Options opts)
             throws IOException {
         Options o = opts == null ? new Options() : opts;
+        long deadline = System.nanoTime() + Math.max(1, o.totalTimeoutMs) * 1_000_000L;
         String currentUrl = startUrl;
         String method = initialMethod;
 
         for (int hop = 0; hop <= o.maxRedirects; hop++) {
             HttpURLConnection conn = null;
             try {
+                checkActive(o, deadline);
                 String cookie = null;
                 if (o.cookieProvider != null) {
                     cookie = o.cookieProvider.apply(currentUrl);
@@ -91,6 +96,9 @@ public final class Http {
                     }
                 }
                 conn = openConnection(currentUrl, method, cookie, o);
+                int left = checkActive(o, deadline);
+                conn.setConnectTimeout(o.connectTimeoutMs > 0 ? Math.min(left, o.connectTimeoutMs) : left);
+                conn.setReadTimeout(o.readTimeoutMs > 0 ? Math.min(left, o.readTimeoutMs) : left);
                 if ("POST".equals(method) && payload != null) {
                     conn.setDoOutput(true);
                     if (!o.headers.containsKey("Content-Type")) {
@@ -102,6 +110,9 @@ public final class Http {
                     }
                 }
                 int code = conn.getResponseCode();
+                checkActive(o, deadline);
+                if (code == HttpURLConnection.HTTP_PARTIAL || conn.getHeaderField("Content-Range") != null)
+                    throw new IOException("服务器仅返回部分数据");
                 if (code >= 300 && code < 400) {
                     String loc = conn.getHeaderField("Location");
                     String next = resolveUrl(currentUrl, loc);
@@ -112,8 +123,8 @@ public final class Http {
                     if (code != 307 && code != 308) method = "GET";
                     continue;
                 }
-                String body = (code >= 200 && code < 300) ? readBody(conn, o.maxBytes)
-                        : (code == 403 ? readBody(conn, Math.min(o.maxBytes > 0 ? o.maxBytes : 4096, 4096)) : "");
+                String body = (code >= 200 && code < 300) ? readBody(conn, o.maxBytes, false, o, deadline)
+                        : (code == 403 ? readBody(conn, Math.min(o.maxBytes > 0 ? o.maxBytes : 4096, 4096), true, o, deadline) : "");
                 return new Response(code, currentUrl, body, false, false, false, "");
             } finally {
                 if (conn != null) conn.disconnect();
@@ -137,7 +148,13 @@ public final class Http {
             c.setConnectTimeout(connectTimeoutMs);
             c.setReadTimeout(readTimeoutMs);
             c.setRequestProperty("User-Agent", APP_UA);
-            int code = c.getResponseCode();
+            int code;
+            try {
+                code = c.getResponseCode();
+            } catch (IOException | RuntimeException failure) {
+                c.disconnect();
+                throw failure;
+            }
             if (code / 100 == 3) {
                 String loc = c.getHeaderField("Location");
                 c.disconnect();
@@ -182,26 +199,49 @@ public final class Http {
         }
     }
 
+    private static int checkActive(@Nullable Options opts, long deadline) throws IOException {
+        if (Thread.currentThread().isInterrupted() ||
+                (opts != null && opts.cancelled != null && opts.cancelled.get()))
+            throw new java.io.InterruptedIOException("请求已取消");
+        long left = deadline - System.nanoTime();
+        if (left <= 0) throw new java.net.SocketTimeoutException("请求总时长超限");
+        return (int) Math.max(1L, left / 1_000_000L);
+    }
+
     public static String readBody(HttpURLConnection conn, int maxBytes) throws IOException {
+        return readBody(conn, maxBytes, false, null, System.nanoTime() + 30_000_000_000L);
+    }
+
+    // 只有 403 错误提示可读前缀。成功正文须读到 EOF，包括刚好达到上限时的 gzip 尾校验。
+    private static String readBody(HttpURLConnection conn, int maxBytes, boolean prefix,
+                                   @Nullable Options opts, long deadline) throws IOException {
         InputStream raw = conn.getErrorStream();
         if (raw == null) raw = conn.getInputStream();
-        if (raw == null) return "";
-        String enc = conn.getContentEncoding();
-        boolean gzip = enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip");
-        try (InputStream in = gzip ? new GZIPInputStream(raw) : raw) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                int take = maxBytes > 0 ? Math.min(n, maxBytes - total) : n;
-                if (take > 0) {
-                    out.write(buf, 0, take);
-                    total += take;
+        if (raw == null) throw new IOException("缺少响应流");
+        try (InputStream source = raw) {
+            checkActive(opts, deadline);
+            String enc = conn.getContentEncoding();
+            boolean gzip = enc != null && enc.toLowerCase(Locale.ROOT).contains("gzip");
+            long length = conn.getContentLengthLong();
+            if (!prefix && !gzip && maxBytes > 0 && length > maxBytes)
+                throw new IOException("响应超过容量限制");
+            try (InputStream in = gzip ? new GZIPInputStream(source) : source) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                while (true) {
+                    checkActive(opts, deadline);
+                    int limit = maxBytes > 0 ? Math.min(buf.length, maxBytes - out.size()) : buf.length;
+                    if (limit == 0 && prefix) break;
+                    int n = in.read(buf, 0, Math.max(1, limit));
+                    checkActive(opts, deadline);
+                    if (n == -1) break;
+                    if (n == 0 || n > limit) throw new IOException("响应过长或读取异常");
+                    out.write(buf, 0, n);
                 }
-                if (maxBytes > 0 && total >= maxBytes) break;
+                if (!prefix && !gzip && length >= 0 && out.size() != length)
+                    throw new java.io.EOFException("响应长度不完整");
+                return out.toString(detectCharset(conn.getContentType()).name());
             }
-            return new String(out.toByteArray(), detectCharset(conn.getContentType()));
         }
     }
 

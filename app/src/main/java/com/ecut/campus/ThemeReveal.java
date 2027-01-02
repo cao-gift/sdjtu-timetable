@@ -59,7 +59,7 @@ public final class ThemeReveal {
         pending = null;
         if (bmp == null) return;
         // 截图超过 3 秒还没用上或系统关闭动画：直接到位，不播扩散动画
-        if (android.os.SystemClock.uptimeMillis() - pendingAt > 3000 || !ValueAnimator.areAnimatorsEnabled()) {
+        if (android.os.SystemClock.uptimeMillis() - pendingAt > 3000 || !GaugeMotion.enabled()) {
             bmp.recycle();
             restoreTab = restorePage = -1;
             return;
@@ -71,10 +71,13 @@ public final class ThemeReveal {
         float far = (float) Math.hypot(Math.max(pendingX, bmp.getWidth() - pendingX),
                 Math.max(pendingY, bmp.getHeight() - pendingY));
         ValueAnimator anim = ValueAnimator.ofFloat(0f, far);
-        anim.setDuration(380);
-        anim.setStartDelay(30);
-        anim.setInterpolator(new DecelerateInterpolator(1.6f));
-        anim.addUpdateListener(v -> hole.setRadius((float) v.getAnimatedValue()));
+        anim.setDuration(GaugeMotion.DUR_EMPHASIS);
+        anim.setStartDelay(16);
+        anim.setInterpolator(GaugeMotion.EASE_OUT);
+        anim.addUpdateListener(v -> {
+            float f = v.getAnimatedFraction();
+            hole.setRadius((float) v.getAnimatedValue(), f);
+        });
         anim.addListener(new AnimatorListenerAdapter() {
             private boolean cleaned;
             private void cleanup() {
@@ -116,8 +119,15 @@ public final class ThemeReveal {
             setClickable(true); // 动画期间挡住点击
         }
 
-        void setRadius(float r) {
+        void setRadius(float r, float fraction) {
             radius = r;
+            // 末尾 18% 柔化淡出，消除圆形边界到达屏幕角落时的生硬截断感
+            if (fraction > 0.82f) {
+                float fade = Math.max(0f, 1f - (fraction - 0.82f) / 0.18f);
+                paint.setAlpha(Math.round(255f * fade));
+            } else {
+                paint.setAlpha(255);
+            }
             invalidate();
         }
 

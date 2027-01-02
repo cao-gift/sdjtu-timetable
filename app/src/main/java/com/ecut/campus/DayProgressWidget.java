@@ -105,8 +105,6 @@ public final class DayProgressWidget extends AppWidgetProvider {
                 }
 
                 v.setOnClickPendingIntent(android.R.id.background, open);
-                v.setOnClickPendingIntent(R.id.wp_content, open);
-                v.setOnClickPendingIntent(R.id.wp_bg, open);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

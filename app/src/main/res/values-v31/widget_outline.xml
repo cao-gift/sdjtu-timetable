@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="WidgetCardOutline">
+        <item name="android:background">@drawable/w_outline_mask</item>
         <item name="android:clipToOutline">true</item>
     </style>
 </resources>

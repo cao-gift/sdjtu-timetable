@@ -52,4 +52,13 @@ public class SdjtuStudyStoreTest {
             assertFalse(SdjtuStudyStore.valid(PLAN, result));
         }
     }
+
+    @Test public void roomCacheValidOnlyOnSameCalendarDay() {
+        assertTrue(SdjtuStudyStore.isSameCacheDay("2027-01-02", "2027-01-02"));
+        assertTrue(SdjtuStudyStore.isSameCacheDay(" 2027-01-02 ", "2027-01-02"));
+        assertFalse(SdjtuStudyStore.isSameCacheDay("2027-01-02", "2027-01-03"));
+        assertFalse(SdjtuStudyStore.isSameCacheDay("", "2027-01-02"));
+        assertFalse(SdjtuStudyStore.isSameCacheDay(null, "2027-01-02"));
+        assertFalse(SdjtuStudyStore.isSameCacheDay("2027-01-02", ""));
+    }
 }

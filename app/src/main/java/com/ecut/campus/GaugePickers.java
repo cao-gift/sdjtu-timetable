@@ -136,11 +136,13 @@ public final class GaugePickers {
                             if (isToday) cell.setTypeface(Typeface.DEFAULT_BOLD);
                         }
                         cell.setOnClickListener(v -> {
+                            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
                             sel[0] = view[0];
                             sel[1] = view[1];
                             sel[2] = dd;
                             render[0].run();
                         });
+                        GaugeMotion.attachPress(cell, GaugeMotion.PRESS_ICON);
                     }
                     FrameLayout holder = new FrameLayout(a);
                     FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(a, 38), dp(a, 38));
@@ -155,16 +157,33 @@ public final class GaugePickers {
             }
         };
         prev.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             view[1]--;
             if (view[1] < 0) { view[1] = 11; view[0]--; }
             render[0].run();
+            if (GaugeMotion.enabled()) {
+                grid.animate().cancel();
+                grid.setTranslationX(-dp(a, 18));
+                grid.setAlpha(0.55f);
+                grid.animate().translationX(0f).alpha(1f).setDuration(GaugeMotion.DUR_STANDARD)
+                        .setInterpolator(GaugeMotion.EASE_OUT).start();
+            }
         });
         next.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             view[1]++;
             if (view[1] > 11) { view[1] = 0; view[0]++; }
             render[0].run();
+            if (GaugeMotion.enabled()) {
+                grid.animate().cancel();
+                grid.setTranslationX(dp(a, 18));
+                grid.setAlpha(0.55f);
+                grid.animate().translationX(0f).alpha(1f).setDuration(GaugeMotion.DUR_STANDARD)
+                        .setInterpolator(GaugeMotion.EASE_OUT).start();
+            }
         });
         todayBtn.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             Calendar t = Calendar.getInstance();
             sel[0] = view[0] = t.get(Calendar.YEAR);
             sel[1] = view[1] = t.get(Calendar.MONTH);
@@ -173,11 +192,8 @@ public final class GaugePickers {
         });
         render[0].run();
 
-        new AlertDialog.Builder(a)
-                .setView(root)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", (d, w) -> cb.picked(sel[0], sel[1], sel[2]))
-                .show();
+        GaugeDialog.sheet(a, "DATE · 选择日期", wholeWeek ? "选择所在周日期" : "选择日期", null, root,
+                "确定", () -> cb.picked(sel[0], sel[1], sel[2]), "取消", null, null);
     }
 
     /** 时间选择：时 / 分两个滚轮。 */
@@ -211,12 +227,8 @@ public final class GaugePickers {
         row.addView(colon);
         row.addView(pm, new LinearLayout.LayoutParams(dp(a, 72), -2));
 
-        new AlertDialog.Builder(a)
-                .setTitle(title)
-                .setView(row)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", (d, w) -> cb.picked(ph.getValue(), minVals[pm.getValue()]))
-                .show();
+        GaugeDialog.centerCustom(a, "TIME · 选择时间", title, null, row,
+                "确定", () -> cb.picked(ph.getValue(), minVals[pm.getValue()]), "取消", null, true);
     }
 
     private static NumberPicker wheel(Activity a, int min, int max, int value, String[] labels) {
@@ -239,6 +251,7 @@ public final class GaugePickers {
         t.setTextSize(22f);
         t.setTextColor(G.INK);
         t.setBackgroundResource(Ui.selectable(a, true));
+        GaugeMotion.attachPress(t, GaugeMotion.PRESS_ICON);
         return t;
     }
 

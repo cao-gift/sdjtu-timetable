@@ -55,6 +55,28 @@ public final class GaugeMenu {
         pw.setBackgroundDrawable(new ColorDrawable(0));
         pw.setOutsideTouchable(true);
         pw.setElevation(dp(10));
+        pw.setAnimationStyle(0);
+
+        final boolean[] dismissing = {false};
+        Runnable dismissSmooth = () -> {
+            if (dismissing[0] || !pw.isShowing()) return;
+            dismissing[0] = true;
+            if (!GaugeMotion.enabled()) {
+                pw.dismiss();
+                return;
+            }
+            box.animate().cancel();
+            box.animate()
+                    .scaleX(0.92f)
+                    .scaleY(0.92f)
+                    .alpha(0f)
+                    .setDuration(110L)
+                    .setInterpolator(GaugeMotion.EASE_EXIT)
+                    .withEndAction(() -> {
+                        if (pw.isShowing()) pw.dismiss();
+                    })
+                    .start();
+        };
 
         TypedValue ripple = new TypedValue();
         ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
@@ -92,8 +114,10 @@ public final class GaugeMenu {
                 tv.setMaxLines(2);
                 row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+                GaugeMotion.attachPress(row, GaugeMotion.PRESS_CARD);
                 row.setOnClickListener(v -> {
-                    pw.dismiss();
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    dismissSmooth.run();
                     pick.onPick(title);
                 });
                 row.setMinimumHeight(dp(44));
@@ -102,6 +126,30 @@ public final class GaugeMenu {
             }
         }
         pw.showAsDropDown(anchor, -dp(212) + anchor.getWidth() - dp(4), dp(2), Gravity.NO_GRAVITY);
+        if (GaugeMotion.enabled()) {
+            box.setAlpha(0f);
+            box.setScaleX(0.88f);
+            box.setScaleY(0.88f);
+            box.post(() -> {
+                box.setPivotX(Math.max(0f, box.getWidth() - dp(16)));
+                box.setPivotY(0f);
+                box.animate()
+                        .alpha(1f)
+                        .setDuration(GaugeMotion.DUR_MICRO)
+                        .setInterpolator(GaugeMotion.EASE_OUT)
+                        .start();
+                androidx.dynamicanimation.animation.SpringAnimation sx =
+                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+                sx.setSpring(GaugeMotion.snappy(1f));
+                sx.start();
+                androidx.dynamicanimation.animation.SpringAnimation sy =
+                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+                sy.setSpring(GaugeMotion.snappy(1f));
+                sy.start();
+            });
+        }
     }
 
     private int dp(float v) {

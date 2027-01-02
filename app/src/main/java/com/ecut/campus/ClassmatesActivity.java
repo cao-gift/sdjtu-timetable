@@ -201,7 +201,7 @@ public class ClassmatesActivity extends AppCompatActivity {
     private void importText(String text) {
         FriendStore.Friend f = FriendStore.add(this, text, null);
         if (f == null) {
-            GaugeNotice.showLong(this, "没认出课表分享码");
+            GaugeNotice.showLong(this, "未添加，分享码无效、同名记录重复或本地列表不可读");
             return;
         }
         GaugeNotice.show(this, "已添加「" + f.name + "」的课表 · " + f.shared.timetable.courses.size() + " 门");
@@ -242,7 +242,7 @@ public class ClassmatesActivity extends AppCompatActivity {
                     if ("删除".equals(t)) {
                         GaugeDialog.confirm(this, "DELETE · 删除同学", "删除「" + f.name + "」？",
                                 "只会删掉你手机上的这份课表。", "删除", true, () -> {
-                                    FriendStore.remove(this, f.id);
+                                    if (!FriendStore.remove(this, f.id)) GaugeNotice.showLong(this, "删除失败，原记录已保留");
                                     render();
                                 });
                     } else {
@@ -255,7 +255,9 @@ public class ClassmatesActivity extends AppCompatActivity {
                         GaugeDialog.sheet(this, "RENAME · 备注名", "改名", null, box,
                                 "保存", () -> {
                                     String n = et.getText().toString().trim();
-                                    if (!n.isEmpty()) FriendStore.rename(this, f.id, n);
+                                    if (!n.isEmpty() && !FriendStore.rename(this, f.id, n)) {
+                                        GaugeNotice.showLong(this, "改名失败，原记录已保留");
+                                    }
                                     render();
                                 }, "取消", null, null);
                     }

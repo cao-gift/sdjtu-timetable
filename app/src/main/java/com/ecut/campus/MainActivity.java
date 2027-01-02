@@ -53,6 +53,13 @@ public class MainActivity extends AppCompatActivity {
     private SettingsTab settings;
     private ViewGroup syncHost;
     private androidx.activity.OnBackPressedCallback settingsBackCallback;
+    private final android.os.Handler widgetUpdateHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable pendingWidgetRefresh;
+    private final FirstLoginSync.UiListener firstSyncListener = () -> {
+        if (isFinishing() || isDestroyed()) return;
+        refreshTimetableTab();
+        refreshSettingsTab();
+    };
     CampusSyncClient activeSync;
     private CampusSyncClient prewarmSync;
     boolean autoLoginBusy;
@@ -95,25 +102,26 @@ public class MainActivity extends AppCompatActivity {
             if (G.GLASS) dockBlur.setSource(container);
             else dockBlur.setVisibility(View.GONE);
         }
-        textDock.setOnTabSelectedListener(this::showTab);
+        textDock.setOnTabSelectedListener(tab -> showTab(tab, true));
         // 在课表页再点一次「课表」：回到本周（看别的周看迷路时最顺手的出口）
         textDock.setOnTabReselectedListener(tab -> {
             if (tab != TAB_TIMETABLE) return;
             int actual = actualCurrentWeek();
             if (Prefs.currentWeek(this) == actual) return;
-            Prefs.setCurrentWeek(this, actual);
-            refreshTimetableTab();
+            jumpToWeek(actual);
             GaugeNotice.show(this, "已回到本周（第 " + actual + " 周）");
         });
 
         bindTimetableTab();
+        FirstLoginSync.attachHost(this, syncHost, firstSyncListener,
+                () -> (isFinishing() || isDestroyed()) ? null : newWebViewForSync());
         runStartupMigrationsOnce();
 
         textDock.post(() -> {
             if (timetableView != null) timetableView.setBottomInset(dockInset());
         });
 
-        showTab(TAB_TIMETABLE);
+        showTab(TAB_TIMETABLE, false);
         // 冷启动先加载当前课表，再按所属学期定位到现实中的本周，onResume 就不必再刷一遍
         String today = WeekMath.todayDateLabel();
         if (!today.equals(lastShownDay)) {
@@ -129,7 +137,7 @@ public class MainActivity extends AppCompatActivity {
             int tab = ThemeReveal.restoreTab, page = ThemeReveal.restorePage;
             ThemeReveal.restoreTab = -1;
             ThemeReveal.restorePage = -1;
-            showTab(tab);
+            showTab(tab, false);
             if (tab == TAB_SETTINGS && page > 0 && page != R.id.settings_page_root) settings.showPage(page, false);
         }
         ThemeReveal.play(this);
@@ -330,13 +338,68 @@ public class MainActivity extends AppCompatActivity {
         settings.bind();
     }
 
+    private int tabTransitionToken;
+
     private void showTab(int tab) {
+        showTab(tab, true);
+    }
+
+    private void showTab(int tab, boolean animate) {
+        int prevTab = currentTab;
         currentTab = tab;
         if (tab == TAB_SETTINGS) ensureSettingsTab();
-        campusFragment.setVisibility(tab == TAB_TIMETABLE ? View.VISIBLE : View.GONE);
-        if (settingsFragment != null) settingsFragment.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        View incoming = tab == TAB_TIMETABLE ? campusFragment : settingsFragment;
+        View outgoing = tab == TAB_TIMETABLE ? settingsFragment : campusFragment;
+        int token = ++tabTransitionToken;
 
-        if (textDock != null && textDock.selectedTab() != tab) textDock.setSelected(tab, true);
+        if (animate && prevTab != tab && GaugeMotion.enabled() && incoming != null) {
+            float dir = tab > prevTab ? 1f : -1f;
+            float travel = 18f * getResources().getDisplayMetrics().density;
+            if (outgoing != null && outgoing.getVisibility() == View.VISIBLE) {
+                outgoing.animate().cancel();
+                outgoing.animate()
+                        .alpha(0f)
+                        .translationX(-dir * travel * 0.6f)
+                        .setDuration(GaugeMotion.DUR_MICRO)
+                        .setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> {
+                            if (tabTransitionToken == token) {
+                                outgoing.setVisibility(View.GONE);
+                                outgoing.setAlpha(1f);
+                                outgoing.setTranslationX(0f);
+                            }
+                        })
+                        .start();
+            }
+            incoming.animate().cancel();
+            incoming.setVisibility(View.VISIBLE);
+            incoming.setAlpha(0f);
+            incoming.setTranslationX(dir * travel);
+            incoming.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .setDuration(GaugeMotion.DUR_STANDARD)
+                    .setInterpolator(GaugeMotion.EASE_OUT)
+                    .withEndAction(() -> {
+                        if (dockBlur != null) dockBlur.markDirty();
+                    })
+                    .start();
+        } else {
+            if (campusFragment != null) {
+                campusFragment.animate().cancel();
+                campusFragment.setAlpha(1f);
+                campusFragment.setTranslationX(0f);
+                campusFragment.setVisibility(tab == TAB_TIMETABLE ? View.VISIBLE : View.GONE);
+            }
+            if (settingsFragment != null) {
+                settingsFragment.animate().cancel();
+                settingsFragment.setAlpha(1f);
+                settingsFragment.setTranslationX(0f);
+                settingsFragment.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+            }
+        }
+
+        if (textDock != null && textDock.selectedTab() != tab) textDock.setSelected(tab, animate);
         if (dockBlur != null) dockBlur.markDirty();
         updateBackNavigationState();
 
@@ -455,11 +518,11 @@ public class MainActivity extends AppCompatActivity {
 
                 @Override
                 public void onWeekSettling(int delta) {
-                    // 手指一松就先翻标题，不等吸附动画结束
+                    // 手指一松就先翻标题，带方向轻滚，不等吸附动画结束
                     int total = Prefs.totalWeeks(MainActivity.this);
                     int next = Math.max(1, Math.min(total, currentViewedWeek() + delta));
                     TextView title = campusFragment.findViewById(R.id.tv_week_title);
-                    if (title != null) title.setText(gaugeWeekTitle(next, total));
+                    if (title != null) GaugeMotion.rollText(title, gaugeWeekTitle(next, total), delta);
                 }
             });
             timetableView.setOnVerticalScrollListener(() -> {
@@ -487,20 +550,30 @@ public class MainActivity extends AppCompatActivity {
         View backToCurrent = campusFragment.findViewById(R.id.btn_back_to_current_week);
         if (backToCurrent != null) {
             backToCurrent.setOnClickListener(v -> jumpToWeek(actualCurrentWeek()));
+            GaugeMotion.attachPress(backToCurrent, GaugeMotion.PRESS_CHIP);
         }
 
         View syncBtn = campusFragment.findViewById(R.id.btn_sync_timetable);
-        if (syncBtn != null) syncBtn.setOnClickListener(v -> syncTimetable());
+        if (syncBtn != null) {
+            syncBtn.setOnClickListener(v -> syncTimetable());
+            GaugeMotion.attachPress(syncBtn, GaugeMotion.PRESS_ICON);
+        }
 
         View addBtn = campusFragment.findViewById(R.id.btn_add_course);
-        if (addBtn != null) addBtn.setOnClickListener(v -> {
-            int day = WeekMath.todayDayOfWeek();
-            if (Prefs.displayDays(this) == 5) day = Math.min(5, day);
-            openCourseEditor(null, day, 1);
-        });
+        if (addBtn != null) {
+            addBtn.setOnClickListener(v -> {
+                int day = WeekMath.todayDayOfWeek();
+                if (Prefs.displayDays(this) == 5) day = Math.min(5, day);
+                openCourseEditor(null, day, 1);
+            });
+            GaugeMotion.attachPress(addBtn, GaugeMotion.PRESS_ICON);
+        }
 
         View moreBtn = campusFragment.findViewById(R.id.btn_more);
-        if (moreBtn != null) moreBtn.setOnClickListener(this::showTimetableMenu);
+        if (moreBtn != null) {
+            moreBtn.setOnClickListener(this::showTimetableMenu);
+            GaugeMotion.attachPress(moreBtn, GaugeMotion.PRESS_ICON);
+        }
     }
 
     /** 「⋯」：保留高频项，作业待办全局汇总与分享/设置一键直达。 */
@@ -542,10 +615,19 @@ public class MainActivity extends AppCompatActivity {
         WeekPickerDialog.show(this, currentViewedWeek(), Prefs.totalWeeks(this), actualCurrentWeek());
     }
 
-    /** 跳到某周并重画（选周旋钮、回本周按钮共用）。 */
+    /** 跳到某周并重画（选周旋钮、回本周按钮共用），带方向感轻滑与周数里程表轻滚。 */
     void jumpToWeek(int week) {
-        Prefs.setCurrentWeek(this, week);
+        int prev = currentViewedWeek();
+        int total = Prefs.totalWeeks(this);
+        int clamped = Math.max(1, Math.min(total, week));
+        int dir = Integer.compare(clamped, prev);
+        Prefs.setCurrentWeek(this, clamped);
         refreshTimetableTab();
+        if (dir != 0) {
+            TextView weekTitle = campusFragment == null ? null : campusFragment.findViewById(R.id.tv_week_title);
+            if (weekTitle != null) GaugeMotion.rollText(weekTitle, gaugeWeekTitle(clamped, total), dir);
+            if (timetableView != null) timetableView.animateWeekArrival(dir);
+        }
     }
 
 
@@ -618,7 +700,6 @@ public class MainActivity extends AppCompatActivity {
         if (backToCurrentBtn != null) {
             int actual = actualCurrentWeek();
             boolean showBack = !start.isEmpty() && week != actual;
-            backToCurrentBtn.setVisibility(showBack ? View.VISIBLE : View.GONE);
             if (showBack) {
                 backToCurrentBtn.setText(String.format(java.util.Locale.US, "回第 %02d 周", actual));
                 backToCurrentBtn.setTextColor(G.alarm());
@@ -629,6 +710,7 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 backToCurrentBtn.setOnClickListener(null);
             }
+            GaugeMotion.setVisible(backToCurrentBtn, showBack, -8f, 0f, 0.88f);
         }
 
         TextView subtitle = campusFragment.findViewById(R.id.tv_semester_subtitle);
@@ -674,6 +756,7 @@ public class MainActivity extends AppCompatActivity {
             timetableView.setTotalWeeks(total);
             timetableView.setShowInactiveCourses(Prefs.showInactiveCourses(this));
             timetableView.setShowCourseCode(Prefs.showCourseCode(this));
+            timetableView.setDimPastItems(Prefs.dimPastCourses(this));
             timetableView.setHiddenLocationPhrases(Prefs.hiddenLocationPhrases(this));
             timetableView.setFitAllSections(Prefs.fitAllSections(this));
             timetableView.setWarnCourses(com.ecut.campus.fun.FunPrefs.absenceWarnings(this, currentTimetable, total));
@@ -706,7 +789,7 @@ public class MainActivity extends AppCompatActivity {
                 timetableView.overflowCustomCoursesForWeek(week);
         int total = overflowExams.size() + overflowCourses.size();
         if (total == 0) {
-            bar.setVisibility(View.GONE);
+            GaugeMotion.setVisible(bar, false, 0f, -6f, 1f);
             bar.setOnClickListener(null);
             return;
         }
@@ -726,7 +809,7 @@ public class MainActivity extends AppCompatActivity {
             label = "● 本周另有 " + overflowExams.size() + " 场考试与 " + overflowCourses.size() + " 门网格外课程（点此查看）";
         }
         bar.setText(label);
-        bar.setVisibility(View.VISIBLE);
+        GaugeMotion.setVisible(bar, true, 0f, -6f, 1f);
         bar.setOnClickListener(v -> {
             StringBuilder sb = new StringBuilder();
             long now = System.currentTimeMillis();
@@ -809,21 +892,28 @@ public class MainActivity extends AppCompatActivity {
         if (btn == null) return;
         boolean busy = activeSync != null && activeSync.isRunning();
         btn.setEnabled(!busy);
-        btn.setAlpha(busy ? 0.55f : 1f);
+        btn.animate().alpha(busy ? 0.55f : 1f).setDuration(GaugeMotion.DUR_MICRO)
+                .setInterpolator(GaugeMotion.EASE_OUT).start();
         if (busy) {
-            if (android.animation.ValueAnimator.areAnimatorsEnabled() && syncSpinAnim == null) {
-                syncSpinAnim = android.animation.ObjectAnimator.ofFloat(btn, View.ROTATION, 0f, 360f);
-                syncSpinAnim.setDuration(900L);
+            if (GaugeMotion.enabled() && syncSpinAnim == null) {
+                float startDeg = btn.getRotation() % 360f;
+                syncSpinAnim = android.animation.ObjectAnimator.ofFloat(btn, View.ROTATION, startDeg, startDeg + 360f);
+                syncSpinAnim.setDuration(860L);
                 syncSpinAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
                 syncSpinAnim.setInterpolator(new android.view.animation.LinearInterpolator());
                 syncSpinAnim.start();
             }
         } else {
+            boolean wasSpinning = syncSpinAnim != null;
             if (syncSpinAnim != null) {
                 syncSpinAnim.cancel();
                 syncSpinAnim = null;
             }
-            btn.setRotation(0f);
+            if (wasSpinning) {
+                GaugeMotion.settleRotationToZero(btn);
+            } else {
+                btn.setRotation(0f);
+            }
         }
     }
 
@@ -847,6 +937,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        FirstLoginSync.detachHost(firstSyncListener);
+        cancelPendingWidgetRefresh();
         if (syncSpinAnim != null) {
             syncSpinAnim.cancel();
             syncSpinAnim = null;
@@ -867,8 +959,10 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == WebShellActivity.REQ_SDJTU_TIMETABLE || requestCode == WebShellActivity.REQ_SDJTU_GRADES) {
             if (resultCode == Activity.RESULT_OK) {
-                MainSyncHelper.startSilentSync(this, requestCode == WebShellActivity.REQ_SDJTU_TIMETABLE
-                        ? CampusSyncClient.Kind.TIMETABLE : CampusSyncClient.Kind.GRADES, false);
+                CampusSyncClient.Kind kind = requestCode == WebShellActivity.REQ_SDJTU_TIMETABLE
+                        ? CampusSyncClient.Kind.TIMETABLE : CampusSyncClient.Kind.GRADES;
+                FirstLoginSync.triggerIfEligible(this,
+                        () -> MainSyncHelper.startSilentSync(this, kind, false));
             }
         } else if (requestCode == TimetableFiles.REQ_IMPORT_JSON && resultCode == Activity.RESULT_OK && data != null) {
             TimetableFiles.importFrom(this, data.getData(), () -> {
@@ -883,9 +977,13 @@ public class MainActivity extends AppCompatActivity {
         } else if (requestCode == WidgetBg.REQ_PICK && resultCode == Activity.RESULT_OK && data != null) {
             android.net.Uri picked = data.getData();
             if (settings != null) settings.onWidgetImagePicked(picked);
-            else Bg.run(() -> {
-                if (WidgetBg.importFrom(getApplicationContext(), picked)) ClassWidget.updateAll(getApplicationContext());
-            });
+            else if (picked != null) {
+                long generation = WidgetBg.beginImport();
+                Bg.run(() -> {
+                    if (WidgetBg.importFrom(getApplicationContext(), picked, generation, null))
+                        ClassWidget.updateAll(getApplicationContext());
+                });
+            }
         }
     }
 
@@ -906,14 +1004,34 @@ public class MainActivity extends AppCompatActivity {
                 "知道了", null, null);
     }
 
+    private void cancelPendingWidgetRefresh() {
+        if (pendingWidgetRefresh != null) {
+            widgetUpdateHandler.removeCallbacks(pendingWidgetRefresh);
+            pendingWidgetRefresh = null;
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        cancelPendingWidgetRefresh();
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
-        // 离开 App 时（课表/作息可能刚改过）顺手重排课前提醒、刷新桌面小组件
+        // 离开 App 时重排课前提醒；桌面小组件刷新延迟到桌面返回动画结束后再下发，
+        // 避免 Android 12+ / OriginOS 小组件回弹缩放动画中途收到 RemoteViews 更新导致黑杠/闪烁。
         ClassReminder.reschedule(this);
         ExamReminder.reschedule(this);
         TodoReminder.reschedule(this);
-        ClassWidget.updateAll(this);
+        cancelPendingWidgetRefresh();
+        android.content.Context app = getApplicationContext();
+        pendingWidgetRefresh = () -> {
+            pendingWidgetRefresh = null;
+            Bg.run(() -> ClassWidget.updateAll(app));
+        };
+        widgetUpdateHandler.postDelayed(pendingWidgetRefresh, 750L);
     }
 
 
@@ -932,12 +1050,17 @@ public class MainActivity extends AppCompatActivity {
         skipNextResumeRefresh = false;
         if (!Prefs.isPrivacyAccepted(this)) {
             PrivacyConsent.showFirstLaunchIfNeeded(this, this::onPrivacyAccepted);
-        } else if (!justCreated) {
-            Updater.autoCheck(this, this::refreshUpdateBadges);
-            // 用户从系统设置重新开启通知权限或单个通知渠道返回后，立刻恢复提醒排程
-            ClassReminder.reschedule(this);
-            ExamReminder.reschedule(this);
-            TodoReminder.reschedule(this);
+        } else {
+            if (!justCreated) {
+                Updater.autoCheck(this, this::refreshUpdateBadges);
+                // 用户从系统设置重新开启通知权限或单个通知渠道返回后，立刻恢复提醒排程
+                ClassReminder.reschedule(this);
+                ExamReminder.reschedule(this);
+                TodoReminder.reschedule(this);
+            }
+            if ((activeSync == null || !activeSync.isRunning()) && !autoLoginBusy) {
+                FirstLoginSync.triggerIfEligible(this);
+            }
         }
         // onCreate 刚刷新过一遍，冷启动不重复读盘重绘
         if (justCreated && !dayChanged) return;

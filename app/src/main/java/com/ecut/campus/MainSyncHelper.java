@@ -82,7 +82,8 @@ final class MainSyncHelper {
                         SdjtuAutoLogin.resetManualFailures(a);
                         a.refreshSettingsTab();
                         a.refreshTimetableTab();
-                        GaugeNotice.show(a, "自动登录完成，已连接教务系统");
+                        FirstLoginSync.triggerIfEligible(a,
+                                () -> GaugeNotice.show(a, "自动登录完成，已连接教务系统"));
                     }
 
                     @Override

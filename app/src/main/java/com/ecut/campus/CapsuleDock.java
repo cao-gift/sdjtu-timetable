@@ -60,7 +60,13 @@ public class CapsuleDock extends View {
     private int selected = 0;
     /** 选中块中心所在的位置，单位「格」（0..n-1，可以是小数）。 */
     private float pos = 0f;
+    /** 选中块平滑拉伸因子（拖动中展开至 1.07、按下轻压至 0.96，统一弹簧过渡）。 */
+    private float pillStretch = 1f;
+    private float pillVelocity = 0f;
+    private final float[] badgeScale = new float[LABELS.length];
     private SpringAnimation springAnim;
+    private SpringAnimation stretchSpring;
+    private final SpringAnimation[] badgeSprings = new SpringAnimation[LABELS.length];
     private VelocityTracker velocityTracker;
     private OnTabSelectedListener listener;
     private OnTabSelectedListener reselect;
@@ -138,7 +144,33 @@ public class CapsuleDock extends View {
         if (index < 0 || index >= badges.length || badges[index] == show) return;
         badges[index] = show;
         a11yHelper.invalidateVirtualView(index);
-        invalidate();
+        float target = show ? 1f : 0f;
+        if (badgeSprings[index] != null) {
+            badgeSprings[index].cancel();
+            badgeSprings[index] = null;
+        }
+        if (!GaugeMotion.enabled() || !isAttachedToWindow()) {
+            badgeScale[index] = target;
+            invalidate();
+            return;
+        }
+        FloatValueHolder holder = new FloatValueHolder(badgeScale[index] * SPRING_SCALE);
+        SpringAnimation anim = new SpringAnimation(holder);
+        anim.setSpring(GaugeMotion.snappy(target * SPRING_SCALE));
+        anim.setMinimumVisibleChange(1f);
+        anim.addUpdateListener((a, val, vel) -> {
+            badgeScale[index] = Math.max(0f, val / SPRING_SCALE);
+            invalidate();
+        });
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (badgeSprings[index] == a) badgeSprings[index] = null;
+            if (!canceled) {
+                badgeScale[index] = target;
+                invalidate();
+            }
+        });
+        badgeSprings[index] = anim;
+        anim.start();
     }
 
     private void cancelSpring() {
@@ -146,20 +178,48 @@ public class CapsuleDock extends View {
             springAnim.cancel();
             springAnim = null;
         }
+        pillVelocity = 0f;
+    }
+
+    private void animateStretchTo(float target) {
+        if (stretchSpring != null) {
+            stretchSpring.cancel();
+            stretchSpring = null;
+        }
+        if (!GaugeMotion.enabled()) {
+            pillStretch = target;
+            invalidate();
+            return;
+        }
+        FloatValueHolder holder = new FloatValueHolder(pillStretch * SPRING_SCALE);
+        SpringAnimation anim = new SpringAnimation(holder);
+        anim.setSpring(GaugeMotion.snappy(target * SPRING_SCALE));
+        anim.setMinimumVisibleChange(1f);
+        anim.addUpdateListener((a, val, vel) -> {
+            pillStretch = val / SPRING_SCALE;
+            invalidate();
+        });
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (stretchSpring == a) stretchSpring = null;
+            if (!canceled) {
+                pillStretch = target;
+                invalidate();
+            }
+        });
+        stretchSpring = anim;
+        anim.start();
     }
 
     private void animateTo(int index, float slotVelocityPerSec) {
         cancelSpring();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             pos = index;
             invalidate();
             return;
         }
         FloatValueHolder holder = new FloatValueHolder(pos * SPRING_SCALE);
         SpringAnimation anim = new SpringAnimation(holder);
-        SpringForce force = new SpringForce(index * SPRING_SCALE)
-                .setStiffness(420f)
-                .setDampingRatio(0.72f);
+        SpringForce force = GaugeMotion.smooth(index * SPRING_SCALE);
         anim.setSpring(force);
         anim.setMinimumVisibleChange(1f);
         if (slotVelocityPerSec != 0f) {
@@ -168,10 +228,12 @@ public class CapsuleDock extends View {
         }
         anim.addUpdateListener((animation, value, velocity) -> {
             pos = value / SPRING_SCALE;
+            pillVelocity = velocity / SPRING_SCALE;
             invalidate();
         });
         anim.addEndListener((animation, canceled, value, velocity) -> {
             if (springAnim == animation) springAnim = null;
+            pillVelocity = 0f;
             if (!canceled) {
                 pos = index;
                 invalidate();
@@ -222,6 +284,7 @@ public class CapsuleDock extends View {
                 dragging = false;
                 lastHoverTab = selected;
                 pressedSlot = Math.round(slotAt(e.getX(), pad(), cell, LABELS.length));
+                if (pressedSlot == selected) animateStretchTo(0.955f);
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE: {
@@ -230,6 +293,7 @@ public class CapsuleDock extends View {
                     dragging = true;
                     pressedSlot = -1;
                     cancelSpring();
+                    animateStretchTo(1.065f);
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 }
                 if (dragging) {
@@ -255,6 +319,7 @@ public class CapsuleDock extends View {
                         : (pressedSlot >= 0 ? pressedSlot : Math.round(slotAt(e.getX(), pad(), cell, LABELS.length)));
                 dragging = false;
                 pressedSlot = -1;
+                animateStretchTo(1f);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 if (!wasDrag) performClick();
                 selectTabByUser(target, wasDrag, velSlots);
@@ -264,6 +329,7 @@ public class CapsuleDock extends View {
                 recycleVelocity();
                 dragging = false;
                 pressedSlot = -1;
+                animateStretchTo(1f);
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 animateTo(selected, 0f);
                 return true;
@@ -282,6 +348,16 @@ public class CapsuleDock extends View {
     @Override
     protected void onDetachedFromWindow() {
         cancelSpring();
+        if (stretchSpring != null) {
+            stretchSpring.cancel();
+            stretchSpring = null;
+        }
+        for (int i = 0; i < badgeSprings.length; i++) {
+            if (badgeSprings[i] != null) {
+                badgeSprings[i].cancel();
+                badgeSprings[i] = null;
+            }
+        }
         recycleVelocity();
         super.onDetachedFromWindow();
     }
@@ -336,10 +412,13 @@ public class CapsuleDock extends View {
 
         float cell = cellWidth();
         float p = pad();
-        float stretch = dragging ? 1.06f : 1f;
+        float speedStretch = Math.min(0.045f, Math.abs(pillVelocity) * 0.008f);
+        float stretch = pillStretch + speedStretch;
         float cx = p + cell * (pos + 0.5f);
-        float halfW = cell / 2f * stretch;
-        tmp.set(cx - halfW, p, cx + halfW, h - p);
+        float halfW = Math.min((w - p * 2f) / 2f, cell / 2f * stretch);
+        float left = Math.max(p, cx - halfW);
+        float right = Math.min(w - p, cx + halfW);
+        tmp.set(left, p, right, h - p);
         pillPaint.setColor(pillColor);
         float pr = tmp.height() / 2f;
         canvas.drawRoundRect(tmp, pr, pr, pillPaint);
@@ -373,9 +452,9 @@ public class CapsuleDock extends View {
             Paint.FontMetrics fm = textPaint.getFontMetrics();
             float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
             canvas.drawText(LABELS[i], startX + iconSize + gap + textW / 2f, baseline, textPaint);
-            if (badges[i]) {
+            if (badgeScale[i] > 0.01f) {
                 badgePaint.setColor(G.alarm());
-                float dotR = 3.5f * density;
+                float dotR = 3.5f * density * badgeScale[i];
                 float dotX = startX + total + 5f * density;
                 float dotY = h / 2f - 6.5f * density;
                 canvas.drawCircle(dotX, dotY, dotR, badgePaint);

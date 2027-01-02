@@ -112,11 +112,43 @@ public final class PinWidgetActivity extends AppCompatActivity {
         steps = findViewById(R.id.pin_steps);
         primary = findViewById(R.id.btn_pin_primary);
         secondary = findViewById(R.id.btn_pin_secondary);
-        findViewById(R.id.pin_scrim).setOnClickListener(v -> finish());
-        findViewById(R.id.btn_pin_close).setOnClickListener(v -> finish());
+        View scrim = findViewById(R.id.pin_scrim);
+        scrim.setOnClickListener(v -> finish());
+        View closeBtn = findViewById(R.id.btn_pin_close);
+        closeBtn.setOnClickListener(v -> finish());
+        GaugeMotion.attachPress(primary, GaugeMotion.PRESS_BUTTON);
+        GaugeMotion.attachPress(secondary, GaugeMotion.PRESS_BUTTON);
+        GaugeMotion.attachPress(closeBtn, GaugeMotion.PRESS_ICON);
         manualLauncher = ignoresPin();
         bindWidget();
         showStart();
+
+        if (GaugeMotion.enabled()) {
+            scrim.setAlpha(0f);
+            scrim.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                    .setInterpolator(GaugeMotion.EASE_OUT).start();
+            card.setAlpha(0f);
+            card.setTranslationY(24f * d);
+            card.setScaleX(0.96f);
+            card.setScaleY(0.96f);
+            card.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                    .setInterpolator(GaugeMotion.EASE_OUT).start();
+            androidx.dynamicanimation.animation.SpringAnimation sy =
+                    new androidx.dynamicanimation.animation.SpringAnimation(
+                            card, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f);
+            sy.setSpring(GaugeMotion.smooth(0f));
+            sy.start();
+            androidx.dynamicanimation.animation.SpringAnimation sx =
+                    new androidx.dynamicanimation.animation.SpringAnimation(
+                            card, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+            sx.setSpring(GaugeMotion.snappy(1f));
+            sx.start();
+            androidx.dynamicanimation.animation.SpringAnimation scy =
+                    new androidx.dynamicanimation.animation.SpringAnimation(
+                            card, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+            scy.setSpring(GaugeMotion.snappy(1f));
+            scy.start();
+        }
     }
 
     @Override
@@ -353,11 +385,12 @@ public final class PinWidgetActivity extends AppCompatActivity {
         ui.removeCallbacks(timeout);
         ui.removeCallbacks(afterReturn);
         status.setText("已添加，回桌面看看吧。");
-        steps.setVisibility(View.GONE);
-        findViewById(R.id.btn_pin_try).setVisibility(View.GONE);
-        secondary.setVisibility(View.GONE);
+        GaugeMotion.fadeVisibility(steps, false);
+        GaugeMotion.fadeVisibility(findViewById(R.id.btn_pin_try), false);
+        GaugeMotion.fadeVisibility(secondary, false);
         primary.setText("已添加");
         primary.setEnabled(false);
+        GaugeMotion.pop(primary, 0.94f);
         ClassWidget.updateAll(this);
         ui.postDelayed(this::finish, 1100);
     }

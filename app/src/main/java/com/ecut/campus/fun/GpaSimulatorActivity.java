@@ -142,6 +142,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
             cbg.setCornerRadius(Ui.dp(this, G.SMALL_RADIUS));
             cbg.setColor(G.CHIP);
             chip.setBackground(cbg);
+            com.ecut.campus.GaugeMotion.attachPress(chip, com.ecut.campus.GaugeMotion.PRESS_CHIP);
             chip.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 etTargetGpa.setText(val);
@@ -199,6 +200,7 @@ public class GpaSimulatorActivity extends AppCompatActivity {
         ibg.setColor(G.CARD);
         ibg.setStroke(Math.max(1, Ui.dp(this, 1)), G.CARD_STROKE);
         importCurBtn.setBackground(ibg);
+        com.ecut.campus.GaugeMotion.attachPress(importCurBtn, com.ecut.campus.GaugeMotion.PRESS_CHIP);
         importCurBtn.setOnClickListener(v -> importCurrentSemesterCourses());
         simHeadRow.addView(importCurBtn);
         col.addView(simHeadRow, shLp);
@@ -332,7 +334,12 @@ public class GpaSimulatorActivity extends AppCompatActivity {
     }
 
     private void refreshAll() {
-        tvBaseGpa.setText(baseline.credits > 0 ? String.format(Locale.US, "%.2f", baseline.gpa) : "—");
+        if (baseline.credits > 0) {
+            com.ecut.campus.GaugeMotion.animateNumber(tvBaseGpa, baseline.gpa, "%.2f");
+        } else {
+            com.ecut.campus.GaugeMotion.resetNumber(tvBaseGpa);
+            tvBaseGpa.setText("—");
+        }
         if (baseline.credits <= 0) {
             tvBaseMeta.setText(R.string.text_gpa_simulator_activity_tv_base_meta);
         } else {
@@ -379,7 +386,12 @@ public class GpaSimulatorActivity extends AppCompatActivity {
 
     private void refreshProjection() {
         GpaSimulator.Projection p = GpaSimulator.project(baseline, planned);
-        tvProjGpa.setText(p.totalCredits > 0 ? String.format(Locale.US, "%.2f", p.projectedGpa) : "—");
+        if (p.totalCredits > 0) {
+            com.ecut.campus.GaugeMotion.animateNumber(tvProjGpa, p.projectedGpa, "%.2f");
+        } else {
+            com.ecut.campus.GaugeMotion.resetNumber(tvProjGpa);
+            tvProjGpa.setText("—");
+        }
         if (planned.isEmpty()) {
             tvProjMeta.setText("添加课程或点右上角「导入在读课」实时测算");
             tvProjMeta.setTextColor(G.MUTE);

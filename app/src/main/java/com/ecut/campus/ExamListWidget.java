@@ -109,8 +109,6 @@ public final class ExamListWidget extends AppWidgetProvider {
                 v.setPendingIntentTemplate(R.id.wel_list, tplPi);
 
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
-                v.setOnClickPendingIntent(R.id.wel_content, openPi);
-                v.setOnClickPendingIntent(R.id.wel_bg, openPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

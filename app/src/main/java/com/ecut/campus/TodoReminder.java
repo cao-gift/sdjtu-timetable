@@ -32,9 +32,7 @@ public final class TodoReminder {
     static final int NOTIF_ID = 2104;
     private static final int REQ = 64;
     private static final long LATE_GRACE_MS = 3 * 60_000L;
-    private static final String EX_IDS = "todo_ids";
     private static final String EX_FIRE_AT = "fire_at";
-    private static final String EX_TRIGGER_KEYS = "todo_trigger_keys";
     private static final String KEY_DELIVERED_SET = "todo_delivered_keys";
 
     private TodoReminder() {}
@@ -69,35 +67,34 @@ public final class TodoReminder {
 
     public static void reschedule(Context c) {
         if (c == null) return;
+        Context app = c.getApplicationContext();
+        Wake.enqueue(app, Receiver.class, () -> scheduleNow(app, false));
+    }
+
+    private static void scheduleNow(Context c, boolean afterAlarm) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        am.cancel(pending(c, null));
-        if (!Notify.canNotifyChannel(c, CH)) return;
-
+        if (!Prefs.isPrivacyAccepted(c) || !Notify.canNotifyChannel(c, CH)) {
+            am.cancel(pending(c, null));
+            return;
+        }
         long now = System.currentTimeMillis();
-        CourseTodo book = CourseTodoStore.load(c);
+        CourseTodoStore.LoadResult result = CourseTodoStore.loadDetailed(c);
+        if (result.corrupted) return; // 短暂读失败不能取消原有计划。
+        CourseTodo book = result.book;
         Set<String> delivered = loadDelivered(c);
         List<CourseTodo.DeadlineTrigger> batch =
                 book.pendingRemindersInWindow(now - LATE_GRACE_MS, now, delivered);
-        if (batch.isEmpty()) return;
-
-        String[] ids = new String[batch.size()];
-        String[] keys = new String[batch.size()];
-        long earliestFire = Long.MAX_VALUE;
-        for (int idx = 0; idx < batch.size(); idx++) {
-            CourseTodo.DeadlineTrigger t = batch.get(idx);
-            ids[idx] = t.item.id;
-            keys[idx] = CourseTodo.triggerKey(t);
-            if (t.fireAtMillis < earliestFire) earliestFire = t.fireAtMillis;
+        if (batch.isEmpty()) {
+            am.cancel(pending(c, null));
+            return;
         }
-        Intent i = new Intent(c, Receiver.class);
-        i.putExtra(EX_IDS, ids);
-        i.putExtra(EX_FIRE_AT, earliestFire);
-        i.putExtra(EX_TRIGGER_KEYS, keys);
-
-        long fire = Math.max(now + 1_500L, earliestFire);
-        PendingIntent pi = pending(c, i);
-        Wake.at(c, fire, pi);
+        long earliest = Long.MAX_VALUE;
+        for (var trigger : batch) earliest = Math.min(earliest, trigger.fireAtMillis);
+        // 仅传触发时间，避免大批待办或考试的 ID 和文本超出 Binder 容量。
+        Intent alarm = new Intent(c, Receiver.class).putExtra(EX_FIRE_AT, earliest);
+        long delay = afterAlarm && earliest <= now ? 30_000L : 1_500L;
+        Wake.at(c, Math.max(now + delay, earliest), pending(c, alarm));
     }
 
     private static PendingIntent pending(Context c, Intent extras) {
@@ -115,31 +112,18 @@ public final class TodoReminder {
         }
         if (!Notify.canNotifyChannel(c, CH)) return;
 
-        String[] rawIds = data.getStringArrayExtra(EX_IDS);
-        String[] rawKeys = data.getStringArrayExtra(EX_TRIGGER_KEYS);
-        if (rawIds == null || rawIds.length == 0) return;
-
-        Set<String> delivered = loadDelivered(c);
-        Set<String> targetIds = new HashSet<>();
-        List<String> keysToMark = new ArrayList<>();
-        for (int idx = 0; idx < rawIds.length; idx++) {
-            String key = (rawKeys != null && idx < rawKeys.length) ? rawKeys[idx] : null;
-            if (key != null && !key.isEmpty()) {
-                if (delivered.contains(key)) continue;
-                keysToMark.add(key);
-            }
-            targetIds.add(rawIds[idx]);
-        }
-        if (targetIds.isEmpty()) return;
-
-        CourseTodo book = CourseTodoStore.load(c);
         long now = System.currentTimeMillis();
+        long fire = data.getLongExtra(EX_FIRE_AT, now);
+        if (fire > now) return;
+        // 重查当前数据。延迟到达时只允许补发当前时点，不沿用旧广播的项目或去重键。
+        long since = Math.max(now - 12L * 60 * 60_000, Math.min(fire - 1, now - LATE_GRACE_MS));
+        List<String> keysToMark = new ArrayList<>();
         List<CourseTodo.Item> active = new ArrayList<>();
-        for (CourseTodo.Item it : book.items) {
-            if (it == null || it.done || !targetIds.contains(it.id)) continue;
-            // 二次核验当前时刻确实位于该待办的有效提醒窗口内（作业延期后拒绝提前发送旧提醒）
-            if (!CourseTodo.isDueForReminderAt(it, now)) continue;
-            active.add(it);
+        CourseTodo book = CourseTodoStore.load(c);
+        for (var t : book.pendingRemindersInWindow(since, now, loadDelivered(c))) {
+            if (t.fireAtMillis > now || !CourseTodo.isDueForReminderAt(t.item, now)) continue;
+            active.add(t.item);
+            keysToMark.add(CourseTodo.triggerKey(t));
         }
         if (active.isEmpty()) return;
 
@@ -198,14 +182,15 @@ public final class TodoReminder {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
-            if (intent == null) return;
-            if (intent.getAction() == null) {
-                post(c, intent);
-                ClassWidget.updateAll(c);
-            } else if (!NextClassNotice.isSystemRefresh(intent.getAction())) {
-                return;
-            }
-            reschedule(c);
+            if (intent == null || c == null) return;
+            boolean alarm = intent.getAction() == null;
+            if (!alarm && !NextClassNotice.isSystemRefresh(intent.getAction())) return;
+            Context app = c.getApplicationContext();
+            Wake.receive(this, app, () -> {
+                if (alarm && Prefs.isPrivacyAccepted(app)) Wake.safely(app, () -> post(app, intent));
+                Wake.safely(app, () -> scheduleNow(app, alarm));
+                if (alarm && Prefs.isPrivacyAccepted(app)) ClassWidget.updateAll(app);
+            });
         }
     }
 }

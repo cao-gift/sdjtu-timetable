@@ -17,7 +17,6 @@ import com.ecut.campus.data.TimetableStore;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 后台约每 6 小时静默同步一次当前学期课表；
@@ -44,9 +43,22 @@ public class TimetableCheckWorker extends Worker {
         wm.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, req);
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean aborted = new java.util.concurrent.atomic.AtomicBoolean();
+    private final CountDownLatch done = new CountDownLatch(1);
+    private volatile CampusSyncClient client;
+
+    @Override public void onStopped() {
+        aborted.set(true);
+        CampusSyncClient current = client;
+        if (current != null) current.stopReading();
+        done.countDown();
+        super.onStopped();
+    }
+
     @NonNull
     @Override
     public Result doWork() {
+        long epoch = CampusSyncClient.dataEpoch();
         Context ctx = getApplicationContext();
         if (!Prefs.isPrivacyAccepted(ctx) || !Prefs.scheduleChangeNotify(ctx)) {
             return Result.success();
@@ -62,16 +74,18 @@ public class TimetableCheckWorker extends Worker {
         if (!sessionReady && !canSignIn) {
             return Result.success();
         }
-        CountDownLatch done = new CountDownLatch(1);
-        final CampusSyncClient[] client = new CampusSyncClient[1];
-        final AtomicBoolean aborted = new AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger(0);
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         // 0=timeout, 1=success, 2=failure, 3=login_required
         main.post(() -> {
-            if (aborted.get()) return;
+            if (aborted.get() || isStopped() || epoch != CampusSyncClient.dataEpoch()
+                    || !Prefs.isPrivacyAccepted(ctx) || !Prefs.scheduleChangeNotify(ctx)) {
+                state.compareAndSet(0, 1);
+                done.countDown();
+                return;
+            }
             try {
-                client[0] = CampusSyncClient.startLazyBackground(ctx, () -> new WebView(ctx),
+                client = CampusSyncClient.startLazyBackground(ctx, () -> new WebView(ctx),
                         CampusSyncClient.Kind.TIMETABLE, new CampusSyncClient.Callback() {
                             @Override public void onSuccess(int count) {
                                 state.compareAndSet(0, 1);
@@ -89,7 +103,8 @@ public class TimetableCheckWorker extends Worker {
                                 state.compareAndSet(0, 1);
                                 done.countDown();
                             }
-                        });
+                        }, () -> aborted.get() || isStopped() || epoch != CampusSyncClient.dataEpoch());
+                if (aborted.get() || isStopped()) client.cancel();
             } catch (Throwable t) {
                 state.compareAndSet(0, 2);
                 done.countDown();
@@ -101,8 +116,10 @@ public class TimetableCheckWorker extends Worker {
             Thread.currentThread().interrupt();
         } finally {
             aborted.set(true);
+            CampusSyncClient current = client;
+            if (current != null) current.stopReading();
             main.post(() -> {
-                if (client[0] != null) client[0].cancel();
+                if (client != null) client.cancel();
             });
         }
         int outcome = state.get();

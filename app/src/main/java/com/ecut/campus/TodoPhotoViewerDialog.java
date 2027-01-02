@@ -113,30 +113,69 @@ final class TodoPhotoViewerDialog {
 
         final int[] decodeSeq = {0};
         final boolean[] dismissed = {false};
+        final boolean[] barsVisible = {true};
+        final int[] lastSwitchDir = {0};
         final Context appCtx = a.getApplicationContext();
+
+        Runnable closeSmooth = () -> {
+            if (dismissed[0]) return;
+            dismissed[0] = true;
+            if (!GaugeMotion.enabled() || a.isFinishing() || a.isDestroyed()) {
+                d.dismiss();
+                return;
+            }
+            root.animate().cancel();
+            root.animate()
+                    .alpha(0f)
+                    .scaleX(0.96f)
+                    .scaleY(0.96f)
+                    .setDuration(GaugeMotion.DUR_MICRO)
+                    .setInterpolator(GaugeMotion.EASE_EXIT)
+                    .withEndAction(() -> { if (d.isShowing()) d.dismiss(); })
+                    .start();
+        };
+        closeBtn.setOnClickListener(v -> closeSmooth.run());
+        GaugeMotion.attachPress(closeBtn, GaugeMotion.PRESS_CHIP);
+        GaugeMotion.attachPress(delBtn, GaugeMotion.PRESS_CHIP);
+        GaugeMotion.attachPress(prevBtn, GaugeMotion.PRESS_CHIP);
+        GaugeMotion.attachPress(nextBtn, GaugeMotion.PRESS_CHIP);
 
         Runnable[] bind = new Runnable[1];
         bind[0] = () -> {
             if (list.isEmpty()) {
-                d.dismiss();
+                closeSmooth.run();
                 return;
             }
             cur[0] = Math.max(0, Math.min(list.size() - 1, cur[0]));
             String fn = list.get(cur[0]);
             int seq = ++decodeSeq[0];
+            int dir = lastSwitchDir[0];
+            lastSwitchDir[0] = 0;
             counter.setText(counter.getContext().getString(R.string.text_todo_photo_viewer_dialog_counter, (cur[0] + 1), list.size()));
             boolean multi = list.size() > 1;
             prevBtn.setVisibility(multi ? View.VISIBLE : View.INVISIBLE);
             nextBtn.setVisibility(multi ? View.VISIBLE : View.INVISIBLE);
             prevBtn.setAlpha(cur[0] > 0 ? 1f : 0.35f);
             nextBtn.setAlpha(cur[0] < list.size() - 1 ? 1f : 0.35f);
-            hint.setText(multi ? "左右滑动切换 · 双指缩放" : "双指缩放 · 双击放大");
+            hint.setText(multi ? "左右滑切图 · 下拉关闭 · 双击缩放" : "下拉关闭 · 双指缩放 · 双击放大");
             Bg.io(() -> TodoPhotoStore.decodeThumb(appCtx, fn, 1920), bmp -> {
                 if (dismissed[0] || seq != decodeSeq[0] || a.isFinishing() || a.isDestroyed()) {
                     if (bmp != null && !bmp.isRecycled()) bmp.recycle();
                     return;
                 }
                 photoView.setImageBitmapReset(bmp);
+                if (dir != 0 && GaugeMotion.enabled()) {
+                    float shift = dir * Ui.dp(a, 28);
+                    photoView.animate().cancel();
+                    photoView.setTranslationX(shift);
+                    photoView.setAlpha(0.55f);
+                    photoView.animate()
+                            .translationX(0f)
+                            .alpha(1f)
+                            .setDuration(GaugeMotion.DUR_STANDARD)
+                            .setInterpolator(GaugeMotion.EASE_OUT)
+                            .start();
+                }
             });
         };
 
@@ -147,22 +186,67 @@ final class TodoPhotoViewerDialog {
         });
 
         prevBtn.setOnClickListener(v -> {
-            if (cur[0] > 0) { cur[0]--; bind[0].run(); }
+            if (cur[0] > 0) { lastSwitchDir[0] = -1; cur[0]--; bind[0].run(); }
         });
         nextBtn.setOnClickListener(v -> {
-            if (cur[0] < list.size() - 1) { cur[0]++; bind[0].run(); }
+            if (cur[0] < list.size() - 1) { lastSwitchDir[0] = 1; cur[0]++; bind[0].run(); }
         });
         photoView.setOnSwipeListener(delta -> {
             int next = cur[0] + delta;
             if (next >= 0 && next < list.size()) {
+                lastSwitchDir[0] = delta;
                 cur[0] = next;
                 bind[0].run();
             }
         });
+        photoView.setOnPullDismissListener(new ZoomPhotoView.OnPullDismiss() {
+            @Override public void onPull(float progress) {
+                float bgAlpha = Math.max(0.18f, 1f - progress * 0.78f);
+                root.setBackgroundColor(G.alpha(0x0E0E0D, Math.round(0xF5 * bgAlpha)));
+                if (barsVisible[0]) {
+                    float barAlpha = Math.max(0f, 1f - progress * 2.2f);
+                    topBar.setAlpha(barAlpha);
+                    bottomBar.setAlpha(barAlpha);
+                }
+            }
+            @Override public void onCommit() {
+                closeSmooth.run();
+            }
+            @Override public void onCancel() {
+                root.setBackgroundColor(0xF50E0E0D);
+                if (barsVisible[0]) {
+                    topBar.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                            .setInterpolator(GaugeMotion.EASE_OUT).start();
+                    bottomBar.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                            .setInterpolator(GaugeMotion.EASE_OUT).start();
+                }
+            }
+        });
         photoView.setOnSingleTapListener(() -> {
-            boolean show = topBar.getVisibility() != View.VISIBLE;
-            topBar.setVisibility(show ? View.VISIBLE : View.GONE);
-            bottomBar.setVisibility(show ? View.VISIBLE : View.GONE);
+            barsVisible[0] = !barsVisible[0];
+            boolean show = barsVisible[0];
+            if (!GaugeMotion.enabled()) {
+                topBar.setVisibility(show ? View.VISIBLE : View.GONE);
+                bottomBar.setVisibility(show ? View.VISIBLE : View.GONE);
+                return;
+            }
+            topBar.animate().cancel();
+            bottomBar.animate().cancel();
+            if (show) {
+                topBar.setVisibility(View.VISIBLE);
+                bottomBar.setVisibility(View.VISIBLE);
+                topBar.animate().alpha(1f).translationY(0f).setDuration(GaugeMotion.DUR_STANDARD)
+                        .setInterpolator(GaugeMotion.EASE_OUT).start();
+                bottomBar.animate().alpha(1f).translationY(0f).setDuration(GaugeMotion.DUR_STANDARD)
+                        .setInterpolator(GaugeMotion.EASE_OUT).start();
+            } else {
+                topBar.animate().alpha(0f).translationY(-Math.max(Ui.dp(a, 56), topBar.getHeight()))
+                        .setDuration(GaugeMotion.DUR_MICRO).setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> { if (!barsVisible[0]) topBar.setVisibility(View.GONE); }).start();
+                bottomBar.animate().alpha(0f).translationY(Math.max(Ui.dp(a, 56), bottomBar.getHeight()))
+                        .setDuration(GaugeMotion.DUR_MICRO).setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> { if (!barsVisible[0]) bottomBar.setVisibility(View.GONE); }).start();
+            }
         });
         delBtn.setOnClickListener(v -> {
             if (list.isEmpty()) return;
@@ -175,10 +259,20 @@ final class TodoPhotoViewerDialog {
         d.setContentView(root, new ViewGroup.LayoutParams(-1, -1));
         Window w = d.getWindow();
         if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(0xF50E0E0D));
+            w.setBackgroundDrawable(new ColorDrawable(0));
+            w.setWindowAnimations(0);
             w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
         }
         d.show();
+        if (GaugeMotion.enabled()) {
+            root.setAlpha(0f);
+            root.setScaleX(0.96f);
+            root.setScaleY(0.96f);
+            root.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(GaugeMotion.DUR_STANDARD)
+                    .setInterpolator(GaugeMotion.EASE_OUT)
+                    .start();
+        }
     }
 
     private static TextView barButton(Activity a, String text, int color) {
@@ -193,10 +287,15 @@ final class TodoPhotoViewerDialog {
         return tv;
     }
 
-    /** 轻量双指缩放 + 拖拽 + 双击放大 + 1x 态左右滑切图控件。 */
+    /** 轻量双指缩放 + 拖拽 + 丝滑双击放大 + 1x 态下拉关闭与左右滑切图控件。 */
     private static final class ZoomPhotoView extends AppCompatImageView {
 
         interface OnSwipe { void onSwipe(int delta); }
+        interface OnPullDismiss {
+            void onPull(float progress);
+            void onCommit();
+            void onCancel();
+        }
 
         private final Matrix matrix = new Matrix();
         private final float[] values = new float[9];
@@ -204,17 +303,27 @@ final class TodoPhotoViewerDialog {
         private final GestureDetector gestureDetector;
         private boolean confirmedOnUp;
         private float minScale = 1f, maxScale = 4f;
-        private float lastX, lastY;
+        private float downX, downY, lastX, lastY;
         private int activePointerId = MotionEvent.INVALID_POINTER_ID;
-        private boolean dragging;
+        private boolean dragging, pullingDown;
         private Bitmap currentBitmap;
         private OnSwipe swipeListener;
+        private OnPullDismiss pullDismissListener;
         private Runnable singleTapListener;
+        private android.animation.ValueAnimator zoomAnim;
+        private final float density;
 
         ZoomPhotoView(Context c) {
             super(c);
+            density = c.getResources().getDisplayMetrics().density;
             setScaleType(ScaleType.MATRIX);
             scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override
+                public boolean onScaleBegin(ScaleGestureDetector d) {
+                    cancelZoomAnim();
+                    return true;
+                }
+
                 @Override
                 public boolean onScale(ScaleGestureDetector d) {
                     float cur = currentScale();
@@ -232,13 +341,9 @@ final class TodoPhotoViewerDialog {
                 public boolean onDoubleTap(MotionEvent e) {
                     float cur = currentScale();
                     if (cur > minScale * 1.15f) {
-                        fitCenter();
+                        animateZoomTo(minScale, getWidth() / 2f, getHeight() / 2f);
                     } else {
-                        float target = minScale * 2.4f;
-                        float factor = target / cur;
-                        matrix.postScale(factor, factor, e.getX(), e.getY());
-                        constrain();
-                        setImageMatrix(matrix);
+                        animateZoomTo(minScale * 2.4f, e.getX(), e.getY());
                     }
                     return true;
                 }
@@ -266,9 +371,49 @@ final class TodoPhotoViewerDialog {
         }
 
         void setOnSwipeListener(OnSwipe l) { swipeListener = l; }
+        void setOnPullDismissListener(OnPullDismiss l) { pullDismissListener = l; }
         void setOnSingleTapListener(Runnable r) { singleTapListener = r; }
 
+        private void cancelZoomAnim() {
+            if (zoomAnim != null) {
+                zoomAnim.cancel();
+                zoomAnim = null;
+            }
+        }
+
+        private void animateZoomTo(float targetScale, float focusX, float focusY) {
+            cancelZoomAnim();
+            float startScale = currentScale();
+            if (!GaugeMotion.enabled() || Math.abs(targetScale - startScale) < 0.01f) {
+                if (targetScale <= minScale * 1.01f) fitCenter();
+                else {
+                    float factor = targetScale / Math.max(0.01f, startScale);
+                    matrix.postScale(factor, factor, focusX, focusY);
+                    constrain();
+                    setImageMatrix(matrix);
+                }
+                return;
+            }
+            final float[] lastApplied = {startScale};
+            zoomAnim = android.animation.ValueAnimator.ofFloat(startScale, targetScale);
+            zoomAnim.setDuration(GaugeMotion.DUR_STANDARD);
+            zoomAnim.setInterpolator(GaugeMotion.EASE_OUT);
+            zoomAnim.addUpdateListener(a -> {
+                float cur = (float) a.getAnimatedValue();
+                float step = cur / Math.max(0.01f, lastApplied[0]);
+                lastApplied[0] = cur;
+                matrix.postScale(step, step, focusX, focusY);
+                constrain();
+                setImageMatrix(matrix);
+            });
+            zoomAnim.start();
+        }
+
         void setImageBitmapReset(Bitmap bmp) {
+            cancelZoomAnim();
+            setTranslationY(0f);
+            setScaleX(1f);
+            setScaleY(1f);
             Bitmap prev = currentBitmap;
             currentBitmap = bmp;
             setImageBitmap(bmp);
@@ -279,6 +424,7 @@ final class TodoPhotoViewerDialog {
         }
 
         void recycleBitmap() {
+            cancelZoomAnim();
             Bitmap prev = currentBitmap;
             currentBitmap = null;
             setImageDrawable(null);
@@ -346,10 +492,12 @@ final class TodoPhotoViewerDialog {
             if (confirmedOnUp) performClick();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    cancelZoomAnim();
                     activePointerId = e.getPointerId(0);
-                    lastX = e.getX();
-                    lastY = e.getY();
+                    downX = lastX = e.getX();
+                    downY = lastY = e.getY();
                     dragging = true;
+                    pullingDown = false;
                     break;
                 case MotionEvent.ACTION_POINTER_UP: {
                     int idx = e.getActionIndex();
@@ -373,10 +521,27 @@ final class TodoPhotoViewerDialog {
                     }
                     float x = e.getX(ptrIdx);
                     float y = e.getY(ptrIdx);
-                    if (dragging && !scaleDetector.isInProgress() && currentScale() > minScale * 1.05f) {
-                        matrix.postTranslate(x - lastX, y - lastY);
-                        constrain();
-                        setImageMatrix(matrix);
+                    if (dragging && !scaleDetector.isInProgress()) {
+                        if (currentScale() > minScale * 1.05f) {
+                            matrix.postTranslate(x - lastX, y - lastY);
+                            constrain();
+                            setImageMatrix(matrix);
+                        } else if (e.getPointerCount() == 1) {
+                            float totalDy = y - downY;
+                            float totalDx = x - downX;
+                            if (!pullingDown && totalDy > 14f * density && Math.abs(totalDy) > Math.abs(totalDx) * 1.4f) {
+                                pullingDown = true;
+                            }
+                            if (pullingDown) {
+                                float ty = Math.max(0f, totalDy);
+                                setTranslationY(ty);
+                                float progress = Math.min(1f, ty / (260f * density));
+                                float sc = Math.max(0.84f, 1f - progress * 0.16f);
+                                setScaleX(sc);
+                                setScaleY(sc);
+                                if (pullDismissListener != null) pullDismissListener.onPull(progress);
+                            }
+                        }
                     }
                     lastX = x;
                     lastY = y;
@@ -384,6 +549,37 @@ final class TodoPhotoViewerDialog {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    if (pullingDown) {
+                        pullingDown = false;
+                        boolean commit = e.getActionMasked() == MotionEvent.ACTION_UP
+                                && getTranslationY() > 96f * density;
+                        if (commit && pullDismissListener != null) {
+                            pullDismissListener.onCommit();
+                        } else {
+                            if (GaugeMotion.enabled()) {
+                                androidx.dynamicanimation.animation.SpringAnimation sy =
+                                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                                this, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f);
+                                sy.setSpring(GaugeMotion.smooth(0f));
+                                sy.start();
+                                androidx.dynamicanimation.animation.SpringAnimation sx =
+                                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                                this, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+                                sx.setSpring(GaugeMotion.smooth(1f));
+                                sx.start();
+                                androidx.dynamicanimation.animation.SpringAnimation scy =
+                                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                                this, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+                                scy.setSpring(GaugeMotion.smooth(1f));
+                                scy.start();
+                            } else {
+                                setTranslationY(0f);
+                                setScaleX(1f);
+                                setScaleY(1f);
+                            }
+                            if (pullDismissListener != null) pullDismissListener.onCancel();
+                        }
+                    }
                     activePointerId = MotionEvent.INVALID_POINTER_ID;
                     dragging = false;
                     break;

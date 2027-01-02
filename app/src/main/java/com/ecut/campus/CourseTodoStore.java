@@ -35,7 +35,7 @@ public final class CourseTodoStore {
             JSONObject obj = new JSONObject(raw);
             parseStored(obj);
             return true;
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             return false;
         }
     }
@@ -100,6 +100,12 @@ public final class CourseTodoStore {
             File f = new File(ctx.getApplicationContext().getFilesDir(), FILE);
             ArchiveQuarantine.recoverInterruptedReplace(f, CourseTodoStore::verifyFile, ArchiveQuarantine.DEFAULT_OPS);
             if (!f.exists()) {
+                // 备用文件仍在说明自愈没有成功，不能当作首次安装的空列表。
+                if (new File(f.getParentFile(), BAK).exists()) {
+                    lastCorrupted = true;
+                    lastQuarantineFile = "";
+                    return new LoadResult(new CourseTodo(), true, "");
+                }
                 lastCorrupted = false;
                 lastQuarantineFile = "";
                 return new LoadResult(new CourseTodo(), false, "");
@@ -142,6 +148,17 @@ public final class CourseTodoStore {
                 DiagLog.error(ctx, "todo", "保存作业待办失败", e);
                 return false;
             }
+        }
+    }
+
+    static void deletePhotoIfUnused(Context context, String filename) {
+        synchronized (IO_LOCK) {
+            LoadResult snapshot = loadDetailed(context);
+            if (snapshot.corrupted) return;
+            for (CourseTodo.Item item : snapshot.book.items) {
+                if (item.photos.contains(filename)) return;
+            }
+            TodoPhotoStore.delete(context, filename);
         }
     }
 

@@ -42,7 +42,18 @@ public final class RainWeather {
     private static final java.util.concurrent.atomic.AtomicLong campusEpoch =
             new java.util.concurrent.atomic.AtomicLong(0);
     private static final AtomicBoolean refreshing = new AtomicBoolean(false);
-    private static final AtomicBoolean pendingRetry = new AtomicBoolean(false);
+    // 强制刷新可能与 Worker 重叠，记录最后一次请求及其自身的回调。
+    private static Runnable pendingRetry;
+
+    private static void finishRefresh() {
+        Runnable retry;
+        synchronized (RainWeather.class) {
+            refreshing.set(false);
+            retry = pendingRetry;
+            pendingRetry = null;
+        }
+        if (retry != null) retry.run();
+    }
 
     private RainWeather() {}
 
@@ -57,8 +68,9 @@ public final class RainWeather {
     }
 
     /** 切换校区后清掉旧缓存并递增代次，拦截在途旧校区请求写回。 */
-    public static void clearCache(Context ctx) {
+    public static synchronized void clearCache(Context ctx) {
         campusEpoch.incrementAndGet();
+        pendingRetry = null;
         memoryCache = null;
         memoryCampusId = "";
         memoryLoadedAt = -1L;
@@ -86,8 +98,12 @@ public final class RainWeather {
         long fetchedAt = Prefs.rainFetchedAt(ctx);
         if (fetchedAt <= 0L) return null;
         String campusId = currentCampus(ctx).id;
-        RainForecast rf = memoryCache;
-        if (rf == null || memoryLoadedAt != fetchedAt || !campusId.equals(memoryCampusId)) {
+        long epoch = campusEpoch.get();
+        RainForecast rf;
+        synchronized (RainWeather.class) {
+            rf = memoryLoadedAt == fetchedAt && campusId.equals(memoryCampusId) ? memoryCache : null;
+        }
+        if (rf == null) {
             try {
                 File f = cacheFile(ctx, campusId);
                 if (!f.isFile()) return null;
@@ -99,9 +115,13 @@ public final class RainWeather {
                 }
                 String raw = new String(out.toByteArray(), StandardCharsets.UTF_8);
                 rf = RainForecast.parse(raw, fetchedAt);
-                memoryCache = rf;
-                memoryCampusId = campusId;
-                memoryLoadedAt = fetchedAt;
+                synchronized (RainWeather.class) {
+                    if (epoch != campusEpoch.get() || Prefs.rainFetchedAt(ctx) != fetchedAt
+                            || !campusId.equals(currentCampus(ctx).id)) return null;
+                    memoryCache = rf;
+                    memoryCampusId = campusId;
+                    memoryLoadedAt = fetchedAt;
+                }
             } catch (Throwable ignored) {
                 return null;
             }
@@ -163,9 +183,11 @@ public final class RainWeather {
         if (!force && cur != null && !cur.needsRefresh(now)) return;
         if (!force && RainForecast.inFailCooldown(lastFailedAt, now)) return;
         if (!Updater.hasNetwork(app)) return;
-        if (!refreshing.compareAndSet(false, true)) {
-            if (force) pendingRetry.set(true);
-            return;
+        synchronized (RainWeather.class) {
+            if (!refreshing.compareAndSet(false, true)) {
+                if (force) pendingRetry = () -> refreshIfNeeded(app, true, onUiUpdated, onFailed);
+                return;
+            }
         }
 
         RainForecast.Campus campus = currentCampus(app);
@@ -182,10 +204,7 @@ public final class RainWeather {
             } catch (Throwable ignored) {
                 if (reqEpoch == campusEpoch.get() && onFailed != null) Bg.main(onFailed);
             } finally {
-                refreshing.set(false);
-                if (pendingRetry.getAndSet(false)) {
-                    refreshIfNeeded(app, true, onUiUpdated, onFailed);
-                }
+                finishRefresh();
             }
         });
     }
@@ -205,7 +224,7 @@ public final class RainWeather {
             fetchAndSave(app, campus, campusEpoch.get());
         } catch (Throwable ignored) {
         } finally {
-            refreshing.set(false);
+            finishRefresh();
         }
     }
 
@@ -248,27 +267,28 @@ public final class RainWeather {
                     return false;
                 }
                 File dst = cacheFile(app, campus.id);
-                File tmp = new File(dst.getPath() + ".tmp");
-                try (FileOutputStream fo = new FileOutputStream(tmp)) {
-                    fo.write(resp.body.getBytes(StandardCharsets.UTF_8));
-                }
-                if (!tmp.renameTo(dst)) {
-                    dst.delete();
-                    if (!tmp.renameTo(dst)) {
-                        appendFailure(failures, ep.label, "save_failed");
-                        continue;
+                File tmp = File.createTempFile("forecast-", ".part", dst.getParentFile());
+                try {
+                    try (FileOutputStream fo = new FileOutputStream(tmp)) {
+                        fo.write(resp.body.getBytes(StandardCharsets.UTF_8));
+                        fo.getFD().sync();
                     }
+                    synchronized (RainWeather.class) {
+                        if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) return false;
+                        java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        lastFailedAt = 0L;
+                        Prefs.setRainFetchedAt(app, now);
+                        Prefs.setRainSource(app, ep.label);
+                        Prefs.setRainLastError(app, "");
+                        memoryCache = parsed;
+                        memoryCampusId = campus.id;
+                        memoryLoadedAt = now;
+                    }
+                } finally {
+                    tmp.delete();
                 }
-                if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
-                    return false;
-                }
-                lastFailedAt = 0L;
-                Prefs.setRainFetchedAt(app, now);
-                Prefs.setRainSource(app, ep.label);
-                Prefs.setRainLastError(app, "");
-                memoryCache = parsed;
-                memoryCampusId = campus.id;
-                memoryLoadedAt = now;
                 DiagLog.log(app, "weather", "ok campus=" + campus.id
                         + " src=" + ep.label
                         + " range=" + parsed.dateRange()
@@ -278,12 +298,12 @@ public final class RainWeather {
                 appendFailure(failures, ep.label, shortError(e));
             }
         }
-        if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) {
-            return false;
-        }
-        lastFailedAt = System.currentTimeMillis();
         String summary = failures.length() > 0 ? failures.toString() : "unknown";
-        Prefs.setRainLastError(app, summary);
+        synchronized (RainWeather.class) {
+            if (reqEpoch != campusEpoch.get() || !campus.id.equals(currentCampus(app).id)) return false;
+            lastFailedAt = System.currentTimeMillis();
+            Prefs.setRainLastError(app, summary);
+        }
         DiagLog.log(app, "weather", "fail campus=" + campus.id + " " + summary);
         return false;
     }

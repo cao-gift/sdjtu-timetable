@@ -229,6 +229,99 @@ public final class ExamCountdown {
         return "剩 " + days + " 天";
     }
 
+    /** 课表网格考试卡片底部的紧凑倒计时文案（单列宽度内不折行）。 */
+    public static String shortBlockCountdown(Entry e, long nowMillis) {
+        if (e == null || !e.hasDate()) return "";
+        if (nowMillis >= e.endMillis) return "已结束";
+        if (e.hasExactStart() && nowMillis >= e.startMillis) {
+            return e.endEstimated ? "已开考" : "进行中";
+        }
+        int days = calendarDaysBetween(nowMillis, e.startMillis);
+        if (days <= 0) {
+            if (e.hasExactStart()) {
+                long diff = e.startMillis - nowMillis;
+                if (diff < ONE_HOUR_MS) {
+                    return "剩 " + Math.max(1, (diff + 59_999L) / 60_000L) + " 分";
+                }
+                if (diff < 6 * ONE_HOUR_MS) {
+                    return "剩 " + Math.max(1, diff / ONE_HOUR_MS) + " 小时";
+                }
+            }
+            return "今天";
+        }
+        if (days == 1) return "明天";
+        return "剩 " + days + " 天";
+    }
+
+    /** 考试安排页顶部统计汇总（待考 / 时间待定 / 已结束 + 下一场考试）。 */
+    public static final class Summary {
+        public final int total;
+        public final int upcomingCount;
+        public final int tbdCount;
+        public final int finishedCount;
+        public final Entry nextExam;
+
+        public Summary(int total, int upcomingCount, int tbdCount, int finishedCount, Entry nextExam) {
+            this.total = total;
+            this.upcomingCount = upcomingCount;
+            this.tbdCount = tbdCount;
+            this.finishedCount = finishedCount;
+            this.nextExam = nextExam;
+        }
+    }
+
+    public static Summary summarize(List<Entry> list, long nowMillis) {
+        if (list == null || list.isEmpty()) return new Summary(0, 0, 0, 0, null);
+        int upcoming = 0, tbd = 0, finished = 0;
+        Entry next = null;
+        for (Entry e : list) {
+            if (e == null) continue;
+            if (!e.hasDate()) {
+                tbd++;
+            } else if (e.endMillis > nowMillis) {
+                upcoming++;
+                if (next == null || e.startMillis < next.startMillis) {
+                    next = e;
+                }
+            } else {
+                finished++;
+            }
+        }
+        return new Summary(upcoming + tbd + finished, upcoming, tbd, finished, next);
+    }
+
+    /** 考试卡片时间行统一格式：如「1月4日 周一 · 08:30-10:00」。 */
+    public static String formatExamTime(Entry e) {
+        if (e == null) return "";
+        if (!e.hasDate()) return e.timeRaw.isEmpty() ? "考试时间待公布" : e.timeRaw;
+        String md = Dates.md(e.date);
+        String wd = Dates.cnDay(Dates.dayOfWeek(e.date));
+        StringBuilder sb = new StringBuilder(md);
+        if (!wd.isEmpty()) sb.append(' ').append(wd);
+        if (e.hasClock()) {
+            sb.append(" · ")
+                    .append(Timetable.Session.formatHm(e.startMin))
+                    .append('-')
+                    .append(Timetable.Session.formatHm(e.endMin));
+        } else if (e.hasExactStart()) {
+            sb.append(" · ").append(Timetable.Session.formatHm(e.startMin)).append(" 起");
+        } else {
+            sb.append(" · 时间待定");
+        }
+        return sb.toString();
+    }
+
+    /** 考试统计卡片底部的「下一场」摘要行。 */
+    public static String formatNextExamSummary(Entry e) {
+        if (e == null) return "";
+        StringBuilder sb = new StringBuilder(e.name);
+        String time = formatExamTime(e);
+        if (!time.isEmpty()) sb.append(" · ").append(time);
+        if (!e.room.isEmpty()) sb.append(" · ").append(e.room);
+        if (!e.seat.isEmpty()) sb.append(" 座").append(e.seat);
+        return sb.toString();
+    }
+
     /** 小组件顶部/空档展示的近期考试短提示（withinDays 天内）。 */
     public static String upcomingBanner(List<Entry> list, long nowMillis, int withinDays) {
         if (list == null || list.isEmpty()) return "";
@@ -258,18 +351,23 @@ public final class ExamCountdown {
             List<Entry> list, long windowStartMs, long nowMs, java.util.Set<String> deliveredKeys) {
         if (list == null || list.isEmpty()) return Collections.emptyList();
         List<ReminderTrigger> dueNow = new ArrayList<>();
+        List<ReminderTrigger> next = new ArrayList<>();
+        long earliest = Long.MAX_VALUE;
         for (Entry e : list) {
             if (e == null || !e.hasExactStart() || e.endMillis <= nowMs) continue;
             long[] fires = {e.startMillis - ONE_DAY_MS, e.startMillis - ONE_HOUR_MS};
             String[] labels = {"明天考试", "1 小时后考试"};
             for (int k = 0; k < fires.length; k++) {
                 long fireAt = fires[k];
-                if (fireAt > windowStartMs && fireAt <= nowMs) {
-                    ReminderTrigger t = new ReminderTrigger(e, fireAt, labels[k]);
-                    String key = triggerKey(t);
-                    if (deliveredKeys == null || !deliveredKeys.contains(key)) {
-                        dueNow.add(t);
-                    }
+                if (fireAt <= windowStartMs && fireAt <= nowMs) continue;
+                ReminderTrigger t = new ReminderTrigger(e, fireAt, labels[k]);
+                if (deliveredKeys != null && deliveredKeys.contains(triggerKey(t))) continue;
+                if (fireAt <= nowMs) {
+                    dueNow.add(t);
+                } else if (fireAt <= earliest) {
+                    if (fireAt < earliest) next.clear();
+                    earliest = fireAt;
+                    next.add(t);
                 }
             }
         }
@@ -278,7 +376,7 @@ public final class ExamCountdown {
                     .thenComparingLong(t -> t.fireAtMillis));
             return dueNow;
         }
-        return nextReminders(list, nowMs);
+        return next;
     }
 
     public static final class NotificationText {
@@ -369,33 +467,7 @@ public final class ExamCountdown {
 
     /** 找出下一次最早触发时刻的全部考试提醒（支持同刻多场考试一并提醒，不漏报）。 */
     public static List<ReminderTrigger> nextReminders(List<Entry> list, long nowMillis) {
-        if (list == null || list.isEmpty()) return Collections.emptyList();
-        long bestTime = Long.MAX_VALUE;
-        List<ReminderTrigger> best = new ArrayList<>();
-        for (Entry e : list) {
-            if (e == null || !e.hasExactStart() || e.startMillis <= nowMillis) continue;
-            long dayBefore = e.startMillis - ONE_DAY_MS;
-            long hourBefore = e.startMillis - ONE_HOUR_MS;
-            if (dayBefore > nowMillis) {
-                if (dayBefore < bestTime) {
-                    bestTime = dayBefore;
-                    best.clear();
-                    best.add(new ReminderTrigger(e, dayBefore, "明天考试"));
-                } else if (dayBefore == bestTime) {
-                    best.add(new ReminderTrigger(e, dayBefore, "明天考试"));
-                }
-            }
-            if (hourBefore > nowMillis) {
-                if (hourBefore < bestTime) {
-                    bestTime = hourBefore;
-                    best.clear();
-                    best.add(new ReminderTrigger(e, hourBefore, "1 小时后考试"));
-                } else if (hourBefore == bestTime) {
-                    best.add(new ReminderTrigger(e, hourBefore, "1 小时后考试"));
-                }
-            }
-        }
-        return best;
+        return pendingRemindersInWindow(list, nowMillis, nowMillis, null);
     }
 
     /** 找出落在指定学期第 week 周的考试列表（供课表网格叠加显示）。 */

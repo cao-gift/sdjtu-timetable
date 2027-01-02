@@ -89,11 +89,16 @@ public final class ClassWidget extends AppWidgetProvider {
 
     @Override
     public void onReceive(Context c, Intent intent) {
+        if (intent == null || c == null) return;
         super.onReceive(c, intent);
-        String action = intent == null ? null : intent.getAction();
+        String action = intent.getAction();
         if (ACTION_TICK.equals(action)) {
-            Prefs.markWidgetBgRefresh(c);
-            updateAll(c);
+            if (!Prefs.isPrivacyAccepted(c)) return;
+            Context app = c.getApplicationContext();
+            Wake.receive(this, app, () -> {
+                Prefs.markWidgetBgRefresh(app);
+                updateAll(app);
+            });
         } else if (ACTION_TOGGLE_DAY.equals(action)) {
             int wid = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
             if (wid != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -469,8 +474,6 @@ public final class ClassWidget extends AppWidgetProvider {
         v.setPendingIntentTemplate(R.id.w_list, openTimetable(c, 73, true));
         PendingIntent open = openTimetable(c, 72, false);
         v.setOnClickPendingIntent(android.R.id.background, open);
-        v.setOnClickPendingIntent(R.id.w_content, open);
-        v.setOnClickPendingIntent(R.id.w_bg, open);
         return v;
     }
 

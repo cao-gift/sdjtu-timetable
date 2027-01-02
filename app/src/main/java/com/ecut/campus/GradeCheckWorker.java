@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 后台约每 6 小时用已登录的门户 Cookie 静默同步一次成绩；
- * 新成绩由 CampusSyncClient 里的 GradeDiff 发现并通知。不碰账号密码。
+ * 新成绩由 CampusSyncClient 里的 GradeDiff 发现并通知。遵循已授权的自动登录设置。
  */
 public class GradeCheckWorker extends Worker {
     private static final String NAME = "grade_check";
@@ -42,9 +42,22 @@ public class GradeCheckWorker extends Worker {
         wm.enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, req);
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean aborted = new java.util.concurrent.atomic.AtomicBoolean();
+    private final CountDownLatch done = new CountDownLatch(1);
+    private volatile CampusSyncClient client;
+
+    @Override public void onStopped() {
+        aborted.set(true);
+        CampusSyncClient current = client;
+        if (current != null) current.stopReading();
+        done.countDown();
+        super.onStopped();
+    }
+
     @NonNull
     @Override
     public Result doWork() {
+        long epoch = CampusSyncClient.dataEpoch();
         Context ctx = getApplicationContext();
         if (!Prefs.isPrivacyAccepted(ctx) || !Prefs.gradeNotify(ctx) || Prefs.isGradesDemo(ctx)) {
             return Result.success();
@@ -55,16 +68,18 @@ public class GradeCheckWorker extends Worker {
         if (!sessionReady && !canSignIn) {
             return Result.success();
         }
-        CountDownLatch done = new CountDownLatch(1);
-        final CampusSyncClient[] client = new CampusSyncClient[1];
-        final java.util.concurrent.atomic.AtomicBoolean aborted = new java.util.concurrent.atomic.AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger(0);
         // 0=timeout, 1=success, 2=failure, 3=login_required
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
-            if (aborted.get()) return;
+            if (aborted.get() || isStopped() || epoch != CampusSyncClient.dataEpoch()
+                    || !Prefs.isPrivacyAccepted(ctx) || !Prefs.gradeNotify(ctx) || Prefs.isGradesDemo(ctx)) {
+                state.compareAndSet(0, 1);
+                done.countDown();
+                return;
+            }
             try {
-                client[0] = CampusSyncClient.startLazy(ctx, () -> new WebView(ctx),
+                client = CampusSyncClient.startLazyBackground(ctx, () -> new WebView(ctx),
                         CampusSyncClient.Kind.GRADES, new CampusSyncClient.Callback() {
                     @Override public void onSuccess(int count) {
                         state.compareAndSet(0, 1);
@@ -82,7 +97,8 @@ public class GradeCheckWorker extends Worker {
                         state.compareAndSet(0, 1);
                         done.countDown();
                     }
-                });
+                }, () -> aborted.get() || isStopped() || epoch != CampusSyncClient.dataEpoch());
+                if (aborted.get() || isStopped()) client.cancel();
             } catch (Throwable t) {
                 state.compareAndSet(0, 2);
                 done.countDown();
@@ -94,8 +110,10 @@ public class GradeCheckWorker extends Worker {
             Thread.currentThread().interrupt();
         } finally {
             aborted.set(true);
+            CampusSyncClient current = client;
+            if (current != null) current.stopReading();
             main.post(() -> {
-                if (client[0] != null) client[0].cancel();
+                if (client != null) client.cancel();
             });
         }
         int outcome = state.get();

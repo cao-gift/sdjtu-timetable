@@ -536,9 +536,39 @@ public final class Timetable {
                 if (aa.optJSONObject(i) == null) {
                     throw new JSONException("第 " + (i + 1) + " 条课表调整记录格式损坏");
                 }
+                validateAdjustment(aa.getJSONObject(i));
             }
         }
         return fromJson(o);
+    }
+
+    private static void validateAdjustment(JSONObject raw) throws JSONException {
+        Adjust a = Adjust.fromJson(raw);
+        if (Adjust.OFF.equals(a.type) || Adjust.MAKEUP.equals(a.type)) {
+            if (!Dates.valid(a.date) || (Adjust.MAKEUP.equals(a.type) && !Dates.valid(a.fromDate)))
+                throw new JSONException("放假或补课日期无效");
+            return;
+        }
+        if (!Adjust.MOVE.equals(a.type) && !Adjust.CANCEL.equals(a.type))
+            throw new JSONException("未知的课表调整类型");
+        // 旧记录用 0 表示沿用原时段或整天停课，不允许越界值使原课消失。
+        for (String key : new String[]{"week", "day", "start", "end", "toWeek", "toDay", "toStart", "toEnd"}) {
+            if (!raw.has(key)) continue;
+            Object value = raw.opt(key);
+            int limit = switch (key) {
+                case "week", "toWeek" -> WeekRange.MAX_WEEK;
+                case "day", "toDay" -> 7;
+                default -> com.ecut.campus.ScheduleSettings.MAX_SECTIONS;
+            };
+            if (!(value instanceof Number number) || number.intValue() != number.doubleValue()
+                    || number.intValue() < 0 || number.intValue() > limit)
+                throw new JSONException("课表调整字段无效：" + key);
+        }
+        if (a.week == 0 || (a.name.trim().isEmpty() && a.courseKey.trim().isEmpty())
+                || (a.end > 0 && a.end < a.start)
+                || (a.toEnd > 0 && (a.toStart == 0 || a.toEnd < a.toStart))
+                || ((!a.toTimeStart.isEmpty() || !a.toTimeEnd.isEmpty()) && !a.hasToTime()))
+            throw new JSONException("停调课的课程、周次或起止时间无效");
     }
 
     /** 按课程名查（调试用） */

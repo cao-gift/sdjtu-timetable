@@ -135,6 +135,7 @@ public final class CampusSyncClient {
     private SdjtuSyncSession sdjtu;
     private boolean webViewStarted;
     private boolean finished;
+    private java.util.function.BooleanSupplier stopped = () -> false;
     private boolean dataRequested;
     private boolean updatedActiveTimetable;
 
@@ -166,8 +167,13 @@ public final class CampusSyncClient {
         }
     }
 
+    static long dataEpoch() { return DATA_EPOCH.get(); }
+
     private boolean isStale() {
-        return finished
+        return finished || stopped.getAsBoolean()
+                || (backgroundMode && (!Prefs.isPrivacyAccepted(appContext)
+                || (kind == Kind.GRADES ? !Prefs.gradeNotify(appContext) || Prefs.isGradesDemo(appContext)
+                : !Prefs.scheduleChangeNotify(appContext))))
                 || startCredGeneration != SdjtuCredentials.generation(appContext)
                 || startDataEpoch != DATA_EPOCH.get()
                 || (sdjtu != null && !sdjtu.current());
@@ -202,7 +208,14 @@ public final class CampusSyncClient {
     /** 后台静默同步入口（如定时调课检查）：课表发生时间/地点变动时自动发通知并刷新小组件与提醒。 */
     public static CampusSyncClient startLazyBackground(Context ctx, java.util.function.Supplier<WebView> webViewFactory,
                                                        Kind kind, Callback callback) {
+        return startLazyBackground(ctx, webViewFactory, kind, callback, () -> false);
+    }
+
+    static CampusSyncClient startLazyBackground(Context ctx, java.util.function.Supplier<WebView> webViewFactory,
+                                                 Kind kind, Callback callback,
+                                                 java.util.function.BooleanSupplier stopped) {
         CampusSyncClient client = new CampusSyncClient(ctx, null, webViewFactory, kind, null, null, true, callback);
+        client.stopped = stopped;
         DiagLog.log(ctx, "sync", "后台静默同步 " + kind.label + " · " + SdjtuPortal.NAME);
         client.load();
         return client;
@@ -507,7 +520,8 @@ public final class CampusSyncClient {
                     + " 周次失败=" + result.failedWeekExpr + " 合并重复=" + result.mergedDuplicates
                     + (result.warnings.isEmpty() ? "" : " " + result.warnings));
             if (!result.ok()) {
-                String msg = text.startsWith("NOTABLE") ? "没找到课表，可能需要重新登录教务系统"
+                String msg = result.failedWeekExpr > 0 ? "部分课程周次无法识别，已保留本地课表"
+                        : text.startsWith("NOTABLE") ? "没找到课表，可能需要重新登录教务系统"
                         : "课表解析为空，请稍后重试";
                 captureParseSnapshotThenFail(msg, text.startsWith("NOTABLE"), text);
                 return;
@@ -609,11 +623,18 @@ public final class CampusSyncClient {
 
                 // 课程数减少前先保留最近一次完整课表快照，由 TimetableStore 统一管理生命周期（#140）
                 if (oldJwCount > 0 && newJwCount < oldJwCount) {
-                    TimetableStore.saveLastGoodSnapshot(appContext, before);
+                    if (!TimetableStore.saveLastGoodSnapshot(appContext, before)) {
+                        fail("课表记录减少且无法保存原课表快照，已保留原数据");
+                        return;
+                    }
                 }
 
                 merged = TimetableStore.merge(before, result.timetable);
                 lastTimetableDiff = SyncDiff.summarize(before, merged);
+                if (isStale()) {
+                    finishSuperseded("课表写入前任务已停止");
+                    return;
+                }
                 if (!SemesterArchive.saveSemester(appContext, merged, !keepActivePointer)) {
                     fail("课表写入本地失败");
                     return;
@@ -729,7 +750,8 @@ public final class CampusSyncClient {
             }
             if (html != null && html.startsWith("NOTABLE") && retrySdjtuAfterMissingTable()) return;
             if (html == null || html.isEmpty() || html.startsWith("ERR:") || html.startsWith("NOTABLE")) {
-                captureParseSnapshotThenFail("没找到成绩表，可能需要重新登录教务系统", true, html);
+                // 请求失败、空白页和导航中断都不能证明会话失效。
+                captureParseSnapshotThenFail("成绩页未完整返回，已保留上次成绩，请重试", false, html);
                 return;
             }
             QiangzhiGrades.ParseResult pr = QiangzhiGrades.parseHtmlDetailed(html);
@@ -738,8 +760,8 @@ public final class CampusSyncClient {
                 return;
             }
             if (pr.truncated) {
-                dlog("GRADE_TRUNCATED: >" + QiangzhiGrades.MAX_ROWS);
-                fail("成绩记录超出单次解析上限（" + QiangzhiGrades.MAX_ROWS + " 条），已保留上次完整成绩", false);
+                dlog("GRADE_TRUNCATED: page, size or row limit");
+                fail("成绩页数、大小或记录数超出解析上限，已保留上次完整成绩", false);
                 return;
             }
             Grades parsed = pr.grades;
@@ -780,14 +802,27 @@ public final class CampusSyncClient {
             java.util.List<String> newKeys = java.util.Collections.emptyList();
             try {
                 if (!wasDemo) {
-                    Grades before = GradesStore.load(appContext);
+                    Grades before = backgroundMode
+                            ? GradesStore.loadForBackground(appContext) : GradesStore.load(appContext);
+                    if (backgroundMode && parsed.totalCourseCount() < before.totalCourseCount()) {
+                        fail("后台返回的成绩数量减少，已保留本机成绩，请手动同步核对");
+                        return;
+                    }
                     fresh = com.ecut.campus.data.GradeDiff.newGrades(before, parsed);
                     if (!fresh.isEmpty()) {
                         newKeys = com.ecut.campus.data.GradeDiff.newKeys(before, parsed);
                     }
                 }
             } catch (Exception e) {
+                if (backgroundMode) {
+                    fail("无法核验原成绩，已跳过后台覆盖");
+                    return;
+                }
                 Log.w(TAG, "grade diff failed", e);
+            }
+            if (isStale()) {
+                finishSuperseded("成绩写入前任务已停止");
+                return;
             }
             if (!GradesStore.save(appContext, parsed)) {
                 fail("成绩写入本地失败");
@@ -917,6 +952,9 @@ public final class CampusSyncClient {
     }
 
     /** Activity 销毁时静默取消，不触发失败回调，避免向已销毁页面弹 Toast。 */
+    // Worker 停止可能早于主线程处理 cancel，先中止响应读取。
+    void stopReading() { directCancelled.set(true); }
+
     public void cancel() {
         if (finished) return;
         finished = true;

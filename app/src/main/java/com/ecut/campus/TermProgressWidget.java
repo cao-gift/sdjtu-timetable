@@ -105,7 +105,6 @@ public final class TermProgressWidget extends AppWidgetProvider {
                 Bitmap bmp = drawBitmap(c, tr, dp, snap);
                 v.setImageViewBitmap(R.id.wtp_image, bmp);
                 v.setOnClickPendingIntent(android.R.id.background, open);
-                v.setOnClickPendingIntent(R.id.wtp_image, open);
 
                 Intent cyc = new Intent(c, TermProgressWidget.class)
                         .setAction(ACTION_CYCLE_MODE)

@@ -41,10 +41,11 @@ public class RulerDialView extends View {
     private float lastX;
     private boolean dragging;
     private VelocityTracker tracker;
-    private ValueAnimator anim;
+    private androidx.dynamicanimation.animation.SpringAnimation springAnim;
     private OnValueChanged listener;
     private OnValueSettled settledListener;
     private int lastTick;
+    private static final float SPRING_SCALE = 100f;
 
     private final Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -106,7 +107,7 @@ public class RulerDialView extends View {
     }
 
     private void applyAccessibleValue(int next) {
-        if (anim != null) anim.cancel();
+        cancelAnimSilently();
         value = next;
         pos = next;
         lastTick = next;
@@ -146,7 +147,7 @@ public class RulerDialView extends View {
     /** 外部联动更新刻度位置，不触发 OnValueChanged 回调，避免循环更新。 */
     public void setValueQuiet(int next) {
         int clamped = clamp(next, min, max);
-        if (anim != null) anim.cancel();
+        cancelAnimSilently();
         if (dragging) return;
         value = clamped;
         pos = clamped;
@@ -246,7 +247,7 @@ public class RulerDialView extends View {
 
     @Override public boolean performClick() {
         super.performClick();
-        animateTo(snap(pos, min, max));
+        animateTo(snap(pos, min, max), 0f);
         return true;
     }
 
@@ -263,13 +264,18 @@ public class RulerDialView extends View {
                 dragging = true;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
-            case MotionEvent.ACTION_MOVE:
+            case MotionEvent.ACTION_MOVE: {
                 if (Math.abs(e.getX() - downX) > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop())
                     moved = true;
                 float dx = e.getX() - lastX;
                 lastX = e.getX();
-                moveTo(pos - dx / spacing());
+                float delta = -dx / spacing();
+                if ((pos < min && delta < 0f) || (pos > max && delta > 0f)) {
+                    delta *= 0.28f;
+                }
+                moveTo(pos + delta);
                 return true;
+            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 dragging = false;
@@ -279,19 +285,28 @@ public class RulerDialView extends View {
                 tracker = null;
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
                 if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                    moveTo(valueOnDown);
+                    animateTo(valueOnDown, 0f);
                     return true;
                 }
-                if (!moved) return performClick();
-                float target = snap(pos - vx / spacing() * 0.25f, min, max);
-                animateTo(target);
+                if (!moved) {
+                    float tappedPos = pos + (e.getX() - getWidth() / 2f) / spacing();
+                    int tapped = snap(tappedPos, min, max);
+                    if (tapped != value) {
+                        animateTo(tapped, 0f);
+                        return true;
+                    }
+                    return performClick();
+                }
+                float velUnits = -vx / spacing();
+                float target = snap(pos + velUnits * 0.22f, min, max);
+                animateTo(target, velUnits);
                 return true;
         }
         return super.onTouchEvent(e);
     }
 
     private void moveTo(float p) {
-        pos = Math.max(min - 0.4f, Math.min(max + 0.4f, p));
+        pos = Math.max(min - 0.85f, Math.min(max + 0.85f, p));
         int v = snap(pos, min, max);
         if (v != lastTick) {
             lastTick = v;
@@ -303,31 +318,38 @@ public class RulerDialView extends View {
     }
 
     private void cancelAnimSilently() {
-        if (anim != null) {
-            anim.removeAllListeners();
-            anim.cancel();
-            anim = null;
+        if (springAnim != null) {
+            springAnim.cancel();
+            springAnim = null;
         }
     }
 
-    private void animateTo(float target) {
+    private void animateTo(float target, float unitVelocity) {
         cancelAnimSilently();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!com.ecut.campus.GaugeMotion.enabled()) {
             moveTo(target);
             if (settledListener != null) settledListener.onSettled(value);
             return;
         }
-        anim = ValueAnimator.ofFloat(pos, target);
-        anim.setDuration((long) Math.min(520, 120 + Math.abs(target - pos) * 18));
-        anim.setInterpolator(new DecelerateInterpolator(1.8f));
-        anim.addUpdateListener(a -> moveTo((float) a.getAnimatedValue()));
-        anim.addListener(new android.animation.AnimatorListenerAdapter() {
-            private boolean canceled;
-            @Override public void onAnimationCancel(android.animation.Animator animation) { canceled = true; }
-            @Override public void onAnimationEnd(android.animation.Animator animation) {
-                if (!canceled && settledListener != null) settledListener.onSettled(value);
+        androidx.dynamicanimation.animation.FloatValueHolder holder =
+                new androidx.dynamicanimation.animation.FloatValueHolder(pos * SPRING_SCALE);
+        androidx.dynamicanimation.animation.SpringAnimation anim =
+                new androidx.dynamicanimation.animation.SpringAnimation(holder);
+        anim.setSpring(com.ecut.campus.GaugeMotion.gentle(target * SPRING_SCALE));
+        anim.setMinimumVisibleChange(1f);
+        if (Math.abs(unitVelocity) > 0.2f) {
+            float cap = 28f;
+            anim.setStartVelocity(Math.max(-cap, Math.min(cap, unitVelocity)) * SPRING_SCALE);
+        }
+        anim.addUpdateListener((a, val, vel) -> moveTo(val / SPRING_SCALE));
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (springAnim == a) springAnim = null;
+            if (!canceled) {
+                moveTo(target);
+                if (settledListener != null) settledListener.onSettled(value);
             }
         });
+        springAnim = anim;
         anim.start();
     }
 

@@ -152,8 +152,6 @@ public final class SmartCampusWidget extends AppWidgetProvider {
                 PendingIntent mainPi = targetIntent(c, snap.primaryTarget, 7600 + (id & 0xFF));
                 PendingIntent footPi = targetIntent(c, snap.footerTarget, 7700 + (id & 0xFF));
                 v.setOnClickPendingIntent(android.R.id.background, mainPi);
-                v.setOnClickPendingIntent(R.id.ws_content, mainPi);
-                v.setOnClickPendingIntent(R.id.ws_bg, mainPi);
                 v.setOnClickPendingIntent(R.id.ws_footer, footPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {

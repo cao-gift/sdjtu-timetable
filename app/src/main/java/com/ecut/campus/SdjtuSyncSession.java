@@ -350,7 +350,7 @@ final class SdjtuSyncSession {
                             ssoOpened = true;
                             web.loadUrl(SdjtuPortal.LOGIN);
                         } else {
-                            listener.fail("学校门户返回 HTTP 403，请稍后重试或打开统一门户核对", true);
+                            listener.fail("学校门户返回 HTTP 403，请稍后重试或打开统一门户核对", false);
                         }
                     });
         } else {

@@ -126,8 +126,6 @@ public final class ExamCountdownWidget extends AppWidgetProvider {
                 }
 
                 v.setOnClickPendingIntent(android.R.id.background, open);
-                v.setOnClickPendingIntent(R.id.we_content, open);
-                v.setOnClickPendingIntent(R.id.we_bg, open);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

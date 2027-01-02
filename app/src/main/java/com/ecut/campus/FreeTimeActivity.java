@@ -73,7 +73,18 @@ public class FreeTimeActivity extends AppCompatActivity {
         return FreeTime.alignWeek(myStart, week, start);
     }
 
+    private int lastWeekShiftDir;
+
     private void render() {
+        int savedScrollY = 0;
+        View contentRoot = findViewById(android.R.id.content);
+        if (contentRoot instanceof android.view.ViewGroup && ((android.view.ViewGroup) contentRoot).getChildCount() > 0) {
+            View first = ((android.view.ViewGroup) contentRoot).getChildAt(0);
+            if (first instanceof android.widget.ScrollView) savedScrollY = first.getScrollY();
+        }
+        final int restoreY = savedScrollY;
+        final int shiftDir = lastWeekShiftDir;
+        lastWeekShiftDir = 0;
         List<String> names = new ArrayList<>();
         List<Timetable> tables = new ArrayList<>();
         List<ScheduleSettings> personSchedules = new ArrayList<>();
@@ -184,6 +195,16 @@ public class FreeTimeActivity extends AppCompatActivity {
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 34 + sections * 44));
         gl.topMargin = Ui.dp(this, 8);
         col.addView(grid, gl);
+        if (shiftDir != 0 && GaugeMotion.enabled()) {
+            float travel = shiftDir * Ui.dp(this, 22);
+            grid.setTranslationX(travel);
+            grid.setAlpha(0.68f);
+            grid.animate().translationX(0f).alpha(1f)
+                    .setDuration(GaugeMotion.DUR_STANDARD)
+                    .setInterpolator(GaugeMotion.EASE_OUT)
+                    .start();
+            GaugeMotion.rollText(title, title.getText(), shiftDir);
+        }
 
         // 文字汇总：每天连续的共同空闲
         Ui.label(this, col, "FREE · 都有空");
@@ -217,12 +238,17 @@ public class FreeTimeActivity extends AppCompatActivity {
         legend.setTextColor(G.MUTE);
         legend.setPadding(0, Ui.dp(this, 12), 0, 0);
         col.addView(legend);
+        if (restoreY > 0 && col.getParent() instanceof android.widget.ScrollView) {
+            android.widget.ScrollView sv = (android.widget.ScrollView) col.getParent();
+            sv.post(() -> sv.scrollTo(0, restoreY));
+        }
     }
 
     private void shiftWeek(int delta) {
         int maxWeek = Math.max(25, Prefs.totalWeeks(this));
         int next = Math.max(1, Math.min(maxWeek, week + delta));
         if (next == week) return;
+        lastWeekShiftDir = delta > 0 ? 1 : -1;
         week = next;
         render();
     }
@@ -273,6 +299,7 @@ public class FreeTimeActivity extends AppCompatActivity {
         b.setGravity(Gravity.CENTER);
         b.setContentDescription("‹".equals(s) ? "上一周" : "下一周");
         b.setBackgroundResource(Ui.selectable(this, true));
+        GaugeMotion.attachPress(b, GaugeMotion.PRESS_ICON);
         b.setOnClickListener(l);
         return b;
     }

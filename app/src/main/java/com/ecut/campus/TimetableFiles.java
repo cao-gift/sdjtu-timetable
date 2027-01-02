@@ -137,8 +137,8 @@ final class TimetableFiles {
         });
     }
 
-    private static final class ImportPlan {
-        Timetable merged;
+    static final class ImportPlan {
+        Timetable previous, merged;
         String active, target, before, message;
 
         ImportPlan(String error) { message = error; }
@@ -150,7 +150,7 @@ final class TimetableFiles {
             if (target.isEmpty()) target = active;
             if (target.isEmpty()) target = "custom_" + System.currentTimeMillis();
             incoming.semester.id = target;
-            Timetable previous = SemesterArchive.loadSemester(app, target);
+            previous = SemesterArchive.loadSemester(app, target);
             before = previous == null ? null : previous.toJson().toString();
             merged = previous == null ? incoming : TimetableStore.merge(previous, incoming);
             if (previous != null) {
@@ -168,6 +168,29 @@ final class TimetableFiles {
                         + (count == 0 ? "" : "将移除 " + count + " 门课及其备注，包括 " + removed.substring(1) + "。")
                         + (target.equals(active) ? "" : "导入后切换至该学期。");
             }
+        }
+
+        // 网页导入历史学期只更新对应归档，不切走当前学期，也不刷新当前课表的同步时间。
+        boolean historical() {
+            return !active.isEmpty() && !active.equals(target);
+        }
+
+        String saveFromPortal(Context app) throws Exception {
+            return CampusSyncClient.commitCourseEdit(() -> {
+                if (!unchanged(app)) return "本地课表已变化，请重新预览后导入";
+                if (!SemesterArchive.saveSemester(app, merged, !historical())) return "课表写入本地失败";
+                CampusSyncClient.invalidateInFlightSyncs();
+                long now = System.currentTimeMillis();
+                Prefs.setSemesterSyncedAt(app, target, now);
+                if (!historical()) {
+                    Prefs.setTimetableSyncedAt(app, now);
+                    Prefs.setLastSyncTime(app, new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                            .format(new java.util.Date(now)));
+                }
+                Prefs.setPortalSession(app, true);
+                Prefs.setSessionExpired(app, false);
+                return "";
+            });
         }
 
         boolean unchanged(Context app) throws Exception {

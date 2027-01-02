@@ -19,6 +19,7 @@ public final class QiangzhiGrades {
     public static final String QUERY_FORM_BODY = "kksj=&kcxz=&kcmc=&xsfs=all";
     /** 分页拉取上限，避免学校改版导致死循环分页。 */
     public static final int MAX_PAGES = 20;
+    public static final int MAX_TABLE_CHARS = 4 * 1024 * 1024;
     /** 单次解析最大行数保护。 */
     public static final int MAX_ROWS = 2000;
 
@@ -164,7 +165,7 @@ public final class QiangzhiGrades {
                 "if(page>1)q+='&pageNum='+page+'&pageIndex='+page;" +
                 "var resp=await fetch(url,{method:'POST',mode:'same-origin',credentials:'same-origin'," +
                 "headers:{'Content-Type':'application/x-www-form-urlencoded'},body:q});" +
-                "if(!resp.ok)throw new Error('http_'+resp.status);return await resp.text();}" +
+                "if(!resp.ok||resp.status===206)throw new Error('http_'+resp.status);return await resp.text();}" +
                 "var r=pick(document);if(r&&location.search.indexOf('kksj=')<0&&document.body" +
                 "&&/cjcx_list/.test(location.pathname)&&rawTotalPages(document)<=1)return r;" +
                 "var p=location.pathname;var i=p.indexOf('/jsxsd/');" +
@@ -181,13 +182,13 @@ public final class QiangzhiGrades {
                 "var rp=pick(d2);if(!rp)return '__PARTIAL__:'+tables.length+'/'+pages+':empty_page_'+pg;" +
                 "if(countRows(d2)<=0)return '__PARTIAL__:'+tables.length+'/'+pages+':header_only_page_'+pg;" +
                 "if(seen[rp])return '__PARTIAL__:'+tables.length+'/'+pages+':dup_page_'+pg;" +
-                "seen[rp]=true;tables.push(rp);}catch(e){return '__PARTIAL__:'+tables.length+'/'+pages+':err_page_'+pg;}}" +
+                "if(tables.reduce(function(n,t){return n+t.length+1;},rp.length)>" + MAX_TABLE_CHARS + ")return '__PARTIAL__:size';seen[rp]=true;tables.push(rp);}catch(e){return '__PARTIAL__:'+tables.length+'/'+pages+':err_page_'+pg;}}" +
                 "return tables.join('\\n');}" +
                 "var b=(d.body&&d.body.textContent)||'';if(/无(操作)?权限|未开放|评教/.test(b)&&b.length<2000)return '__NOPERM__';}catch(e){}" +
                 "if(r && rawTotalPages(document)>1)return '__PARTIAL__:missing_page';" +
                 "return 'NOTABLE';" +
                 "}catch(e){return 'ERR:'+e;}" +
-                "})().then(function(result){task.value=result;},function(){task.value='ERR:fetch';});" +
+                "})().then(function(result){task.value=result&&result.length>" + MAX_TABLE_CHARS + "?'__PARTIAL__:size':result;},function(){task.value='ERR:fetch';});" +
                 "return task.value;})()";
     }
 
@@ -205,12 +206,18 @@ public final class QiangzhiGrades {
     public static ParseResult parseHtmlDetailed(String html) {
         Grades out = new Grades();
         boolean truncated = false;
+        boolean extraPages = false;
         int rowCount = 0;
         if (html == null || html.isEmpty()) return new ParseResult(out, false, 0);
+        if (html.length() > MAX_TABLE_CHARS) return new ParseResult(out, true, 0);
         try {
             List<String> tables = new ArrayList<>();
             Matcher tm = TABLE.matcher(html);
-            while (tm.find() && tables.size() < MAX_PAGES) {
+            while (tm.find()) {
+                if (tables.size() == MAX_PAGES) {
+                    extraPages = true;
+                    break;
+                }
                 tables.add(tm.group(1));
             }
             if (tables.isEmpty()) tables.add(html);
@@ -299,7 +306,7 @@ public final class QiangzhiGrades {
         } catch (RuntimeException malformed) {
             return new ParseResult(new Grades(), false, 0, true);
         }
-        return new ParseResult(out, truncated, rowCount);
+        return new ParseResult(out, truncated || extraPages, rowCount);
     }
 
     private static final int C_TERM = 0, C_CODE = 1, C_NAME = 2, C_SCORE = 3, C_CREDIT = 4, C_GP = 5,

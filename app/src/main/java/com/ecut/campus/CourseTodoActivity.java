@@ -75,7 +75,11 @@ public final class CourseTodoActivity extends AppCompatActivity {
     private String photoTargetItemId;
     private File pendingCaptureFile;
     private PhotoImport photoImport;
-    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<>(24);
+    private final android.util.LruCache<String, Bitmap> thumbCache = new android.util.LruCache<>(4096) {
+        @Override protected int sizeOf(String name, Bitmap bitmap) {
+            return Math.max(1, bitmap.getAllocationByteCount() / 1024);
+        }
+    };
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -357,7 +361,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             final int idx = i;
             draftPhotoRow.addView(thumbView(snap, idx, fn -> {
                 draftPhotos.remove(fn);
-                TodoPhotoStore.delete(this, fn);
+                deletePhotoIfUnused(fn);
                 renderDraft();
             }));
         }
@@ -374,8 +378,17 @@ public final class CourseTodoActivity extends AppCompatActivity {
         String targetCourse = globalMode ? draftCourse : courseName;
         String dueSnap = draftDue;
         List<String> photosSnap = new ArrayList<>(draftPhotos);
-        CourseTodoStore.MutateResult res = CourseTodoStore.mutate(this, latest ->
-                latest.add(targetCourse, title, dueSnap, note, photosSnap) != null);
+        CourseTodoStore.MutateResult res = CourseTodoStore.mutate(this, latest -> {
+            for (String name : photosSnap) {
+                File photo = TodoPhotoStore.fileOf(this, name);
+                if (photo == null || !photo.isFile() || photo.length() == 0) return false;
+            }
+            return latest.add(targetCourse, title, dueSnap, note, photosSnap) != null;
+        });
+        if (res.saved && !res.changed) {
+            GaugeNotice.showLong(this, "附图缺失，已保留草稿，请移除或重新选择图片");
+            return;
+        }
         if (!res.saved) {
             GaugeNotice.showLong(this, "保存失败，已保留输入内容和附图，请重试");
             return;
@@ -394,31 +407,28 @@ public final class CourseTodoActivity extends AppCompatActivity {
 
     private void renderFilterBar(int pendingCount, int doneCount) {
         if (filterBar == null) return;
-        filterBar.removeAllViews();
-        filterBar.setBackground(Ui.segmentBox(this));
-        int pad = Ui.dp(this, 3);
-        filterBar.setPadding(pad, pad, pad, pad);
         String[] labels = {
                 "待办 (" + pendingCount + ")",
                 "已完成 (" + doneCount + ")",
                 "全部 (" + (pendingCount + doneCount) + ")"
         };
-        for (int i = 0; i < labels.length; i++) {
-            final int mode = i;
-            TextView tv = new TextView(this);
-            tv.setText(labels[i]);
-            tv.setGravity(Gravity.CENTER);
-            tv.setTextSize(12f);
-            tv.setTypeface(Typeface.MONOSPACE);
-            Ui.segmentItem(tv, filterMode == mode);
-            tv.setOnClickListener(v -> {
-                if (filterMode == mode) return;
-                v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                filterMode = mode;
-                renderList();
-            });
-            filterBar.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        com.ecut.campus.view.GaugeSegmentBar seg;
+        if (filterBar.getChildCount() == 1 && filterBar.getChildAt(0) instanceof com.ecut.campus.view.GaugeSegmentBar) {
+            seg = (com.ecut.campus.view.GaugeSegmentBar) filterBar.getChildAt(0);
+        } else {
+            filterBar.removeAllViews();
+            filterBar.setBackground(null);
+            filterBar.setPadding(0, 0, 0, 0);
+            seg = new com.ecut.campus.view.GaugeSegmentBar(this);
+            seg.setStyle(12f, true, true, 6);
+            filterBar.addView(seg, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        seg.setItems(labels, filterMode, (v, idx) -> {
+            if (filterMode == idx) return;
+            filterMode = idx;
+            renderList();
+        });
     }
 
     private void renderWeekLoad() {
@@ -483,6 +493,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             cell.setContentDescription("周" + d.weekdayShort + "，" + d.dateYmd
                     + "，上课 " + d.classSections + " 节，考试 " + d.examCount
                     + " 场，截止作业 " + d.dueTodoCount + " 项。点按展开或收起明细");
+            GaugeMotion.attachPress(cell, GaugeMotion.PRESS_CHIP);
             cell.setOnClickListener(v -> {
                 v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 selectedWeekDayIdx = (selectedWeekDayIdx == idx) ? -1 : idx;
@@ -529,6 +540,14 @@ public final class CourseTodoActivity extends AppCompatActivity {
                 addLoadDetailGroup(detail, "课程", sel.classDetails, G.SUB);
             }
             weekLoadCard.addView(detail, new LinearLayout.LayoutParams(-1, -2));
+            if (GaugeMotion.enabled()) {
+                detail.setAlpha(0f);
+                detail.setTranslationY(-Ui.dp(this, 6));
+                detail.animate().alpha(1f).translationY(0f)
+                        .setDuration(GaugeMotion.DUR_STANDARD)
+                        .setInterpolator(GaugeMotion.EASE_OUT)
+                        .start();
+            }
         } else {
             TextView tip = new TextView(this);
             tip.setText("课 = 上课节数 · 考 = 考试场数 · 作 = 截止作业 · 点击某天查看明细");
@@ -695,6 +714,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         addPic.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
         addPic.setBackgroundResource(Ui.selectable(this, false));
         addPic.setOnClickListener(v -> showAttachDialog(item.id));
+        GaugeMotion.attachPress(addPic, GaugeMotion.PRESS_CHIP);
         top.addView(addPic);
 
         TextView del = new TextView(this);
@@ -705,6 +725,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
         del.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
         del.setBackgroundResource(Ui.selectable(this, true));
         del.setOnClickListener(v -> deleteItemWithUndo(item));
+        GaugeMotion.attachPress(del, GaugeMotion.PRESS_ICON);
         top.addView(del);
 
         top.setOnClickListener(v -> {
@@ -716,7 +737,16 @@ public final class CourseTodoActivity extends AppCompatActivity {
             }
             book = res.book;
             rescheduleAll();
-            renderList();
+            boolean nowDone = !item.done;
+            check.setText(nowDone ? "■ " : "□ ");
+            check.setTextColor(nowDone ? G.MUTE : G.alarm());
+            GaugeMotion.pop(check, 0.80f);
+            if (globalMode && filterMode != FILTER_ALL && GaugeMotion.enabled()) {
+                box.animate().alpha(0.25f).setDuration(120L).setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(this::renderList).start();
+            } else {
+                renderList();
+            }
         });
         box.addView(top);
 
@@ -831,12 +861,9 @@ public final class CourseTodoActivity extends AppCompatActivity {
     private void deletePhotoIfUnused(String filename) {
         if (filename == null || filename.isEmpty()) return;
         if (draftPhotos.contains(filename)) return;
-        CourseTodo latest = CourseTodoStore.load(this);
-        for (CourseTodo.Item it : latest.items) {
-            if (it != null && it.photos != null && it.photos.contains(filename)) return;
-        }
         thumbCache.remove(filename);
-        TodoPhotoStore.delete(CourseTodoActivity.this, filename);
+        Context app = getApplicationContext();
+        Bg.run(() -> CourseTodoStore.deletePhotoIfUnused(app, filename));
     }
 
     private View thumbView(List<String> allPhotos, int index, TodoPhotoViewerDialog.OnDeletePhoto onDelete) {
@@ -873,6 +900,12 @@ public final class CourseTodoActivity extends AppCompatActivity {
         lp.setMarginEnd(Ui.dp(this, 8));
         iv.setLayoutParams(lp);
         return iv;
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        thumbCache.evictAll();
     }
 
     @Override
@@ -994,7 +1027,7 @@ public final class CourseTodoActivity extends AppCompatActivity {
             CourseTodoStore.MutateResult res = CourseTodoStore.mutate(app,
                     latest -> latest.addPhoto(target, name));
             if (!res.saved || !res.changed) {
-                TodoPhotoStore.delete(app, name);
+                CourseTodoStore.deletePhotoIfUnused(app, name);
                 return new PhotoResult(null, null, "附图保存失败，请重试");
             }
             return new PhotoResult(null, res.book, null);

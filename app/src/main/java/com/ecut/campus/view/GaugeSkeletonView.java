@@ -19,11 +19,15 @@ import com.ecut.campus.G;
 public class GaugeSkeletonView extends View {
 
     private int rows = 5;
-    private float pulse = 0.5f;
+    private float shimmerPhase = -0.3f;
     private ValueAnimator animator;
     private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shimmerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final android.graphics.Matrix shaderMatrix = new android.graphics.Matrix();
+    private android.graphics.LinearGradient shimmerShader;
+    private int lastShaderW;
 
     public GaugeSkeletonView(Context context) {
         this(context, null);
@@ -32,6 +36,7 @@ public class GaugeSkeletonView extends View {
     public GaugeSkeletonView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
         barPaint.setStyle(Paint.Style.FILL);
+        shimmerPaint.setStyle(Paint.Style.FILL);
         linePaint.setStyle(Paint.Style.STROKE);
     }
 
@@ -69,21 +74,22 @@ public class GaugeSkeletonView extends View {
     }
 
     private void syncAnimator() {
-        if (getVisibility() == VISIBLE && isAttachedToWindow() && ValueAnimator.areAnimatorsEnabled()) {
+        if (getVisibility() == VISIBLE && isAttachedToWindow() && com.ecut.campus.GaugeMotion.enabled()) {
             if (animator == null) {
-                animator = ValueAnimator.ofFloat(0.35f, 0.85f);
-                animator.setDuration(900);
-                animator.setRepeatMode(ValueAnimator.REVERSE);
+                animator = ValueAnimator.ofFloat(-0.35f, 1.35f);
+                animator.setDuration(1350L);
+                animator.setInterpolator(com.ecut.campus.GaugeMotion.EASE_IN_OUT);
+                animator.setRepeatMode(ValueAnimator.RESTART);
                 animator.setRepeatCount(ValueAnimator.INFINITE);
                 animator.addUpdateListener(a -> {
-                    pulse = (float) a.getAnimatedValue();
+                    shimmerPhase = (float) a.getAnimatedValue();
                     invalidate();
                 });
                 animator.start();
             }
         } else {
             stopAnimator();
-            pulse = 0.55f;
+            shimmerPhase = -0.35f;
         }
     }
 
@@ -97,13 +103,35 @@ public class GaugeSkeletonView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth();
+        int wInt = getWidth();
+        if (wInt <= 0) return;
+        float w = wInt;
         float rowH = dp(64);
         float r = dp(G.GLASS ? 8 : 3);
-        int alpha = Math.round(255 * 0.14f * pulse);
-        barPaint.setColor(G.alpha(G.INK, Math.max(10, Math.min(60, alpha))));
+
+        // 克制的纸墨扫光：基础骨架低对比度，扫光带在纸墨同色相内微抬亮度，绝不刺眼
+        int baseColor = G.alpha(G.INK, G.NIGHT ? 0x16 : 0x10);
+        int peakColor = G.alpha(G.INK, G.NIGHT ? 0x2E : 0x22);
+        barPaint.setColor(baseColor);
         linePaint.setColor(G.LINE);
         linePaint.setStrokeWidth(1f);
+
+        boolean animateShimmer = animator != null && animator.isRunning();
+        if (animateShimmer) {
+            if (shimmerShader == null || lastShaderW != wInt) {
+                lastShaderW = wInt;
+                float bandW = Math.max(dp(90), w * 0.42f);
+                shimmerShader = new android.graphics.LinearGradient(
+                        0f, 0f, bandW, dp(18),
+                        new int[]{baseColor, peakColor, baseColor},
+                        new float[]{0f, 0.5f, 1f},
+                        android.graphics.Shader.TileMode.CLAMP);
+                shimmerPaint.setShader(shimmerShader);
+            }
+            shaderMatrix.setTranslate((shimmerPhase - 0.2f) * w, 0f);
+            shimmerShader.setLocalMatrix(shaderMatrix);
+        }
+        Paint fillPaint = animateShimmer ? shimmerPaint : barPaint;
 
         float[] titleWidths = {0.48f, 0.36f, 0.54f, 0.42f, 0.50f};
         for (int i = 0; i < rows; i++) {
@@ -111,17 +139,17 @@ public class GaugeSkeletonView extends View {
             if (i > 0) canvas.drawLine(0, y, w, y, linePaint);
             // 序号占位
             rect.set(0, y + dp(18), dp(18), y + dp(28));
-            canvas.drawRoundRect(rect, r, r, barPaint);
+            canvas.drawRoundRect(rect, r, r, fillPaint);
             // 主标题占位
             float tw = w * titleWidths[i % titleWidths.length];
             rect.set(dp(28), y + dp(16), dp(28) + tw, y + dp(30));
-            canvas.drawRoundRect(rect, r, r, barPaint);
+            canvas.drawRoundRect(rect, r, r, fillPaint);
             // 副标题占位
             rect.set(dp(28), y + dp(38), dp(28) + tw * 0.68f, y + dp(47));
-            canvas.drawRoundRect(rect, r, r, barPaint);
+            canvas.drawRoundRect(rect, r, r, fillPaint);
             // 右侧数值占位
             rect.set(w - dp(44), y + dp(18), w, y + dp(36));
-            canvas.drawRoundRect(rect, r, r, barPaint);
+            canvas.drawRoundRect(rect, r, r, fillPaint);
         }
     }
 }

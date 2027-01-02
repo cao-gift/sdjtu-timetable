@@ -181,6 +181,7 @@ final class SdjtuDirectTimetable {
         if (cancelled.get()) return new PageResponse(null, false, "cancelled");
         try {
             Http.Options opts = new Http.Options();
+            opts.cancelled = cancelled;
             opts.connectTimeoutMs = CONNECT_TIMEOUT_MS;
             opts.readTimeoutMs = READ_TIMEOUT_MS;
             opts.maxRedirects = MAX_REDIRECTS;

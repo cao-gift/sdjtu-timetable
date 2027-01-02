@@ -68,10 +68,17 @@ final class WidgetBg {
         }
     }
 
+    private static long importGeneration;
+
+    // 选图回调时就占用序号，不能按后台任务实际开始的顺序判断新旧。
+    static synchronized long beginImport() { return ++importGeneration; }
+
     /** 把选中的图复制进来：按 EXIF 摆正（含镜像），长边缩到 ≤ 2048，存 JPEG。成功返回 true（在后台线程调）。 */
-    static boolean importFrom(Context c, Uri uri) {
+    static boolean importFrom(Context c, Uri uri, long generation, Runnable onInstalled) {
         if (uri == null) return false;
         Context app = c.getApplicationContext();
+        synchronized (WidgetBg.class) { if (generation != importGeneration) return false; }
+        File tmp = null;
         Bitmap bmp = null, out = null;
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -105,20 +112,24 @@ final class WidgetBg {
             exifMatrix(mx, ori);
             out = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), mx, true);
             File dst = file(app);
-            File tmp = new File(dst.getPath() + ".tmp");
+            tmp = File.createTempFile("widget-bg-", ".part", dst.getParentFile());
             try (FileOutputStream fo = new FileOutputStream(tmp)) {
                 if (!out.compress(Bitmap.CompressFormat.JPEG, 92, fo)) return false;
+                fo.getFD().sync();
             }
-            if (!tmp.renameTo(dst)) {
-                dst.delete();
-                if (!tmp.renameTo(dst)) return false;
+            synchronized (WidgetBg.class) {
+                if (generation != importGeneration) return false;
+                java.nio.file.Files.move(tmp.toPath(), dst.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Prefs.setWidgetBgImage(app, true);
+                if (onInstalled != null) onInstalled.run();
             }
-            Prefs.setWidgetBgImage(app, true);
             return true;
         } catch (Throwable e) { // 包括超大图 OOM：不让设置页崩
             DiagLog.error(app, "widget", "bg import failed", e);
             return false;
         } finally {
+            if (tmp != null) tmp.delete();
             if (out != null && out != bmp) out.recycle();
             if (bmp != null) bmp.recycle();
         }
@@ -139,7 +150,8 @@ final class WidgetBg {
     }
 
     /** 恢复默认：删图；resetMask 时遮罩也回到 35%。 */
-    static void clear(Context c, boolean resetMask) {
+    static synchronized void clear(Context c, boolean resetMask) {
+        importGeneration++;
         file(c).delete();
         Prefs.setWidgetBgImage(c, false);
         if (resetMask) Prefs.setWidgetMask(c, WidgetLook.MASK_DEFAULT);

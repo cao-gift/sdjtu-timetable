@@ -27,7 +27,7 @@ public final class ScheduleSettingsStore {
             ScheduleSettings parsed = ScheduleSettings.fromJsonStrict(
                     new String(ArchiveQuarantine.readAllBytes(f), StandardCharsets.UTF_8));
             return parsed != null && parsed.sectionCount() > 0;
-        } catch (Throwable ignored) {
+        } catch (Exception ignored) {
             return false;
         }
     }
@@ -38,6 +38,8 @@ public final class ScheduleSettingsStore {
             File f = new File(ctx.getFilesDir(), FILE_NAME);
             ArchiveQuarantine.recoverInterruptedReplace(f, ScheduleSettingsStore::verifyFile,
                     ArchiveQuarantine.DEFAULT_OPS);
+            if (!f.exists() && new File(f.getParentFile(), BAK_NAME).exists())
+                throw new java.io.IOException("作息备用文件未能恢复，已停止导出");
             if (!f.exists()) return ScheduleSettings.createDefault();
             return ScheduleSettings.fromJsonStrict(readAll(new FileInputStream(f)));
         }

@@ -40,6 +40,7 @@ public final class Ui {
         back.setPadding(dp(a, 6), 0, dp(a, 6), 0);
         back.setBackgroundResource(selectable(a, true));
         back.setOnClickListener(v -> a.finish());
+        GaugeMotion.attachPress(back, GaugeMotion.PRESS_CHIP);
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(a, 48));
         bl.leftMargin = -dp(a, 6);
@@ -184,6 +185,7 @@ public final class Ui {
         b.setOnClickListener(l);
         b.setMinHeight(dp(a, 48));
         b.setPadding(dp(a, 20), 0, dp(a, 20), 0);
+        GaugeMotion.attachPress(b, GaugeMotion.PRESS_BUTTON);
         return b;
     }
 
@@ -213,6 +215,7 @@ public final class Ui {
         tv.setBackground(bg);
         tv.setTextColor(selected ? G.ON_INK : (mutedWhenOff ? G.MUTE : G.SUB));
         tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
     }
 
     /** 分段选择器外框：纸墨发丝描边，玻璃浅底。内部选中段用 {@link #segmentItem}。 */

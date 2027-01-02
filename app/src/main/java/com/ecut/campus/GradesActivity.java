@@ -38,14 +38,25 @@ public class GradesActivity extends AppCompatActivity {
         setContentView(R.layout.activity_grades);
         EdgeToEdge.applyContent(this, false);
 
-        findViewById(R.id.btn_grades_back).setOnClickListener(v -> finish());
+        View backBtn = findViewById(R.id.btn_grades_back);
+        backBtn.setOnClickListener(v -> finish());
+        GaugeMotion.attachPress(backBtn, GaugeMotion.PRESS_ICON);
 
         View exportBtn = findViewById(R.id.btn_export_grades);
-        if (exportBtn != null) exportBtn.setOnClickListener(v -> showExportMenu());
+        if (exportBtn != null) {
+            exportBtn.setOnClickListener(v -> showExportMenu());
+            GaugeMotion.attachPress(exportBtn, GaugeMotion.PRESS_BUTTON);
+        }
         View syncBtn = findViewById(R.id.btn_sync_grades);
-        if (syncBtn != null) syncBtn.setOnClickListener(v -> syncGrades());
+        if (syncBtn != null) {
+            syncBtn.setOnClickListener(v -> syncGrades());
+            GaugeMotion.attachPress(syncBtn, GaugeMotion.PRESS_BUTTON);
+        }
         View emptySyncBtn = findViewById(R.id.btn_empty_sync_grades);
-        if (emptySyncBtn != null) emptySyncBtn.setOnClickListener(v -> syncGrades());
+        if (emptySyncBtn != null) {
+            emptySyncBtn.setOnClickListener(v -> syncGrades());
+            GaugeMotion.attachPress(emptySyncBtn, GaugeMotion.PRESS_BUTTON);
+        }
 
         banner = new SessionBanner(this, this::loginFromBanner);
         ViewGroup root = (ViewGroup) findViewById(R.id.grades_sync_host).getParent();
@@ -91,6 +102,10 @@ public class GradesActivity extends AppCompatActivity {
             if (sxSpring != null) { sxSpring.cancel(); sxSpring = null; }
             if (sySpring != null) { sySpring.cancel(); sySpring = null; }
             if (barSpring != null) { barSpring.cancel(); barSpring = null; }
+            if (bar != null) {
+                bar.setScaleX(1f);
+                bar.setPivotX(0f);
+            }
             View scoreBox = tvScore == null ? null : (View) tvScore.getParent();
             if (scoreBox != null) {
                 scoreBox.animate().cancel();
@@ -166,13 +181,15 @@ public class GradesActivity extends AppCompatActivity {
         tv.setPadding(dp(11), dp(6), dp(11), dp(6));
     }
 
-    /** 翻牌：纸片微抬 + 3D 透视翻转，转到一半换真实分数，再用弹性（Spring）物理回正并展开刻度条。 */
+    /** 翻牌：纸片微抬 + 3D 透视翻转，转到一半换真实分数，再用统一弹簧回正并零重排展开刻度条。 */
     private void flipReveal(GradeRowHolder holder, View box, Runnable showScore, View bar, int barW) {
-        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             showScore.run();
             ViewGroup.LayoutParams l = bar.getLayoutParams();
             l.width = barW;
             bar.setLayoutParams(l);
+            bar.setPivotX(0f);
+            bar.setScaleX(1f);
             return;
         }
         final int token = holder.bindToken;
@@ -183,7 +200,7 @@ public class GradesActivity extends AppCompatActivity {
                 .scaleX(1.03f)
                 .scaleY(1.03f)
                 .alpha(0.86f)
-                .setDuration(135)
+                .setDuration(130L)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.3f))
                 .withEndAction(() -> {
                     if (holder.bindToken != token) return;
@@ -194,39 +211,34 @@ public class GradesActivity extends AppCompatActivity {
                     androidx.dynamicanimation.animation.SpringAnimation rotSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.ROTATION_Y, 0f);
-                    rotSpring.getSpring().setStiffness(340f).setDampingRatio(0.76f);
+                    rotSpring.setSpring(GaugeMotion.smooth(0f));
                     holder.rotSpring = rotSpring;
                     rotSpring.start();
 
                     androidx.dynamicanimation.animation.SpringAnimation sxSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
-                    sxSpring.getSpring().setStiffness(380f).setDampingRatio(0.76f);
+                    sxSpring.setSpring(GaugeMotion.snappy(1f));
                     holder.sxSpring = sxSpring;
                     sxSpring.start();
 
                     androidx.dynamicanimation.animation.SpringAnimation sySpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
                                     box, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
-                    sySpring.getSpring().setStiffness(380f).setDampingRatio(0.76f);
+                    sySpring.setSpring(GaugeMotion.snappy(1f));
                     holder.sySpring = sySpring;
                     sySpring.start();
 
+                    // 零重排展开刻度条：宽度只设置一次，后续仅做 GPU scaleX 弹簧动画
+                    ViewGroup.LayoutParams l = bar.getLayoutParams();
+                    l.width = barW;
+                    bar.setLayoutParams(l);
+                    bar.setPivotX(0f);
+                    bar.setScaleX(0f);
                     androidx.dynamicanimation.animation.SpringAnimation barSpring =
                             new androidx.dynamicanimation.animation.SpringAnimation(
-                                    new androidx.dynamicanimation.animation.FloatValueHolder(0f));
-                    barSpring.setSpring(new androidx.dynamicanimation.animation.SpringForce(barW)
-                            .setStiffness(260f).setDampingRatio(0.80f));
-                    barSpring.setMinimumVisibleChange(1f);
-                    barSpring.addUpdateListener((a, value, vel) -> {
-                        if (holder.bindToken != token) {
-                            a.cancel();
-                            return;
-                        }
-                        ViewGroup.LayoutParams l = bar.getLayoutParams();
-                        l.width = Math.max(0, Math.round(value));
-                        bar.setLayoutParams(l);
-                    });
+                                    bar, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+                    barSpring.setSpring(GaugeMotion.gentle(1f));
                     holder.barSpring = barSpring;
                     barSpring.start();
                 }).start();
@@ -290,6 +302,8 @@ public class GradesActivity extends AppCompatActivity {
                 String key = com.ecut.campus.data.GradeDiff.key(sem.id, cg);
                 if (!revealed.contains(key) && isNewGradeKey(key,
                         com.ecut.campus.data.GradeDiff.legacyKey(sem.id, cg), id)) {
+                    GaugeMotion.resetNumber(gpa);
+                    GaugeMotion.resetNumber(weighted);
                     gpa.setText("•••");
                     weighted.setText("•••");
                     credits.setText("翻开本范围内的新成绩后显示统计");
@@ -298,8 +312,8 @@ public class GradesActivity extends AppCompatActivity {
             }
         }
         Grades.Summary all = currentGrades.summary;
-        gpa.setText(String.format(Locale.US, "%.2f", selected == null ? all.gpa : selected.gpa));
-        weighted.setText(String.format(Locale.US, "%.1f", selected == null ? all.weightedScore : selected.weightedScore));
+        GaugeMotion.animateNumber(gpa, selected == null ? all.gpa : selected.gpa, "%.2f");
+        GaugeMotion.animateNumber(weighted, selected == null ? all.weightedScore : selected.weightedScore, "%.1f");
         credits.setText(selected == null
                 ? String.format(Locale.US, "%.1f 学分 · %d 门通过", all.totalCredit, all.passedCount)
                 : String.format(Locale.US, "%.1f 学分 · %d 门课程", selected.totalCredit, selected.courses.size()));
@@ -327,11 +341,27 @@ public class GradesActivity extends AppCompatActivity {
 
         LinearLayout pillBox = findViewById(R.id.semester_pill_container);
         if (pillBox != null) {
-            pillBox.removeAllViews();
-            addSemesterPill(pillBox, "ALL", "全部学期");
+            List<String> semIds = new ArrayList<>();
+            List<String> semLabels = new ArrayList<>();
+            semIds.add("ALL");
+            semLabels.add("全部学期");
             for (Grades.SemesterGrades sem : currentGrades.semesters) {
-                addSemesterPill(pillBox, sem.id, formatShortSemester(sem.id));
+                semIds.add(sem.id);
+                semLabels.add(formatShortSemester(sem.id));
             }
+            com.ecut.campus.view.GaugeTabStrip strip;
+            if (pillBox.getChildCount() == 1 && pillBox.getChildAt(0) instanceof com.ecut.campus.view.GaugeTabStrip) {
+                strip = (com.ecut.campus.view.GaugeTabStrip) pillBox.getChildAt(0);
+            } else {
+                pillBox.removeAllViews();
+                strip = new com.ecut.campus.view.GaugeTabStrip(this);
+                pillBox.addView(strip, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            strip.bind(semIds, semLabels, selectedSemesterFilter, semId -> {
+                selectedSemesterFilter = semId;
+                refresh();
+            });
         }
 
         TextView tvScopeTag = findViewById(R.id.tv_grades_scope_tag);
@@ -418,10 +448,10 @@ public class GradesActivity extends AppCompatActivity {
             }
         }
         if (skeleton != null) {
-            skeleton.setVisibility(syncing && displayCourses.isEmpty() ? View.VISIBLE : View.GONE);
+            GaugeMotion.fadeVisibility(skeleton, syncing && displayCourses.isEmpty());
         }
         if (emptyCard != null) {
-            emptyCard.setVisibility(displayCourses.isEmpty() && !syncing ? View.VISIBLE : View.GONE);
+            GaugeMotion.fadeVisibility(emptyCard, displayCourses.isEmpty() && !syncing);
         }
         com.ecut.campus.view.InkEmptyView emptyArt = findViewById(R.id.empty_grades_illustration);
         if (emptyArt != null) emptyArt.setKind(com.ecut.campus.view.InkEmptyView.KIND_GRADES);
@@ -626,64 +656,37 @@ public class GradesActivity extends AppCompatActivity {
         }
     }
 
-    /** 分数排序栏：默认 / 分数↓ / 分数↑。 */
+    /** 分数排序栏：默认 / 分数↓ / 分数↑（弹性滑块无缝切换）。 */
     private void renderSortBar() {
         LinearLayout bar = findViewById(R.id.grades_sort_bar);
         if (bar == null) return;
-        bar.removeAllViews();
-        bar.setBackground(Ui.segmentBox(this));
-        int pad = dp(2);
-        bar.setPadding(pad, pad, pad, pad);
         String[] labels = {"默认", "分数 ↓", "分数 ↑"};
         int[] modes = {
                 com.ecut.campus.data.GradeSort.DEFAULT,
                 com.ecut.campus.data.GradeSort.SCORE_DESC,
                 com.ecut.campus.data.GradeSort.SCORE_ASC
         };
-        for (int i = 0; i < labels.length; i++) {
-            final int mode = modes[i];
-            TextView tv = new TextView(this);
-            tv.setText(labels[i]);
-            tv.setGravity(android.view.Gravity.CENTER);
-            tv.setTextSize(11.5f);
-            tv.setPadding(dp(9), 0, dp(9), 0);
-            Ui.segmentItem(tv, sortMode == mode);
-            tv.setOnClickListener(v -> {
-                if (sortMode == mode) return;
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                sortMode = mode;
-                refresh();
-            });
-            bar.addView(tv, new LinearLayout.LayoutParams(
+        int selectedIdx = 0;
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i] == sortMode) { selectedIdx = i; break; }
+        }
+        com.ecut.campus.view.GaugeSegmentBar seg;
+        if (bar.getChildCount() == 1 && bar.getChildAt(0) instanceof com.ecut.campus.view.GaugeSegmentBar) {
+            seg = (com.ecut.campus.view.GaugeSegmentBar) bar.getChildAt(0);
+        } else {
+            bar.removeAllViews();
+            bar.setBackground(null);
+            bar.setPadding(0, 0, 0, 0);
+            seg = new com.ecut.campus.view.GaugeSegmentBar(this);
+            seg.setStyle(11.5f, false, false, 9);
+            bar.addView(seg, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-    }
-
-    /** 学期刻度标签：选中为墨色粗字 + 2dp 墨线，未选为弱文字，无胶囊。 */
-    private void addSemesterPill(LinearLayout container, String semId, String label) {
-        boolean selected = semId.equals(selectedSemesterFilter);
-        LinearLayout tab = new LinearLayout(this);
-        tab.setOrientation(LinearLayout.VERTICAL);
-        tab.setPadding(0, 0, dp(18), 0);
-
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextSize(13f);
-        tv.setTypeface(selected ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) : Typeface.MONOSPACE);
-        tv.setTextColor(selected ? G.INK : G.MUTE);
-        tv.setPadding(0, dp(4), 0, dp(10));
-        tv.setSingleLine(true);
-        tab.addView(tv);
-
-        View line = new View(this);
-        line.setBackgroundColor(selected ? G.INK : 0x00000000);
-        tab.addView(line, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(2)));
-
-        tab.setOnClickListener(v -> {
-            selectedSemesterFilter = semId;
+        seg.setItems(labels, selectedIdx, (v, idx) -> {
+            if (sortMode == modes[idx]) return;
+            sortMode = modes[idx];
             refresh();
         });
-        container.addView(tab);
     }
 
     private String formatShortSemester(String id) {

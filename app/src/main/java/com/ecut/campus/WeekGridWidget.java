@@ -149,7 +149,6 @@ public final class WeekGridWidget extends AppWidgetProvider {
                             rv.setViewVisibility(R.id.ww_empty, View.VISIBLE);
                         }
                         rv.setOnClickPendingIntent(android.R.id.background, open);
-                        rv.setOnClickPendingIntent(R.id.ww_image, open);
                         rv.setViewVisibility(R.id.ww_prev, nav.canPrev ? View.VISIBLE : View.INVISIBLE);
                         rv.setViewVisibility(R.id.ww_next, nav.canNext ? View.VISIBLE : View.INVISIBLE);
                         if (nav.canPrev) rv.setOnClickPendingIntent(R.id.ww_prev, navIntent(c, ACTION_PREV_WEEK, id, 7100));

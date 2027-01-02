@@ -144,8 +144,6 @@ public final class WeatherTravelWidget extends AppWidgetProvider {
 
                 v.setOnClickPendingIntent(R.id.wwt_refresh, refreshPi);
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
-                v.setOnClickPendingIntent(R.id.wwt_content, openPi);
-                v.setOnClickPendingIntent(R.id.wwt_bg, openPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

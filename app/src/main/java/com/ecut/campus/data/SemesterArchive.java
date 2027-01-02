@@ -472,7 +472,7 @@ public final class SemesterArchive {
             if (activeId == null || activeId.isEmpty()) return false;
             Timetable t = loadSemester(ctx, activeId);
             if (t == null) return false;
-            syncActiveMirrors(ctx, t);
+            if (!syncActiveMirrors(ctx, t)) return false;
             Timetable mirror = TimetableStore.readActiveMirror(ctx);
             if (mirror == null || !activeId.equals(mirror.semester.id)) return false;
             String expectedStart = SemesterMetaPolicy.resolveStartDate(t.semester.startDate);
@@ -600,14 +600,15 @@ public final class SemesterArchive {
     }
 
     /** 主源 → 只读镜像。除这里和 TimetableStore 内部外，不应有其他写入路径。 */
-    private static void syncActiveMirrors(Context ctx, Timetable t) {
-        TimetableStore.writeMirrorFromArchive(ctx, t);
+    private static boolean syncActiveMirrors(Context ctx, Timetable t) {
+        boolean saved = TimetableStore.writeMirrorFromArchive(ctx, t);
         String start = SemesterMetaPolicy.resolveStartDate(t.semester.startDate);
         if (!start.equals(Prefs.semesterStartDate(ctx)) && !WeekMath.normalizeToMonday(start).isEmpty()) {
             Prefs.setCurrentWeek(ctx, WeekMath.currentWeek(start, WeekMath.openWeekSpan(start)));
         }
         Prefs.setSemesterStartDate(ctx, start);
         Prefs.setTotalWeeks(ctx, SemesterMetaPolicy.resolveTotalWeeks(t.semester.totalWeeks));
+        return saved;
     }
 
     /**
@@ -790,7 +791,7 @@ public final class SemesterArchive {
                 JSONObject obj = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
                 AppBackup.validateArchiveObject(obj);
                 return true;
-            } catch (Throwable ignored) {
+            } catch (Exception ignored) {
                 return false;
             }
         }, ArchiveQuarantine.DEFAULT_OPS);

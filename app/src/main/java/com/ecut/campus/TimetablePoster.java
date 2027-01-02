@@ -516,8 +516,6 @@ final class TimetablePoster {
     /** 异步保存到手机相册 Pictures/驴驴课表（MediaStore 写入，无需存储权限，避免主线程 PNG 编码卡顿）。 */
     static void saveToGallery(Activity a, Bitmap bmp, String filename) {
         if (bmp == null || bmp.isRecycled()) return;
-        final Bitmap snap = bmp.copy(bmp.getConfig() != null ? bmp.getConfig() : Bitmap.Config.ARGB_8888, false);
-        if (snap == null) return;
         Context app = a.getApplicationContext();
         Bg.io(() -> {
             ContentValues v = new ContentValues();
@@ -531,19 +529,23 @@ final class TimetablePoster {
                 uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
                 if (uri == null) throw new IllegalStateException("相册不可用");
                 try (OutputStream os = cr.openOutputStream(uri)) {
-                    if (os == null || !snap.compress(Bitmap.CompressFormat.PNG, 100, os)) {
+                    if (os == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, os)) {
                         throw new IllegalStateException("写入失败");
                     }
                 }
                 v.clear();
                 v.put(MediaStore.Images.Media.IS_PENDING, 0);
-                cr.update(uri, v, null, null);
+                if (cr.update(uri, v, null, null) != 1) throw new IllegalStateException("相册未完成保存");
                 return "";
-            } catch (Exception e) {
-                if (uri != null) cr.delete(uri, null, null);
-                return e.getMessage() == null ? "写入失败" : e.getMessage();
-            } finally {
-                snap.recycle();
+            } catch (Exception | OutOfMemoryError e) {
+                if (uri != null) {
+                    try {
+                        cr.delete(uri, null, null);
+                    } catch (RuntimeException cleanup) {
+                        android.util.Log.w("TimetablePoster", "清理未完成的相册图片失败", cleanup);
+                    }
+                }
+                return e.getMessage() == null || e.getMessage().isEmpty() ? "写入失败" : e.getMessage();
             }
         }, err -> {
             if (a.isFinishing() || a.isDestroyed()) return;
@@ -558,22 +560,18 @@ final class TimetablePoster {
     /** 异步写入缓存并通过系统分享面板发送 PNG 图片。 */
     static void share(Activity a, Bitmap bmp, String filename) {
         if (bmp == null || bmp.isRecycled()) return;
-        final Bitmap snap = bmp.copy(bmp.getConfig() != null ? bmp.getConfig() : Bitmap.Config.ARGB_8888, false);
-        if (snap == null) return;
         Context app = a.getApplicationContext();
         Bg.io(() -> {
             try {
                 File out = ShareFiles.exportFile(app, filename);
                 try (FileOutputStream fos = new FileOutputStream(out)) {
-                    if (!snap.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                    if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
                         throw new IllegalStateException("写入失败");
                     }
                 }
                 return out;
-            } catch (Exception e) {
+            } catch (Exception | OutOfMemoryError e) {
                 return null;
-            } finally {
-                snap.recycle();
             }
         }, out -> {
             if (a.isFinishing() || a.isDestroyed()) return;

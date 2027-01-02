@@ -125,8 +125,6 @@ public final class TomorrowWidget extends AppWidgetProvider {
                 v.setPendingIntentTemplate(R.id.wm_list, openTpl);
 
                 v.setOnClickPendingIntent(android.R.id.background, open);
-                v.setOnClickPendingIntent(R.id.wm_content, open);
-                v.setOnClickPendingIntent(R.id.wm_bg, open);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

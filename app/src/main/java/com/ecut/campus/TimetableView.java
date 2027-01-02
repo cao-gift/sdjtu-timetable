@@ -210,6 +210,9 @@ public class TimetableView extends View {
     private int todayDayOfWeek = 1;
     private boolean showInactiveCourses = false;
     private boolean showCourseCode;
+    private boolean dimPastItems = true;
+    private String todayYmd = "";
+    private int realCurrentWeek = 1;
     private List<String> hiddenLocationPhrases = Collections.emptyList();
     private OnSessionClickListener listener;
     private OnVerticalScrollListener verticalScrollListener;
@@ -251,6 +254,17 @@ public class TimetableView extends View {
     private boolean pageAnimating;
     /** 正在吸附、尚未提交的翻页方向；0 表示无。快速连续滑动时由新手势立即提交。 */
     private int pendingCommit;
+    /** 按下课块时的触感微缩反馈（Canvas 级零分配缩放）。 */
+    @Nullable private String pressedBlockId;
+    private float pressScale = 1f;
+    private androidx.dynamicanimation.animation.SpringAnimation pressSpring;
+    /** 跳周时的轻量方向到达动效（回本周、选周旋钮）。 */
+    private float jumpOffsetX = 0f;
+    private androidx.dynamicanimation.animation.SpringAnimation jumpSpring;
+    /** 空白长按画课虚框的弹性边缘跟随。 */
+    private float ghostVisualTop, ghostVisualBottom;
+    private boolean ghostBoundsInit;
+    private androidx.dynamicanimation.animation.SpringAnimation ghostTopSpring, ghostBottomSpring;
     @Nullable
     private com.ecut.campus.data.RainForecast rainPreviewOverride;
 
@@ -380,6 +394,95 @@ public class TimetableView extends View {
         invalidate();
     }
 
+    /** 跳周（回本周 / 选周旋钮）后的方向轻滑到达动效，交代时间向前/向后。 */
+    public void animateWeekArrival(int direction) {
+        cancelJumpAnimation();
+        if (direction == 0 || !GaugeMotion.enabled() || getWidth() <= 0) {
+            jumpOffsetX = 0f;
+            invalidate();
+            return;
+        }
+        jumpOffsetX = direction * Math.min(dp(34f), getWidth() * 0.09f);
+        androidx.dynamicanimation.animation.FloatValueHolder holder =
+                new androidx.dynamicanimation.animation.FloatValueHolder(jumpOffsetX);
+        androidx.dynamicanimation.animation.SpringAnimation anim =
+                new androidx.dynamicanimation.animation.SpringAnimation(holder);
+        anim.setSpring(GaugeMotion.smooth(0f));
+        anim.setMinimumVisibleChange(0.5f);
+        anim.addUpdateListener((a, val, vel) -> {
+            jumpOffsetX = val;
+            invalidate();
+        });
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (jumpSpring == a) jumpSpring = null;
+            if (!canceled) {
+                jumpOffsetX = 0f;
+                invalidate();
+            }
+        });
+        jumpSpring = anim;
+        anim.start();
+    }
+
+    private void cancelJumpAnimation() {
+        if (jumpSpring != null) {
+            jumpSpring.cancel();
+            jumpSpring = null;
+        }
+        jumpOffsetX = 0f;
+    }
+
+    private static String blockIdFor(@Nullable Timetable.Course course, @Nullable Timetable.Session session,
+                                     @Nullable com.ecut.campus.data.ExamCountdown.Entry exam) {
+        if (exam != null) return "E:" + exam.stableId();
+        if (course == null || session == null) return null;
+        return "C:" + course.key + ":" + session.dayOfWeek + ":" + session.startSection + ":" + session.endSection;
+    }
+
+    private void setPressedBlock(@Nullable String id) {
+        if (java.util.Objects.equals(pressedBlockId, id)) return;
+        float target;
+        if (id != null) {
+            pressedBlockId = id;
+            target = 0.962f;
+        } else {
+            target = 1f;
+        }
+        if (pressSpring != null) {
+            pressSpring.cancel();
+            pressSpring = null;
+        }
+        if (!GaugeMotion.enabled()) {
+            pressScale = 1f;
+            if (id == null) pressedBlockId = null;
+            invalidate();
+            return;
+        }
+        final float SCALE = 1000f;
+        androidx.dynamicanimation.animation.FloatValueHolder holder =
+                new androidx.dynamicanimation.animation.FloatValueHolder(pressScale * SCALE);
+        androidx.dynamicanimation.animation.SpringAnimation anim =
+                new androidx.dynamicanimation.animation.SpringAnimation(holder);
+        anim.setSpring(target < 1f
+                ? GaugeMotion.spring(target * SCALE, GaugeMotion.STIFFNESS_PRESS, GaugeMotion.DAMPING_PRESS)
+                : GaugeMotion.snappy(SCALE));
+        anim.setMinimumVisibleChange(1f);
+        anim.addUpdateListener((a, val, vel) -> {
+            pressScale = val / SCALE;
+            invalidate();
+        });
+        anim.addEndListener((a, canceled, val, vel) -> {
+            if (pressSpring == a) pressSpring = null;
+            if (!canceled && target >= 1f) {
+                pressScale = 1f;
+                pressedBlockId = null;
+                invalidate();
+            }
+        });
+        pressSpring = anim;
+        anim.start();
+    }
+
     public int getCurrentWeek() {
         return currentWeek;
     }
@@ -410,6 +513,13 @@ public class TimetableView extends View {
     public void setShowCourseCode(boolean show) {
         if (showCourseCode != show) {
             showCourseCode = show;
+            invalidate();
+        }
+    }
+
+    public void setDimPastItems(boolean dim) {
+        if (dimPastItems != dim) {
+            dimPastItems = dim;
             invalidate();
         }
     }
@@ -564,11 +674,14 @@ public class TimetableView extends View {
         todayDayOfWeek = WeekMath.todayDayOfWeek();
         nowMinutesFloat = nowMinutesFloatOfDay();
         nowMinutes = (int) nowMinutesFloat;
+        todayYmd = ClassPlans.ymd(System.currentTimeMillis());
+        realCurrentWeek = (semesterStartDate == null || semesterStartDate.isEmpty())
+                ? currentWeek : WeekMath.currentWeek(semesterStartDate, totalWeeks);
 
         int direction = dragDx < 0 ? 1 : (dragDx > 0 ? -1 : 0);
         int neighbor = direction == 0 ? currentWeek : adjacentWeek(direction);
         boolean drawNeighbor = direction != 0 && neighbor != currentWeek;
-        float offset = dragDx;
+        float offset = dragDx + jumpOffsetX;
 
         // 先画当前页，再画从侧边进入的相邻周。时间轴跟随整页移动。
         drawPage(canvas, currentWeek, offset, true);
@@ -1019,9 +1132,24 @@ public class TimetableView extends View {
                 union.bottom = Math.max(union.top + 1f, posY(TimetableLayout.minutesToPos(end, schedule)));
             }
 
-            blockRenderer.drawExamChrome(canvas, union);
-
             ExamNode primary = cluster.get(0);
+            String examBlockId = blockIdFor(null, null, primary.ex);
+            boolean examPressed = examBlockId != null && examBlockId.equals(pressedBlockId) && pressScale < 0.999f;
+            if (examPressed) {
+                canvas.save();
+                canvas.scale(pressScale, pressScale, union.centerX(), union.centerY());
+            }
+            long nowMs = System.currentTimeMillis();
+            boolean allExamsPast = true;
+            for (ExamNode en : cluster) {
+                if (!en.ex.hasDate() || en.ex.endMillis > nowMs) {
+                    allExamsPast = false;
+                    break;
+                }
+            }
+            boolean examDimmed = dimPastItems && allExamsPast;
+            blockRenderer.drawExamChrome(canvas, union, examDimmed);
+
             int totalConflict = cluster.size() + overlappingCourses;
             Timetable.Course fake = new Timetable.Course();
             Timetable.Session displayS = primary.s.copy();
@@ -1050,10 +1178,15 @@ public class TimetableView extends View {
                 }
             }
 
-            blockRenderer.drawBlockText(canvas, union, union, headerHeight, fake, displayS, currentWeek, true, G.INK,
+            String examFooter = com.ecut.campus.data.ExamCountdown.shortBlockCountdown(primary.ex, nowMs);
+            boolean examMuted = allExamsPast;
+            int examTextColor = examDimmed ? TimetableBlockRenderer.dimmedTextColor() : G.INK;
+            blockRenderer.drawBlockText(canvas, union, union, headerHeight, fake, displayS, currentWeek, true, examTextColor,
                     tag, -1, com.ecut.campus.data.RainForecast.NONE, showCourseCode,
                     hiddenLocationPhrases, Collections.emptyMap(), Collections.emptySet(),
-                    Collections.emptySet(), totalConflict > 1 ? 1 : 0, totalConflict, null);
+                    Collections.emptySet(), totalConflict > 1 ? 1 : 0, totalConflict, null,
+                    examFooter, examMuted);
+            if (examPressed) canvas.restore();
 
             HitBlock hb = new HitBlock(union, fake, displayS, true);
             hb.exam = primary.ex;
@@ -1111,18 +1244,27 @@ public class TimetableView extends View {
                 ? rect : new RectF(left, textTop, right, Math.max(textTop + dp(12f), textBottom));
 
         float progress = isActive && tag == null ? liveProgress(s) : -1f;
+        boolean pastDimmed = dimPastItems && isActive && progress < 0f && isSessionPast(s);
         boolean endingSoon = progress >= 0f
                 && TimetableLayout.isEndingSoon(nowMinutesFloat, sessionStartMin(s), sessionEndMin(s));
         int liveLeft = progress >= 0f ? Math.max(1, sessionEndMin(s) - nowMinutes) : -1;
-        int rainLv = isActive && tag == null ? resolveRainLevel(s) : com.ecut.campus.data.RainForecast.NONE;
-        int until = isActive && tag == null ? minutesUntil(s) : -1;
+        int rainLv = (isActive && tag == null && !pastDimmed)
+                ? resolveRainLevel(s) : com.ecut.campus.data.RainForecast.NONE;
+        int until = (isActive && tag == null && !pastDimmed) ? minutesUntil(s) : -1;
 
+        String curBlockId = blockIdFor(course, s, null);
+        boolean blockPressed = curBlockId != null && curBlockId.equals(pressedBlockId) && pressScale < 0.999f;
+        if (blockPressed) {
+            canvas.save();
+            canvas.scale(pressScale, pressScale, rect.centerX(), rect.centerY());
+        }
         int textColor = blockRenderer.drawBlockChrome(canvas, rect, colorIdx, isActive, tag,
-                depth, progress, endingSoon, rainLv, until);
+                depth, progress, endingSoon, rainLv, until, pastDimmed);
         RectF todoHit = new RectF();
         blockRenderer.drawBlockText(canvas, rect, textRect, headerHeight, course, s, currentWeek, isActive, textColor,
                 tag, liveLeft, rainLv, showCourseCode, hiddenLocationPhrases,
                 todoCounts, urgentTodoCourses, warnCourses, depth, clusterSize, todoHit);
+        if (blockPressed) canvas.restore();
         HitBlock hb = new HitBlock(rect, course, s, isActive);
         hb.clusterSize = clusterSize;
         hb.clusterKey = (card != null && card.clusterId > 0) ? (dayKey * 1000 + card.clusterId) : 0;
@@ -1131,6 +1273,13 @@ public class TimetableView extends View {
         }
         hitBlocks.add(hb);
         return hb;
+    }
+
+    private boolean isSessionPast(Timetable.Session s) {
+        if (s == null) return false;
+        return TimetableLayout.isPastBlock(
+                semesterStartDate, currentWeek, realCurrentWeek,
+                s.dayOfWeek, sessionEndMin(s), todayYmd, todayDayOfWeek, nowMinutes);
     }
 
     /** 供预览或测试注入指定天气数据；正常运行时传 null 走 RainWeather。 */
@@ -1268,8 +1417,49 @@ public class TimetableView extends View {
         if (ghostDay <= 0) return;
         float l = timeColWidth + (ghostDay - 1) * colWidth + dp(1.6f);
         float r = l + colWidth - dp(3.2f);
-        RectF g = new RectF(l, sectionTopY(ghostStart) + dp(1.6f), r, sectionBottomY(ghostEnd) - dp(1.6f));
+        float t = ghostBoundsInit ? ghostVisualTop : (sectionTopY(ghostStart) + dp(1.6f));
+        float b = ghostBoundsInit ? ghostVisualBottom : (sectionBottomY(ghostEnd) - dp(1.6f));
+        RectF g = new RectF(l, t, r, Math.max(t + dp(8f), b));
         blockRenderer.drawGhost(canvas, g, ghostStart, ghostEnd);
+    }
+
+    private void animateGhostBounds() {
+        float targetT = sectionTopY(ghostStart) + dp(1.6f);
+        float targetB = sectionBottomY(ghostEnd) - dp(1.6f);
+        if (!ghostBoundsInit || !GaugeMotion.enabled()) {
+            cancelGhostSprings();
+            ghostVisualTop = targetT;
+            ghostVisualBottom = targetB;
+            ghostBoundsInit = true;
+            invalidate();
+            return;
+        }
+        if (ghostTopSpring != null) ghostTopSpring.cancel();
+        if (ghostBottomSpring != null) ghostBottomSpring.cancel();
+        ghostTopSpring = new androidx.dynamicanimation.animation.SpringAnimation(
+                new androidx.dynamicanimation.animation.FloatValueHolder(ghostVisualTop));
+        ghostTopSpring.setSpring(GaugeMotion.snappy(targetT));
+        ghostTopSpring.setMinimumVisibleChange(0.5f);
+        ghostTopSpring.addUpdateListener((a, val, vel) -> {
+            ghostVisualTop = val;
+            invalidate();
+        });
+        ghostTopSpring.start();
+
+        ghostBottomSpring = new androidx.dynamicanimation.animation.SpringAnimation(
+                new androidx.dynamicanimation.animation.FloatValueHolder(ghostVisualBottom));
+        ghostBottomSpring.setSpring(GaugeMotion.snappy(targetB));
+        ghostBottomSpring.setMinimumVisibleChange(0.5f);
+        ghostBottomSpring.addUpdateListener((a, val, vel) -> {
+            ghostVisualBottom = val;
+            invalidate();
+        });
+        ghostBottomSpring.start();
+    }
+
+    private void cancelGhostSprings() {
+        if (ghostTopSpring != null) { ghostTopSpring.cancel(); ghostTopSpring = null; }
+        if (ghostBottomSpring != null) { ghostBottomSpring.cancel(); ghostBottomSpring = null; }
     }
 
     /** 这一格（day, sec）有没有本周的课或考试占着（按真实时间区间判断，避免短课程漏检）。 */
@@ -1311,7 +1501,7 @@ public class TimetableView extends View {
             ghostStart = a;
             ghostEnd = b;
             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-            invalidate();
+            animateGhostBounds();
         }
     }
 
@@ -1338,7 +1528,7 @@ public class TimetableView extends View {
 
     private void animatePageTo(float target, int direction, boolean commit, float velocityX) {
         cancelPageAnimation();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             dragDx = 0f;
             invalidate();
             if (commit && listener != null) listener.onWeekSwipe(direction);
@@ -1351,8 +1541,8 @@ public class TimetableView extends View {
         androidx.dynamicanimation.animation.SpringAnimation spring =
                 new androidx.dynamicanimation.animation.SpringAnimation(holder);
         spring.setSpring(new androidx.dynamicanimation.animation.SpringForce(target)
-                .setStiffness(420f)
-                .setDampingRatio(commit ? androidx.dynamicanimation.animation.SpringForce.DAMPING_RATIO_NO_BOUNCY : 0.85f));
+                .setStiffness(GaugeMotion.STIFFNESS_SMOOTH)
+                .setDampingRatio(commit ? androidx.dynamicanimation.animation.SpringForce.DAMPING_RATIO_NO_BOUNCY : GaugeMotion.DAMPING_SMOOTH));
         spring.setMinimumVisibleChange(1f);
         if (Math.abs(velocityX) > 10f) {
             float cap = dp(3200);
@@ -1426,12 +1616,25 @@ public class TimetableView extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (pageAnimating) flushPendingCommit();
+                cancelJumpAnimation();
                 // 惯性/回弹中按下：停在当前位置接着拖
                 if (!scroller.isFinished()) scroller.forceFinished(true);
                 activePointerId = event.getPointerId(0);
                 downX = event.getX();
                 downY = event.getY();
                 lastY = downY;
+                // 命中可见课块或考试卡时给予轻压微缩反馈
+                if (downY >= headerHeight) {
+                    String hitId = null;
+                    for (int i = hitBlocks.size() - 1; i >= 0; i--) {
+                        HitBlock b = hitBlocks.get(i);
+                        if (b.rect.contains(downX, downY)) {
+                            hitId = blockIdFor(b.course, b.session, b.exam);
+                            break;
+                        }
+                    }
+                    setPressedBlock(hitId);
+                }
                 // 从吸附动画中途接管时，保留当前页位置，继续跟手。
                 gestureMode = 0;
                 moved = false;
@@ -1453,10 +1656,12 @@ public class TimetableView extends View {
                     if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
                         gestureMode = 1;
                         moved = true;
+                        setPressedBlock(null);
                         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                     } else if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx)) {
                         gestureMode = 2;
                         moved = true;
+                        setPressedBlock(null);
                         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                     }
                 }
@@ -1475,9 +1680,12 @@ public class TimetableView extends View {
 
             case MotionEvent.ACTION_UP: {
                 removeCallbacks(longPressRunnable);
+                setPressedBlock(null);
                 if (gestureMode == 3) {
                     int d = ghostDay, a = ghostStart, b = ghostEnd;
                     ghostDay = 0;
+                    ghostBoundsInit = false;
+                    cancelGhostSprings();
                     invalidate();
                     finishGesture();
                     gestureMode = 0;
@@ -1519,7 +1727,13 @@ public class TimetableView extends View {
 
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPressRunnable);
-                if (gestureMode == 3) { ghostDay = 0; invalidate(); }
+                setPressedBlock(null);
+                if (gestureMode == 3) {
+                    ghostDay = 0;
+                    ghostBoundsInit = false;
+                    cancelGhostSprings();
+                    invalidate();
+                }
                 if (gestureMode == 2) springBackIfNeeded();
                 // 系统手势取消时一律回原页，绝不按普通松手阈值误翻周
                 if (gestureMode == 1 || Math.abs(dragDx) > 0.5f) {
@@ -1557,6 +1771,14 @@ public class TimetableView extends View {
     protected void onDetachedFromWindow() {
         removeCallbacks(ticker);
         cancelPageAnimation();
+        cancelJumpAnimation();
+        cancelGhostSprings();
+        if (pressSpring != null) {
+            pressSpring.cancel();
+            pressSpring = null;
+        }
+        pressedBlockId = null;
+        pressScale = 1f;
         if (velocityTracker != null) {
             velocityTracker.recycle();
             velocityTracker = null;
@@ -1693,10 +1915,11 @@ public class TimetableView extends View {
         ghostEnd = sec;
         ghostAnchor = sec;
         ghostClipped = false;
+        ghostBoundsInit = false;
         gestureMode = 3;
         if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-        invalidate();
+        animateGhostBounds();
     }
 
     @Override

@@ -9,6 +9,8 @@ public class App extends Application {
     public void onCreate() {
         super.onCreate();
         DiagLog.installCrashHandler(this);
+        BackupRecovery.recoverInterrupted(this);
+        AppBackupManager.cleanupInterrupted(this);
         Prefs.migrateSchoolSettings(this);
         applyNightMode(Prefs.nightMode(this));
         G.init(this);

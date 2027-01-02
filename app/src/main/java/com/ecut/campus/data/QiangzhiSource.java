@@ -33,7 +33,7 @@ public final class QiangzhiSource {
         public final List<String> warnings = new ArrayList<>();
 
         public boolean ok() {
-            return courseCount > 0;
+            return courseCount > 0 && failedWeekExpr == 0;
         }
     }
 
@@ -402,7 +402,7 @@ public final class QiangzhiSource {
         s.weeksRaw = weeksExpr;
         WeekRange.Parsed wr = WeekRange.parse(weeksExpr);
         s.weeks.addAll(wr.weeks);
-        if (!wr.ok()) {
+        if (!wr.ok() || !WeekRange.validImport(weeksExpr)) {
             r.failedWeekExpr++;
             r.warnings.add("周次解析失败: '" + weeksExpr + "' (" + name + ")");
         }

@@ -30,7 +30,8 @@ public class ShareActivity extends AppCompatActivity {
     private boolean posterIncludeQr = true;
     private boolean posterCurrentWeek = true;
     private boolean posterDarkMode = false;
-    private int posterReqSeq = 0;
+    private volatile int posterReqSeq = 0;
+    private boolean posterPending;
     private Bitmap posterPreview;
     private Bitmap qrBitmap;
     private ImageView posterImageView;
@@ -60,6 +61,8 @@ public class ShareActivity extends AppCompatActivity {
             shareCode = TimetableShare.encode(timetable, Prefs.shareName(this), sched.toShare());
         } catch (Exception e) {
             shareCode = "";
+            posterIncludeQr = false;
+            Ui.text(this, col, "无法生成分享码，仍可导出课表图片或在设置里导出课表文件。", 14f, G.SUB);
         }
 
         // ===== 01 纸墨课表图片导出 =====
@@ -75,6 +78,7 @@ public class ShareActivity extends AppCompatActivity {
         optRow.setOrientation(LinearLayout.HORIZONTAL);
         TextView weekToggle = new TextView(this);
         TextView qrToggle = new TextView(this);
+        if (shareCode.isEmpty()) qrToggle.setVisibility(android.view.View.GONE);
         TextView darkToggle = new TextView(this);
         weekToggle.setGravity(Gravity.CENTER);
         qrToggle.setGravity(Gravity.CENTER);
@@ -245,24 +249,41 @@ public class ShareActivity extends AppCompatActivity {
         boolean qr = posterIncludeQr;
         boolean dark = posterDarkMode;
         final int seq = ++posterReqSeq;
-        Bg.io(() -> TimetablePoster.render(getApplicationContext(), timetable, sched, week, days, qr, shareCode, dark),
-                bmp -> {
-                    if (isFinishing() || isDestroyed() || seq != posterReqSeq) {
-                        if (bmp != null) bmp.recycle();
-                        return;
-                    }
-                    Bitmap old = posterPreview;
-                    posterPreview = bmp;
-                    if (posterImageView != null && bmp != null) {
-                        posterImageView.setImageBitmap(bmp);
-                    }
-                    if (old != null && old != bmp && !old.isRecycled()) old.recycle();
-                });
+        posterPending = true;
+        android.content.Context app = getApplicationContext();
+        Bg.io(() -> {
+            if (seq != posterReqSeq) return null;
+            try {
+                return TimetablePoster.render(app, timetable, sched, week, days, qr, shareCode, dark);
+            } catch (RuntimeException | OutOfMemoryError error) {
+                return null;
+            }
+        }, bmp -> {
+            if (isFinishing() || isDestroyed() || seq != posterReqSeq) {
+                if (bmp != null) bmp.recycle();
+                return;
+            }
+            posterPending = false;
+            posterPreview = bmp;
+            if (posterImageView != null) {
+                boolean hadPrev = posterImageView.getDrawable() != null;
+                posterImageView.setImageBitmap(bmp);
+                if (bmp != null && hadPrev && GaugeMotion.enabled()) {
+                    posterImageView.animate().cancel();
+                    posterImageView.setAlpha(0.55f);
+                    posterImageView.animate().alpha(1f)
+                            .setDuration(GaugeMotion.DUR_STANDARD)
+                            .setInterpolator(GaugeMotion.EASE_OUT)
+                            .start();
+                }
+            }
+            if (bmp == null) GaugeNotice.showLong(this, "课表图片生成失败，请切换选项后重试");
+        });
     }
 
     private void exportPoster(boolean saveGallery) {
-        if (posterPreview == null || posterPreview.isRecycled()) {
-            GaugeNotice.show(this, "图片正在生成，请稍候");
+        if (posterPending || posterPreview == null || posterPreview.isRecycled()) {
+            GaugeNotice.show(this, posterPending ? "图片正在生成，请稍候" : "请切换选项重新生成图片");
             return;
         }
         String suffix = (posterCurrentWeek ? ("w" + currentWeek) : "all") + (posterDarkMode ? "_dark" : "");
@@ -276,10 +297,8 @@ public class ShareActivity extends AppCompatActivity {
         posterReqSeq++;
         if (posterImageView != null) posterImageView.setImageDrawable(null);
         if (qrImageView != null) qrImageView.setImageDrawable(null);
-        if (posterPreview != null && !posterPreview.isRecycled()) {
-            posterPreview.recycle();
-            posterPreview = null;
-        }
+        // 正在导出的后台任务仍可能读取这张图，由最后一个持有者释放。
+        posterPreview = null;
         if (qrBitmap != null && !qrBitmap.isRecycled()) {
             qrBitmap.recycle();
             qrBitmap = null;

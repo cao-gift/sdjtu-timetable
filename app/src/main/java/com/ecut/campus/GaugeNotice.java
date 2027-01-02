@@ -158,26 +158,90 @@ public final class GaugeNotice {
         }
 
         bar.setOnClickListener(v -> dismissAnimated(root, holder));
+        attachSwipeToDismiss(root, bar, holder, d);
 
         int bottomMargin = computeBottomMargin(a, root, d);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        int maxBarW = Math.round(480 * d);
+        int screenW = a.getResources().getDisplayMetrics().widthPixels;
         int side = Math.round(18 * d);
+        int barW = screenW - side * 2 > maxBarW ? maxBarW : ViewGroup.LayoutParams.MATCH_PARENT;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                barW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         lp.setMargins(side, 0, side, bottomMargin);
 
         root.setTag(TAG_KEY, holder);
         root.addView(bar, lp);
         bar.announceForAccessibility(text);
 
-        if (ValueAnimator.areAnimatorsEnabled()) {
+        if (GaugeMotion.enabled()) {
             bar.setAlpha(0f);
-            bar.setTranslationY(24f * d);
-            bar.animate().alpha(1f).setDuration(140L).start();
-            SpringAnimation enter = new SpringAnimation(bar, DynamicAnimation.TRANSLATION_Y, 0f);
-            enter.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.76f);
-            enter.start();
+            bar.setTranslationY(22f * d);
+            bar.setScaleX(0.96f);
+            bar.setScaleY(0.96f);
+            bar.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                    .setInterpolator(GaugeMotion.EASE_OUT).start();
+            SpringAnimation enterY = new SpringAnimation(bar, DynamicAnimation.TRANSLATION_Y, 0f);
+            enterY.setSpring(GaugeMotion.smooth(0f));
+            enterY.start();
+            SpringAnimation enterSx = new SpringAnimation(bar, DynamicAnimation.SCALE_X, 1f);
+            enterSx.setSpring(GaugeMotion.smooth(1f));
+            enterSx.start();
+            SpringAnimation enterSy = new SpringAnimation(bar, DynamicAnimation.SCALE_Y, 1f);
+            enterSy.setSpring(GaugeMotion.smooth(1f));
+            enterSy.start();
         }
         MAIN.postDelayed(autoDismiss, durationMs);
+    }
+
+    /** 向下轻划跟手收起轻提示条，未达阈值则弹性回位，向上拉带轻微橡皮筋阻力。 */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private static void attachSwipeToDismiss(FrameLayout root, View bar, Holder holder, float d) {
+        final float slop = android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
+        final float[] downY = {0f};
+        final boolean[] dragging = {false};
+        bar.setOnTouchListener((v, e) -> {
+            if (holder.closed) return false;
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downY[0] = e.getRawY();
+                    dragging[0] = false;
+                    return false;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dy = e.getRawY() - downY[0];
+                    if (!dragging[0] && Math.abs(dy) > slop) {
+                        dragging[0] = true;
+                        MAIN.removeCallbacks(holder.autoDismiss);
+                    }
+                    if (dragging[0]) {
+                        float ty = dy >= 0f ? dy : GaugeMotion.rubberBand(dy, 14f * d);
+                        v.setTranslationY(ty);
+                        float fade = dy > 0f ? Math.max(0.25f, 1f - dy / (88f * d)) : 1f;
+                        v.setAlpha(fade);
+                        return true;
+                    }
+                    return false;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if (dragging[0]) {
+                        dragging[0] = false;
+                        float dy = e.getRawY() - downY[0];
+                        if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && dy > 28f * d) {
+                            dismissAnimated(root, holder);
+                        } else {
+                            SpringAnimation back = new SpringAnimation(v, DynamicAnimation.TRANSLATION_Y, 0f);
+                            back.setSpring(GaugeMotion.snappy(0f));
+                            back.start();
+                            v.animate().alpha(1f).setDuration(GaugeMotion.DUR_MICRO)
+                                    .setInterpolator(GaugeMotion.EASE_OUT).start();
+                            MAIN.postDelayed(holder.autoDismiss, DURATION_SHORT);
+                        }
+                        return true;
+                    }
+                    return false;
+            }
+            return false;
+        });
     }
 
     private static int computeBottomMargin(Activity a, View root, float d) {
@@ -204,7 +268,7 @@ public final class GaugeNotice {
         MAIN.removeCallbacks(holder.autoDismiss);
         if (root.getTag(TAG_KEY) == holder) root.setTag(TAG_KEY, null);
         Runnable notify = (!holder.actionTaken) ? holder.onDismissedWithoutAction : null;
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (!GaugeMotion.enabled()) {
             root.removeView(holder.view);
             if (notify != null) notify.run();
             return;
@@ -212,8 +276,11 @@ public final class GaugeNotice {
         float d = holder.view.getResources().getDisplayMetrics().density;
         holder.view.animate()
                 .alpha(0f)
-                .translationY(16f * d)
-                .setDuration(150L)
+                .translationY(18f * d)
+                .scaleX(0.97f)
+                .scaleY(0.97f)
+                .setDuration(GaugeMotion.DUR_MICRO)
+                .setInterpolator(GaugeMotion.EASE_EXIT)
                 .withEndAction(() -> {
                     root.removeView(holder.view);
                     if (notify != null) notify.run();

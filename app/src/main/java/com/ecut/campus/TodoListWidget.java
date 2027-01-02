@@ -179,8 +179,6 @@ public final class TodoListWidget extends AppWidgetProvider {
                 }
 
                 v.setOnClickPendingIntent(android.R.id.background, openPi);
-                v.setOnClickPendingIntent(R.id.wt_content, openPi);
-                v.setOnClickPendingIntent(R.id.wt_bg, openPi);
                 m.updateAppWidget(id, v);
             } catch (Throwable ignored) {
             }

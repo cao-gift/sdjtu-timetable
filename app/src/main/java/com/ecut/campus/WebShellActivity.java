@@ -33,13 +33,9 @@ import com.ecut.campus.data.QiangzhiSource;
 import com.ecut.campus.data.SdjtuPortal;
 import com.ecut.campus.data.Timetable;
 import com.ecut.campus.data.SemesterMetaPolicy;
-import com.ecut.campus.data.TimetableStore;
 
 import org.json.JSONTokener;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 
 /** 山东交通学院统一门户、教务页面与手动课表导入。 */
 public class WebShellActivity extends AppCompatActivity {
@@ -251,6 +247,7 @@ public class WebShellActivity extends AppCompatActivity {
         locatingStudy = isAcademicLookup() && intent.getBooleanExtra(EXTRA_LOCATE_STUDY, false);
         boolean manualAuth = intent.getBooleanExtra(EXTRA_MANUAL_AUTH, false);
 
+        toggleFitBtn.setEnabled(true);
         sdjtuPages = new SdjtuAcademicPages(webView, academicFeature, loginForStudySync, locatingStudy, manualAuth, new SdjtuAcademicPages.Listener() {
             @Override public void onAcademic() {
                 CookieManager.getInstance().flush();
@@ -267,6 +264,7 @@ public class WebShellActivity extends AppCompatActivity {
                     academicNotified = true;
                     View hintBox = findViewById(R.id.web_hint);
                     if (hintBox != null) hintBox.setVisibility(View.GONE);
+                    FirstLoginSync.triggerIfEligible(getApplicationContext());
                     GaugeNotice.showLong(WebShellActivity.this, "已进入教务系统，登录状态已保存，现在可以返回了");
                 }
                 if (!isAcademicLookup()) findViewById(R.id.btn_import_page).setVisibility(View.VISIBLE);
@@ -344,10 +342,14 @@ public class WebShellActivity extends AppCompatActivity {
     }
 
     private void captureStudy() {
+        SdjtuAcademicPages pages = sdjtuPages;
+        if (pages == null || academicFeature == null) return;
+        SdjtuStudyStore.Query guard = new SdjtuStudyStore.Query(this, academicFeature);
         toggleFitBtn.setEnabled(false);
-        sdjtuPages.capture(result -> {
-            if (isFinishing() || isDestroyed()) return;
+        pages.capture(result -> {
+            if (isFinishing() || isDestroyed() || pages != sdjtuPages) return;
             toggleFitBtn.setEnabled(true);
+            if (!guard.current(this)) return;
             boolean hasEntry = SdjtuStudyRoute.remember(this, academicFeature, result.optString("entryPage"));
             if ("done".equals(result.optString("stage"))) {
                 if (SdjtuStudyStore.save(this, academicFeature, result.optJSONObject("data"), System.currentTimeMillis())) {
@@ -550,6 +552,10 @@ public class WebShellActivity extends AppCompatActivity {
             importing = false;
             if (webView == null || isFinishing() || !SdjtuPortal.isSchoolUrl(webView.getUrl())) return;
             QiangzhiSource.Result res = QiangzhiSource.parseHtml(unwrapJsString(raw));
+            if (res.failedWeekExpr > 0) {
+                GaugeNotice.showLong(this, "部分课程周次无法识别，已保留本地课表");
+                return;
+            }
             if (!res.ok()) {
                 showUnsupported();
                 return;
@@ -572,17 +578,29 @@ public class WebShellActivity extends AppCompatActivity {
     }
 
     private void showImportPreview(QiangzhiSource.Result res) {
-        Timetable current = TimetableStore.load(this);
-        String semId = res.timetable.semester.id;
-        // 页面上是别的学期（不是当前学期）：合并进归档里的那个学期，不能写进当前学期。
-        boolean otherSemester = semId != null && !semId.isEmpty()
-                && current.semester.id != null && !current.semester.id.isEmpty()
-                && !semId.equals(current.semester.id);
-        Timetable archived = otherSemester ? SemesterArchive.loadSemester(this, semId) : null;
-        Timetable before = otherSemester ? (archived != null ? archived : new Timetable()) : current;
-        Timetable merged = TimetableStore.merge(before, res.timetable);
+        android.content.Context app = getApplicationContext();
+        Bg.io(() -> {
+            try {
+                return SemesterArchive.withArchiveLock(() -> new TimetableFiles.ImportPlan(app, res.timetable));
+            } catch (Exception e) {
+                DiagLog.error(app, "import", "无法生成网页课表预览", e);
+                return null;
+            }
+        }, plan -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (plan == null) {
+                GaugeNotice.showLong(this, "无法读取本地课表，已停止导入");
+                return;
+            }
+            confirmImport(res, plan);
+        });
+    }
+
+    private void confirmImport(QiangzhiSource.Result res, TimetableFiles.ImportPlan plan) {
+        boolean otherSemester = plan.historical();
+        Timetable merged = plan.merged;
         SemesterMetaPolicy.fillSdjtuStartDate(merged);
-        String diff = SyncDiff.summarize(before, merged);
+        String diff = SyncDiff.summarize(plan.previous == null ? new Timetable() : plan.previous, merged);
         StringBuilder msg = new StringBuilder();
         String semName = res.timetable.semester.name;
         msg.append("学期：").append(semName == null || semName.isEmpty() ? "没认出来（沿用当前学期）" : semName).append('\n');
@@ -594,9 +612,6 @@ public class WebShellActivity extends AppCompatActivity {
             msg.append(c.name);
             shown++;
         }
-        if (res.failedWeekExpr > 0) {
-            msg.append("\n\n有 ").append(res.failedWeekExpr).append(" 处上课周没认出来，导入后请核对。");
-        }
         com.ecut.campus.data.ImportCheck.Result check = com.ecut.campus.data.ImportCheck.check(res.timetable);
         String crowd = com.ecut.campus.data.ImportCheck.warning(check);
         if (!crowd.isEmpty()) {
@@ -604,34 +619,34 @@ public class WebShellActivity extends AppCompatActivity {
             DiagLog.log(this, "import", "自检: 拥挤时段 " + check.crowdedSlots + " 最多同时 " + check.maxTogether
                     + " 门 · 最大节次 " + check.maxSection);
         }
-        boolean offerLog = res.failedWeekExpr > 0 || !crowd.isEmpty();
+        boolean offerLog = !crowd.isEmpty();
         if (diff != null && !diff.isEmpty()) msg.append("\n\n和现在的课表相比：\n").append(diff);
         String start = merged.semester.startDate;
         msg.append("\n\n第 1 周周一：").append(start == null || start.isEmpty()
                 ? "没从教务读到，导入后请在课表设置里选一下" : start);
         if (otherSemester) msg.append("\n\n这不是当前学期，会存到历史学期里，当前课表不变。");
         msg.append("\n\n导入会替换之前从教务导入的课程，你自己添加的课程会保留。");
-        Runnable doImport = () -> {
-            boolean saved = otherSemester
-                    ? SemesterArchive.saveSemester(this, merged, false)
-                    : TimetableStore.save(this, merged);
-            if (!saved) {
-                GaugeNotice.showLong(this, "课表写入本地失败");
-                return;
+        android.content.Context app = getApplicationContext();
+        Runnable doImport = () -> Bg.io(() -> {
+            try {
+                return plan.saveFromPortal(app);
+            } catch (Exception e) {
+                DiagLog.error(app, "import", "网页课表写入失败", e);
+                return "课表写入失败，请重试";
             }
-            CampusSyncClient.invalidateInFlightSyncs();
-            SemesterArchive.unifyColors(this);
-            Prefs.setLastSyncTime(this, new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date()));
-            Prefs.setTimetableSyncedAt(this, System.currentTimeMillis());
-            Prefs.setPortalSession(this, true);
-            Prefs.setSessionExpired(this, false);
-            ClassWidget.updateAll(getApplicationContext());
-            ClassReminder.reschedule(getApplicationContext());
-            NextClassNotice.update(getApplicationContext());
-            if (!otherSemester) CalendarSyncManager.syncIfEnabledAsync(getApplicationContext());
-            DiagLog.log(this, "import", "已导入 " + merged.courses.size() + " 门");
-            GaugeNotice.show(this, "已导入 " + res.courseCount + " 门课");
-        };
+        }, error -> {
+            if (error.isEmpty()) {
+                SemesterArchive.unifyColors(app);
+                ClassWidget.updateAll(app);
+                ClassReminder.reschedule(app);
+                NextClassNotice.update(app);
+                if (!otherSemester) CalendarSyncManager.syncIfEnabledAsync(app);
+                DiagLog.log(app, "import", "已导入 " + merged.courses.size() + " 门");
+            }
+            if (!isFinishing() && !isDestroyed()) {
+                GaugeNotice.showLong(this, error.isEmpty() ? "已导入 " + res.courseCount + " 门课" : error);
+            }
+        });
         if (offerLog) {
             GaugeDialog.info(this, "IMPORT · 课表预览", "导入这份课表？", msg.toString(),
                     "导入", doImport, "取消", "反馈上游", this::exportPageSample);

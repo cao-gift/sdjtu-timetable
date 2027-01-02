@@ -52,6 +52,7 @@ final class SdjtuStudySync {
     private final Runnable retryEntry = this::useNextEntry;
     private final Runnable submitTimeout = () -> fail(
             "已提交教务查询，但长时间未返回结果，请检查条件或重试。", false);
+    private final SdjtuStudyStore.Query requestGuard;
     private final JSONObject rawQuery;
     private final String options;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
@@ -69,14 +70,20 @@ final class SdjtuStudySync {
 
     static SdjtuStudySync start(Activity activity, ViewGroup host, SdjtuAcademicPages.Feature feature,
                                 JSONObject query, Callback callback) {
-        SdjtuStudySync sync = new SdjtuStudySync(activity, host, feature, query, callback);
+        return start(activity, host, feature, query, new SdjtuStudyStore.Query(activity, feature), callback);
+    }
+
+    static SdjtuStudySync start(Activity activity, ViewGroup host, SdjtuAcademicPages.Feature feature,
+                                JSONObject query, SdjtuStudyStore.Query guard, Callback callback) {
+        SdjtuStudySync sync = new SdjtuStudySync(activity, host, feature, query, guard, callback);
         // 即使设备缺少 WebView，回调也在页面保存本次同步引用之后执行。
         sync.handler.post(sync::begin);
         return sync;
     }
 
     private SdjtuStudySync(Activity activity, ViewGroup host, SdjtuAcademicPages.Feature feature,
-                           JSONObject query, Callback callback) {
+                           JSONObject query, SdjtuStudyStore.Query guard, Callback callback) {
+        this.requestGuard = guard;
         this.activity = activity;
         this.host = host;
         this.feature = feature;
@@ -239,6 +246,12 @@ final class SdjtuStudySync {
             cancel();
             return false;
         }
+        if (!requestGuard.current(activity)) {
+            completedCleanly = true;
+            cancel();
+            callback.onFailure("本次查询已过期，请重新查询", false);
+            return false;
+        }
         return true;
     }
 
@@ -269,7 +282,7 @@ final class SdjtuStudySync {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
-            if (finished) return;
+            if (!active()) return;
             document++;
             installed = evaluating = false;
             autoLogin.resetPage();
@@ -330,7 +343,7 @@ final class SdjtuStudySync {
         }
 
         private void navigationFailed(WebResourceRequest request, String message, boolean login) {
-            if (finished) return;
+            if (!active()) return;
             String curUrl = web == null ? null : web.getUrl();
             if (curUrl != null && !curUrl.isEmpty() && !"about:blank".equals(curUrl)
                     && !request.getUrl().toString().equals(curUrl)) return;
@@ -554,7 +567,7 @@ final class SdjtuStudySync {
     }
 
     private void fail(String message, boolean loginRequired) {
-        if (finished) return;
+        if (!active()) return;
         String diagInfo = "entry=" + entry + " stage=" + lastStage + " submitted=" + submitted
                 + (lastJsAlert.isEmpty() ? "" : " alert=" + lastJsAlert);
         DiagLog.log(activity, "study", feature.name() + " 失败: " + message + " (" + diagInfo + ")");

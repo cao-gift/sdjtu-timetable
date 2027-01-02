@@ -142,13 +142,22 @@ public class CourseEditActivity extends AppCompatActivity {
             return;
         }
 
-        findViewById(R.id.btn_course_back).setOnClickListener(v -> confirmExit());
-        findViewById(R.id.btn_course_save).setOnClickListener(v -> save());
-        findViewById(R.id.btn_add_session).setOnClickListener(v -> addSession());
-        findViewById(R.id.btn_delete_session).setOnClickListener(v -> deleteCurrentSession());
+        View backBtn = findViewById(R.id.btn_course_back);
+        backBtn.setOnClickListener(v -> confirmExit());
+        GaugeMotion.attachPress(backBtn, GaugeMotion.PRESS_ICON);
+        View saveBtn = findViewById(R.id.btn_course_save);
+        saveBtn.setOnClickListener(v -> save());
+        GaugeMotion.attachPress(saveBtn, GaugeMotion.PRESS_BUTTON);
+        View addSessBtn = findViewById(R.id.btn_add_session);
+        addSessBtn.setOnClickListener(v -> addSession());
+        GaugeMotion.attachPress(addSessBtn, GaugeMotion.PRESS_CHIP);
+        View delSessBtn = findViewById(R.id.btn_delete_session);
+        delSessBtn.setOnClickListener(v -> deleteCurrentSession());
+        GaugeMotion.attachPress(delSessBtn, GaugeMotion.PRESS_CHIP);
         View deleteCourseBtn = findViewById(R.id.btn_delete_course);
         deleteCourseBtn.setVisibility(editingCourse == null ? View.GONE : View.VISIBLE);
         deleteCourseBtn.setOnClickListener(v -> confirmDeleteCourse());
+        GaugeMotion.attachPress(deleteCourseBtn, GaugeMotion.PRESS_BUTTON);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -282,10 +291,16 @@ public class CourseEditActivity extends AppCompatActivity {
         dirty = false;
     }
 
+    private final TextView[] colorDots = new TextView[TimetableView.PALETTE_BG.length];
+
     private void renderColorRow() {
+        int n = TimetableView.PALETTE_BG.length;
+        if (colorRow.getChildCount() > 0 && colorDots[0] != null) {
+            updateColorDots(false);
+            return;
+        }
         colorRow.removeAllViews();
         colorRow.setOrientation(LinearLayout.VERTICAL);
-        int n = TimetableView.PALETTE_BG.length;
         int perRow = 8;
         LinearLayout line = null;
         for (int i = 0; i < n; i++) {
@@ -298,18 +313,11 @@ public class CourseEditActivity extends AppCompatActivity {
                 colorRow.addView(line, ll);
             }
             final int idx = i;
-            int fill = G.GLASS ? TimetableView.PALETTE_GLASS[idx] : TimetableView.PALETTE_BG[idx];
             TextView dot = new TextView(this);
             dot.setGravity(Gravity.CENTER);
-            dot.setText(idx == selectedColor ? "✓" : "");
             dot.setTextColor(TimetableView.PALETTE_FG[idx]);
             dot.setTypeface(Typeface.DEFAULT_BOLD);
-
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(fill);
-            circle.setStroke(dp(idx == selectedColor ? 2 : 1), TimetableView.PALETTE_FG[idx]);
-            dot.setBackground(circle);
+            colorDots[idx] = dot;
 
             // 8 个一行均分宽度，圆点本身固定 30dp
             android.widget.FrameLayout cell = new android.widget.FrameLayout(this);
@@ -317,11 +325,31 @@ public class CourseEditActivity extends AppCompatActivity {
             dl.gravity = Gravity.CENTER;
             cell.addView(dot, dl);
             line.addView(cell, new LinearLayout.LayoutParams(0, dp(34), 1f));
+            GaugeMotion.attachPress(dot, GaugeMotion.PRESS_ICON);
             dot.setOnClickListener(v -> {
+                if (selectedColor == idx) return;
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                 selectedColor = idx;
                 dirty = true;
-                renderColorRow();
+                updateColorDots(true);
             });
+        }
+        updateColorDots(false);
+    }
+
+    private void updateColorDots(boolean animateSelected) {
+        for (int i = 0; i < colorDots.length; i++) {
+            TextView dot = colorDots[i];
+            if (dot == null) continue;
+            boolean on = i == selectedColor;
+            int fill = G.GLASS ? TimetableView.PALETTE_GLASS[i] : TimetableView.PALETTE_BG[i];
+            dot.setText(on ? "✓" : "");
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(fill);
+            circle.setStroke(dp(on ? 2 : 1), TimetableView.PALETTE_FG[i]);
+            dot.setBackground(circle);
+            if (on && animateSelected) GaugeMotion.pop(dot, 0.82f);
         }
     }
 
@@ -528,7 +556,9 @@ public class CourseEditActivity extends AppCompatActivity {
         b.setTextSize(16f);
         b.setTextColor(G.INK);
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        GaugeMotion.attachPress(b, GaugeMotion.PRESS_ICON);
         b.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
             action.run();
             dirty = true;
             renderSectionSelector();

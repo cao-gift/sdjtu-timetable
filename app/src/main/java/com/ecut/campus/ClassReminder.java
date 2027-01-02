@@ -97,18 +97,27 @@ public final class ClassReminder {
     /** 打开/关闭、改提前分钟、课表或作息变了、开机、改时间后都调一次。 */
     public static void reschedule(Context c) {
         if (c == null) return;
+        Context app = c.getApplicationContext();
+        Wake.enqueue(app, Receiver.class, () -> scheduleNow(app, false));
+    }
+
+    private static void scheduleNow(Context c, boolean afterAlarm) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        PendingIntent old = pending(c, null);
-        am.cancel(old);
-        if (!Prefs.classRemind(c) || !Notify.canNotifyChannel(c, CH)) return;
+        if (!Prefs.isPrivacyAccepted(c) || !Prefs.classRemind(c) || !Notify.canNotifyChannel(c, CH)) {
+            am.cancel(pending(c, null));
+            return;
+        }
         long now = System.currentTimeMillis();
-        Intent next = findNext(c, now);
-        if (next == null) return;
-        long fire = next.getLongExtra(EX_START, 0) - Prefs.classRemindLead(c) * 60_000L;
-        fire = Math.max(fire, now + 1_000L);
-        PendingIntent pi = pending(c, next);
-        Wake.at(c, fire, pi);
+        Candidate next = findNextCandidate(c, now);
+        if (next == null) {
+            // 长假可能超过 35 天。即使一直不打开应用，仍会重新检查下一段课表。
+            Wake.at(c, ClassPlans.addDays(now, SCAN_DAYS - 1), pending(c, null));
+            return;
+        }
+        long fire = next.start - Prefs.classRemindLead(c) * 60_000L;
+        Intent alarm = new Intent(c, Receiver.class).putExtra(EX_START, next.start);
+        Wake.at(c, Math.max(fire, now + (afterAlarm && fire <= now ? 30_000L : 1_000L)), pending(c, alarm));
     }
 
     static final class ScheduledItem {
@@ -144,7 +153,7 @@ public final class ClassReminder {
     /**
      * 纯 Java 候选挑选逻辑（便于单测验证相近两门课不循环触发 #145）：
      * 1. 过滤所有已在 deliveredKeys 中的提醒；
-     * 2. 若 3 分钟补发窗口内存在多门未送达课程，一次性合并进同一批次，避免交替覆盖循环；
+     * 2. 若开课前至开课后 3 分钟内存在多门未送达课程，一次性合并进同一批次，避免交替覆盖循环；
      * 3. 否则选取最近未来时刻的全部同刻课程。
      */
     static Candidate selectNextCandidate(List<ScheduledItem> items, int leadMin, long now,
@@ -156,7 +165,8 @@ public final class ClassReminder {
         for (ScheduledItem s : items) {
             long fireAt = s.start - lead;
             boolean future = fireAt > now;
-            boolean latePending = !future && (now - fireAt) <= LATE_GRACE_MS && now < s.start;
+            // 延迟窗口以开课时间为准。提前 20 分钟的闹钟晚到 4 分钟时仍应发送。
+            boolean latePending = !future && now <= s.start + LATE_GRACE_MS && now < s.end;
             if (!future && !latePending) continue;
             String key = reminderKey(s.start, leadMin);
             if (deliveredKeys != null && deliveredKeys.contains(key)) continue;
@@ -320,14 +330,16 @@ public final class ClassReminder {
         }
         // 渠道被用户单独关闭时不记已送达，不静默吞掉
         if (!Notify.canNotifyChannel(c, CH)) return;
-        long start = data.getLongExtra(EX_START, 0), end = data.getLongExtra(EX_END, 0);
+        long start = data.getLongExtra(EX_START, 0);
         long now = System.currentTimeMillis();
         // Doze 延迟超过开课后宽限窗口（3 分钟）时不再中途补发「快上课了」提醒
-        if (start <= 0 || now > end || now > start + LATE_GRACE_MS) return;
+        if (start <= 0 || now < start - Prefs.classRemindLead(c) * 60_000L
+                || now > start + LATE_GRACE_MS) return;
 
         // 已进入广播队列的旧闹钟无法靠 cancel 撤回，发送前以最新课表和考试重新生成内容。
         Intent current = findNext(c, now);
         if (current == null || current.getLongExtra(EX_START, 0) != start) return;
+        long end = current.getLongExtra(EX_END, 0);
         data = current;
         List<String> incomingKeys = new ArrayList<>();
         String[] arr = data.getStringArrayExtra(EX_KEYS);
@@ -380,14 +392,15 @@ public final class ClassReminder {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent intent) {
-            if (intent == null) return;
-            if (intent.getAction() == null) {
-                post(c, intent);
-                ClassWidget.updateAll(c);
-            } else if (!NextClassNotice.isSystemRefresh(intent.getAction())) {
-                return;
-            }
-            reschedule(c);
+            if (intent == null || c == null) return;
+            boolean alarm = intent.getAction() == null;
+            if (!alarm && !NextClassNotice.isSystemRefresh(intent.getAction())) return;
+            Context app = c.getApplicationContext();
+            Wake.receive(this, app, () -> {
+                if (alarm && Prefs.isPrivacyAccepted(app)) Wake.safely(app, () -> post(app, intent));
+                Wake.safely(app, () -> scheduleNow(app, alarm));
+                if (alarm && Prefs.isPrivacyAccepted(app)) ClassWidget.updateAll(app);
+            });
         }
     }
 }

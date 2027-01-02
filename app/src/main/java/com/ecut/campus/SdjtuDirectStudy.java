@@ -472,6 +472,7 @@ final class SdjtuDirectStudy {
         if (!SdjtuPortal.isSchoolUrl(startUrl)) return new PageResp(null, startUrl, false, false, "untrusted");
         try {
             Http.Options opts = new Http.Options();
+            opts.cancelled = cancelled;
             opts.connectTimeoutMs = CONNECT_TIMEOUT_MS;
             opts.readTimeoutMs = READ_TIMEOUT_MS;
             opts.maxRedirects = MAX_REDIRECTS;

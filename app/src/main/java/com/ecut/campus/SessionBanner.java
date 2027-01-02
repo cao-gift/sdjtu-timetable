@@ -71,6 +71,7 @@ final class SessionBanner {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             onLogin.run();
         });
+        GaugeMotion.attachPress(action, GaugeMotion.PRESS_CHIP);
         root.addView(action, new LinearLayout.LayoutParams(-2, -2));
     }
 
@@ -88,13 +89,14 @@ final class SessionBanner {
         kind = SessionNotice.of(Prefs.sessionExpired(activity), SdjtuCredentials.isSaved(activity),
                 SdjtuAutoLogin.isPaused(activity), pageLoginRequired);
         boolean show = !busy && SessionNotice.needsAction(kind);
-        root.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (!show) return;
-        title.setText(SessionNotice.title(kind));
-        detail.setText(SessionNotice.detail(kind));
-        action.setText(SessionNotice.action(kind));
-        action.setEnabled(enabled);
-        action.setAlpha(enabled ? 1f : 0.4f);
-        root.setContentDescription(SessionNotice.title(kind) + "，" + SessionNotice.detail(kind));
+        if (show) {
+            title.setText(SessionNotice.title(kind));
+            detail.setText(SessionNotice.detail(kind));
+            action.setText(SessionNotice.action(kind));
+            action.setEnabled(enabled);
+            action.setAlpha(enabled ? 1f : 0.4f);
+            root.setContentDescription(SessionNotice.title(kind) + "，" + SessionNotice.detail(kind));
+        }
+        GaugeMotion.setVisible(root, show, 0f, -6f, 0.98f);
     }
 }

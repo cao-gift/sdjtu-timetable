@@ -39,6 +39,33 @@ public final class TimetableLayout {
         }
     }
 
+    /**
+     * 判断课表网格中的某节课程是否已经结束（用于「已过去课程与考试自动变灰」）：
+     * - 优先按真实日期（开学日期 + 周次 + 星期）与今日日期比对；
+     * - 同一天时当当前分钟数 >= 下课分钟数判定为已过去；
+     * - 未设置开学日期时回退按周次与星期比对。
+     */
+    public static boolean isPastBlock(String semesterStartDate, int viewedWeek, int actualCurrentWeek,
+                                      int dayOfWeek, int endMinutes, String todayYmd,
+                                      int todayDayOfWeek, int nowMinutes) {
+        if (dayOfWeek < 1 || dayOfWeek > 7) return false;
+        if (semesterStartDate != null && !semesterStartDate.isEmpty() && todayYmd != null && !todayYmd.isEmpty()) {
+            String blockYmd = Dates.dateOf(semesterStartDate, viewedWeek, dayOfWeek);
+            long blockDay = Dates.epochDay(blockYmd);
+            long curDay = Dates.epochDay(todayYmd);
+            if (blockDay != Long.MIN_VALUE && curDay != Long.MIN_VALUE) {
+                if (blockDay < curDay) return true;
+                if (blockDay > curDay) return false;
+                return endMinutes > 0 && nowMinutes >= endMinutes;
+            }
+        }
+        if (viewedWeek < actualCurrentWeek) return true;
+        if (viewedWeek > actualCurrentWeek) return false;
+        if (dayOfWeek < todayDayOfWeek) return true;
+        if (dayOfWeek > todayDayOfWeek) return false;
+        return endMinutes > 0 && nowMinutes >= endMinutes;
+    }
+
     /** 构造与课表渲染、详情一致的无障碍读屏描述（正确反映自定义时间与分周教师）。 */
     public static String describeBlockForAccessibility(Timetable.Course course, Timetable.Session session,
                                                        int currentWeek, String label,

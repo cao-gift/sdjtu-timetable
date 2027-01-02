@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.ecut.campus.data.TimetableShare;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -27,77 +28,99 @@ public final class FriendStore {
         return c.getSharedPreferences("friends", Context.MODE_PRIVATE);
     }
 
+    private static JSONArray readRows(Context c) throws JSONException {
+        return new JSONArray(sp(c).getString("list", "[]"));
+    }
+
     public static List<Friend> load(Context c) {
         List<Friend> out = new ArrayList<>();
         try {
-            JSONArray arr = new JSONArray(sp(c).getString("list", "[]"));
+            JSONArray arr = readRows(c);
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null || !(o.opt("id") instanceof String) || !(o.opt("name") instanceof String)
+                        || !(o.opt("code") instanceof String)) continue;
                 Friend f = new Friend();
                 f.id = o.optString("id");
                 f.name = o.optString("name");
                 f.code = o.optString("code");
                 f.addedAt = o.optLong("at");
                 f.shared = TimetableShare.decode(f.code);
-                if (f.shared != null) out.add(f);
+                if (!f.id.trim().isEmpty() && !f.name.trim().isEmpty() && f.shared != null) out.add(f);
             }
-        } catch (Exception ignored) {
+        } catch (JSONException | ClassCastException invalid) {
+            DiagLog.error(c, "friends", "同学课表列表不可读，已保留原数据", invalid);
         }
         return out;
     }
 
-    private static void save(Context c, List<Friend> list) {
-        JSONArray arr = new JSONArray();
-        try {
-            for (Friend f : list) {
-                JSONObject o = new JSONObject();
-                o.put("id", f.id);
-                o.put("name", f.name);
-                o.put("code", f.code);
-                o.put("at", f.addedAt);
-                arr.put(o);
-            }
-        } catch (Exception ignored) {
-        }
-        sp(c).edit().putString("list", arr.toString()).apply();
-    }
-
-    /** 添加或按名字覆盖（同一个同学再发一次新课表就更新）。返回添加后的对象，解析失败返回 null。 */
+    // 写操作直接修改原数组，不从过滤后的显示列表重建，保留未知字段及暂时无法显示的行。
     public static Friend add(Context c, String text, String nameOverride) {
         TimetableShare.Shared sh = TimetableShare.decode(text);
         if (sh == null) return null;
         int i = text.indexOf(TimetableShare.PREFIX);
         int k = i + TimetableShare.PREFIX.length();
         while (k < text.length() && isB64(text.charAt(k))) k++;
-        String code = text.substring(i, k);
-        String name = nameOverride != null && !nameOverride.trim().isEmpty() ? nameOverride.trim()
-                : (sh.owner.isEmpty() ? "同学" : sh.owner);
-        List<Friend> list = load(c);
-        Friend target = null;
-        for (Friend f : list) if (f.name.equals(name)) target = f;
-        if (target == null) {
-            target = new Friend();
-            target.id = "f" + System.currentTimeMillis();
-            list.add(target);
-        }
-        target.name = name;
-        target.code = code;
-        target.addedAt = System.currentTimeMillis();
+        Friend target = new Friend();
         target.shared = sh;
-        save(c, list);
-        return target;
+        target.code = text.substring(i, k);
+        target.name = nameOverride != null && !nameOverride.trim().isEmpty()
+                ? nameOverride.trim() : sh.owner.trim();
+        if (target.name.isEmpty()) target.name = "同学";
+        synchronized (FriendStore.class) {
+            try {
+                JSONArray rows = readRows(c);
+                JSONObject match = null;
+                for (int j = 0; j < rows.length(); j++) {
+                    JSONObject row = rows.optJSONObject(j);
+                    if (row == null || !target.name.equals(row.opt("name"))) continue;
+                    if (match != null || !(row.opt("id") instanceof String)
+                            || row.optString("id").trim().isEmpty()) return null;
+                    match = row;
+                }
+                if (match == null) {
+                    match = new JSONObject().put("id", "f" + java.util.UUID.randomUUID());
+                    rows.put(match);
+                }
+                target.id = match.getString("id");
+                target.addedAt = System.currentTimeMillis();
+                match.put("name", target.name).put("code", target.code).put("at", target.addedAt);
+                sp(c).edit().putString("list", rows.toString()).apply();
+                return target;
+            } catch (JSONException | ClassCastException invalid) {
+                return null;
+            }
+        }
     }
 
-    public static void remove(Context c, String id) {
-        List<Friend> list = load(c);
-        list.removeIf(f -> f.id.equals(id));
-        save(c, list);
+    public static boolean remove(Context c, String id) {
+        return update(c, id, null);
     }
 
-    public static void rename(Context c, String id, String name) {
-        List<Friend> list = load(c);
-        for (Friend f : list) if (f.id.equals(id)) f.name = name;
-        save(c, list);
+    public static boolean rename(Context c, String id, String name) {
+        if (name == null || name.trim().isEmpty()) return false;
+        return update(c, id, name.trim());
+    }
+
+    private static synchronized boolean update(Context c, String id, String name) {
+        if (id == null || id.trim().isEmpty()) return false;
+        try {
+            JSONArray rows = readRows(c);
+            int found = -1;
+            for (int j = 0; j < rows.length(); j++) {
+                JSONObject row = rows.optJSONObject(j);
+                if (row == null || !id.equals(row.opt("id"))) continue;
+                if (found >= 0) return false;
+                found = j;
+            }
+            if (found < 0) return false;
+            if (name == null) rows.remove(found);
+            else rows.getJSONObject(found).put("name", name);
+            sp(c).edit().putString("list", rows.toString()).apply();
+            return true;
+        } catch (JSONException | ClassCastException invalid) {
+            return false;
+        }
     }
 
     private static boolean isB64(char ch) {

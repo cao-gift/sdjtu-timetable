@@ -146,7 +146,7 @@ public final class GaugeDialog {
             card.addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
         addActions(a, d, card, positiveLabel, onPositive, negativeLabel, onNegative, null, null, false);
-        wrapAndShow(a, d, card, false);
+        wrapAndShow(a, d, card, null, false);
         return d;
     }
 
@@ -171,15 +171,16 @@ public final class GaugeDialog {
         card.addView(handle, hlp);
 
         addHeader(a, card, caption, title, message);
+        ScrollView sv = null;
         if (body != null) {
-            ScrollView sv = new ScrollView(a);
+            sv = new ScrollView(a);
             sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             sv.addView(body, new ViewGroup.LayoutParams(-1, -2));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, 0, 1f);
             card.addView(sv, slp);
         }
         addActions(a, d, card, positiveLabel, onPositive, negativeLabel, null, neutralLabel, onNeutral, danger);
-        wrapAndShow(a, d, card, true);
+        wrapAndShow(a, d, card, sv, true);
         return d;
     }
 
@@ -196,16 +197,195 @@ public final class GaugeDialog {
             card.addView(body, new LinearLayout.LayoutParams(-1, -2));
         }
         addActions(a, d, card, positiveLabel, onPositive, negativeLabel, null, neutralLabel, onNeutral, danger);
-        wrapAndShow(a, d, card, false);
+        wrapAndShow(a, d, card, null, false);
         return d;
     }
 
     private static Dialog buildDialog(Activity a, boolean sheet, boolean cancelable) {
-        Dialog d = new Dialog(a);
+        AnimatedGaugeDialog d = new AnimatedGaugeDialog(a, sheet);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         d.setCancelable(cancelable);
         d.setCanceledOnTouchOutside(cancelable);
         return d;
+    }
+
+    /** 统一弹簧进场与丝滑退场的 Gauge 对话框（支持底部面板手势下拉关闭与宽屏最大宽度约束）。 */
+    private static final class AnimatedGaugeDialog extends Dialog {
+        final boolean sheet;
+        private final Activity host;
+        private View cardView;
+        private View scrollView;
+        private boolean dismissing;
+        private float baseDim;
+
+        AnimatedGaugeDialog(Activity a, boolean sheet) {
+            super(a);
+            this.host = a;
+            this.sheet = sheet;
+        }
+
+        void bindMotionViews(View card, @Nullable View scroll, float dimAmount) {
+            this.cardView = card;
+            this.scrollView = scroll;
+            this.baseDim = dimAmount;
+            if (sheet) {
+                installSheetDragToDismiss(card, scroll);
+            }
+        }
+
+        @Override
+        public void show() {
+            super.show();
+            if (cardView == null || !GaugeMotion.enabled()) return;
+            if (sheet) {
+                cardView.setAlpha(0f);
+                cardView.post(() -> {
+                    if (dismissing || !isShowing()) return;
+                    float h = Math.max(cardView.getHeight(), dp(host, 240));
+                    cardView.setTranslationY(h * 0.45f);
+                    cardView.animate()
+                            .alpha(1f)
+                            .setDuration(GaugeMotion.DUR_MICRO)
+                            .setInterpolator(GaugeMotion.EASE_OUT)
+                            .start();
+                    androidx.dynamicanimation.animation.SpringAnimation sy =
+                            new androidx.dynamicanimation.animation.SpringAnimation(
+                                    cardView, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f);
+                    sy.setSpring(GaugeMotion.smooth(0f));
+                    sy.start();
+                });
+            } else {
+                cardView.setAlpha(0f);
+                cardView.setScaleX(0.94f);
+                cardView.setScaleY(0.94f);
+                cardView.animate()
+                        .alpha(1f)
+                        .setDuration(GaugeMotion.DUR_MICRO)
+                        .setInterpolator(GaugeMotion.EASE_OUT)
+                        .start();
+                androidx.dynamicanimation.animation.SpringAnimation sx =
+                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                cardView, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_X, 1f);
+                sx.setSpring(GaugeMotion.snappy(1f));
+                sx.start();
+                androidx.dynamicanimation.animation.SpringAnimation sy =
+                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                cardView, androidx.dynamicanimation.animation.DynamicAnimation.SCALE_Y, 1f);
+                sy.setSpring(GaugeMotion.snappy(1f));
+                sy.start();
+            }
+        }
+
+        void dismissImmediate() {
+            dismissing = true;
+            if (cardView != null) cardView.animate().cancel();
+            if (isShowing()) super.dismiss();
+        }
+
+        @Override
+        public void dismiss() {
+            if (dismissing) return;
+            if (!isShowing() || cardView == null || !GaugeMotion.enabled()
+                    || host.isFinishing() || host.isDestroyed()) {
+                dismissing = true;
+                super.dismiss();
+                return;
+            }
+            dismissing = true;
+            cardView.animate().cancel();
+            if (sheet) {
+                float dist = Math.max(cardView.getHeight(), dp(host, 220));
+                cardView.animate()
+                        .translationY(dist * 0.55f)
+                        .alpha(0f)
+                        .setDuration(155L)
+                        .setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> {
+                            if (isShowing()) super.dismiss();
+                        })
+                        .start();
+            } else {
+                cardView.animate()
+                        .scaleX(0.96f)
+                        .scaleY(0.96f)
+                        .alpha(0f)
+                        .setDuration(125L)
+                        .setInterpolator(GaugeMotion.EASE_EXIT)
+                        .withEndAction(() -> {
+                            if (isShowing()) super.dismiss();
+                        })
+                        .start();
+            }
+        }
+
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        private void installSheetDragToDismiss(View card, @Nullable View scroll) {
+            final float slop = android.view.ViewConfiguration.get(host).getScaledTouchSlop();
+            final float d = host.getResources().getDisplayMetrics().density;
+            final float[] downY = {0f};
+            final boolean[] dragging = {false};
+            final android.view.VelocityTracker[] vt = {null};
+            card.setOnTouchListener((v, e) -> {
+                if (dismissing) return false;
+                if (vt[0] == null) vt[0] = android.view.VelocityTracker.obtain();
+                vt[0].addMovement(e);
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        downY[0] = e.getRawY();
+                        dragging[0] = false;
+                        return true;
+                    case android.view.MotionEvent.ACTION_MOVE: {
+                        float dy = e.getRawY() - downY[0];
+                        boolean scrollAtTop = scroll == null || !scroll.canScrollVertically(-1);
+                        if (!dragging[0] && Math.abs(dy) > slop && (dy > 0f && scrollAtTop || dy < 0f && scrollAtTop)) {
+                            dragging[0] = true;
+                        }
+                        if (dragging[0]) {
+                            float ty = dy >= 0f ? dy : GaugeMotion.rubberBand(dy, 18f * d);
+                            card.setTranslationY(ty);
+                            Window w = getWindow();
+                            if (w != null && baseDim > 0f && card.getHeight() > 0) {
+                                float p = Math.max(0f, Math.min(1f, dy / (card.getHeight() * 0.9f)));
+                                w.setDimAmount(baseDim * (1f - p * 0.85f));
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent.ACTION_CANCEL: {
+                        float vy = 0f;
+                        if (vt[0] != null) {
+                            vt[0].computeCurrentVelocity(1000);
+                            vy = vt[0].getYVelocity();
+                            vt[0].recycle();
+                            vt[0] = null;
+                        }
+                        if (dragging[0]) {
+                            dragging[0] = false;
+                            float dy = e.getRawY() - downY[0];
+                            float threshold = Math.max(dp(host, 84), card.getHeight() * 0.28f);
+                            boolean shouldClose = e.getActionMasked() == android.view.MotionEvent.ACTION_UP
+                                    && (dy > threshold || (dy > dp(host, 24) && vy > 900f * d));
+                            if (shouldClose) {
+                                dismiss();
+                            } else {
+                                Window w = getWindow();
+                                if (w != null) w.setDimAmount(baseDim);
+                                androidx.dynamicanimation.animation.SpringAnimation back =
+                                        new androidx.dynamicanimation.animation.SpringAnimation(
+                                                card, androidx.dynamicanimation.animation.DynamicAnimation.TRANSLATION_Y, 0f);
+                                back.setSpring(GaugeMotion.smooth(0f));
+                                back.start();
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                return false;
+            });
+        }
     }
 
     private static LinearLayout buildCard(Activity a, boolean sheet) {
@@ -336,15 +516,21 @@ public final class GaugeDialog {
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(a, 14), 0, dp(a, 14), 0);
         tv.setBackgroundResource(Ui.selectable(a, false));
+        GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
         return tv;
     }
 
-    private static void wrapAndShow(Activity a, Dialog d, LinearLayout card, boolean sheet) {
+    private static void wrapAndShow(Activity a, Dialog d, LinearLayout card, @Nullable View scrollView, boolean sheet) {
         FrameLayout frame = new FrameLayout(a);
+        int screenW = a.getResources().getDisplayMetrics().widthPixels;
+        int maxW = dp(a, sheet ? 560 : 440);
+        int cardW = sheet
+                ? Math.min(screenW, maxW)
+                : Math.min(screenW - dp(a, 44), maxW);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardW, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (sheet) {
-            lp.gravity = Gravity.BOTTOM;
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             int maxH = Math.round(a.getResources().getDisplayMetrics().heightPixels * 0.82f);
             card.setLayoutParams(lp);
             frame.addView(card, lp);
@@ -363,16 +549,38 @@ public final class GaugeDialog {
             frame.addView(card, lp);
         }
         d.setContentView(frame);
+        float dim = G.GLASS ? 0.24f : 0.30f;
         Window w = d.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(0));
-            w.setDimAmount(G.GLASS ? 0.24f : 0.30f);
-            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                    sheet ? WindowManager.LayoutParams.WRAP_CONTENT : WindowManager.LayoutParams.WRAP_CONTENT);
+            w.setWindowAnimations(0);
+            w.setDimAmount(dim);
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT);
             w.setGravity(sheet ? Gravity.BOTTOM : Gravity.CENTER);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+        if (d instanceof AnimatedGaugeDialog) {
+            ((AnimatedGaugeDialog) d).bindMotionViews(card, scrollView, dim);
+        }
         if (!a.isFinishing() && !a.isDestroyed()) {
+            if (a instanceof androidx.lifecycle.LifecycleOwner owner) {
+                // Activity 重建时关闭仍在显示的窗口。保留调用方自己的 dismiss 回调。
+                androidx.lifecycle.DefaultLifecycleObserver observer = new androidx.lifecycle.DefaultLifecycleObserver() {
+                    @Override public void onDestroy(androidx.lifecycle.LifecycleOwner source) {
+                        if (d instanceof AnimatedGaugeDialog) ((AnimatedGaugeDialog) d).dismissImmediate();
+                        else if (d.isShowing()) d.dismiss();
+                    }
+                };
+                frame.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override public void onViewAttachedToWindow(View view) {
+                        owner.getLifecycle().addObserver(observer);
+                    }
+
+                    @Override public void onViewDetachedFromWindow(View view) {
+                        owner.getLifecycle().removeObserver(observer);
+                    }
+                });
+            }
             d.show();
         }
     }

@@ -152,16 +152,14 @@ final class SdjtuStudyPlanRenderer {
             track.setBackgroundColor(G.HAIR);
             View fill = new View(a);
             fill.setBackgroundColor(G.OK);
-            track.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+            fill.setPivotX(0f);
+            fill.setScaleX(0f);
+            track.addView(fill, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, dp(3));
             tlp.topMargin = dp(10);
             heroCard.addView(track, tlp);
-            final double ratio = summary.completionRatio();
-            track.post(() -> {
-                ViewGroup.LayoutParams flp = fill.getLayoutParams();
-                flp.width = Math.round(track.getWidth() * (float) ratio);
-                fill.setLayoutParams(flp);
-            });
+            final float ratio = (float) summary.completionRatio();
+            track.post(() -> GaugeMotion.animateBarFraction(fill, ratio, true));
 
             int pct = (int) Math.round(ratio * 100.0);
             StringBuilder progText = new StringBuilder();
@@ -227,18 +225,22 @@ final class SdjtuStudyPlanRenderer {
                 bg.setStroke(Math.max(1, dp(1)), G.CARD_STROKE);
             }
             tv.setBackground(bg);
-            tv.setOnClickListener(v -> onSelect.accept(mode));
+            GaugeMotion.attachPress(tv, GaugeMotion.PRESS_CHIP);
+            tv.setOnClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                onSelect.accept(mode);
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMarginEnd(dp(8));
             bar.addView(tv, lp);
         }
     }
 
-    /** 渲染学期横向刻度条，返回校正后的 term。 */
+    /** 渲染学期横向刻度条（弹性下划线滑行），返回校正后的 term。 */
     String renderTermBar(LinearLayout termBarBox, @Nullable JSONObject data, String currentTerm,
                          java.util.function.Consumer<String> onSelect) {
-        termBarBox.removeAllViews();
         if (data == null) {
+            termBarBox.removeAllViews();
             termBarBox.setVisibility(View.GONE);
             return currentTerm;
         }
@@ -251,40 +253,31 @@ final class SdjtuStudyPlanRenderer {
             }
         }
         if (terms.isEmpty()) {
+            termBarBox.removeAllViews();
             termBarBox.setVisibility(View.GONE);
             return "";
         }
         String effective = (!currentTerm.isEmpty() && !terms.contains(currentTerm)) ? "" : currentTerm;
         termBarBox.setVisibility(View.VISIBLE);
-        addTermTab(termBarBox, "", "全部学期", effective, onSelect);
+        List<String> ids = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        ids.add("");
+        labels.add("全部学期");
         for (String t : terms) {
-            addTermTab(termBarBox, t, termLabel(t), effective, onSelect);
+            ids.add(t);
+            labels.add(termLabel(t));
         }
+        com.ecut.campus.view.GaugeTabStrip strip;
+        if (termBarBox.getChildCount() == 1 && termBarBox.getChildAt(0) instanceof com.ecut.campus.view.GaugeTabStrip) {
+            strip = (com.ecut.campus.view.GaugeTabStrip) termBarBox.getChildAt(0);
+        } else {
+            termBarBox.removeAllViews();
+            strip = new com.ecut.campus.view.GaugeTabStrip(a);
+            termBarBox.addView(strip, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        strip.bind(ids, labels, effective, onSelect::accept);
         return effective;
-    }
-
-    private void addTermTab(LinearLayout termBarBox, String termId, String label, String selectedTerm,
-                            java.util.function.Consumer<String> onSelect) {
-        boolean selected = termId.equals(selectedTerm);
-        LinearLayout tab = new LinearLayout(a);
-        tab.setOrientation(LinearLayout.VERTICAL);
-        tab.setPadding(0, 0, dp(18), 0);
-
-        TextView tv = new TextView(a);
-        tv.setText(label);
-        tv.setTextSize(13f);
-        tv.setTypeface(selected ? Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) : Typeface.MONOSPACE);
-        tv.setTextColor(selected ? G.INK : G.MUTE);
-        tv.setPadding(0, dp(4), 0, dp(8));
-        tv.setSingleLine(true);
-        tab.addView(tv);
-
-        View line = new View(a);
-        line.setBackgroundColor(selected ? G.INK : 0x00000000);
-        tab.addView(line, new LinearLayout.LayoutParams(-1, dp(2)));
-
-        tab.setOnClickListener(v -> onSelect.accept(termId));
-        termBarBox.addView(tab);
     }
 
     static String termLabel(String value) {

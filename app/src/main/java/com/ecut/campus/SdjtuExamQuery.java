@@ -17,6 +17,7 @@ final class SdjtuExamQuery {
     private final Activity activity;
     private final ViewGroup host;
     private final Callback callback;
+    private final SdjtuStudyStore.Query requestGuard;
     private final java.util.concurrent.atomic.AtomicBoolean directCancelled =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private SdjtuStudySync running;
@@ -27,6 +28,7 @@ final class SdjtuExamQuery {
 
     private SdjtuExamQuery(Activity activity, ViewGroup host, Callback callback) {
         this.activity = activity;
+        this.requestGuard = new SdjtuStudyStore.Query(activity, SdjtuAcademicPages.Feature.EXAMS);
         this.host = host;
         this.callback = callback;
     }
@@ -48,10 +50,20 @@ final class SdjtuExamQuery {
         read(false);
     }
 
+    private boolean current() {
+        if (finished) return false;
+        if (!requestGuard.current(activity)) {
+            cancel();
+            callback.onFailure("考试查询已过期，请重新同步", false);
+            return false;
+        }
+        return true;
+    }
+
     private void tryDirectExams() {
-        if (finished) return;
+        if (!current()) return;
         SdjtuDirectStudy.fetchExamsAsync(activity, directCancelled, out -> {
-            if (finished) return;
+            if (!current()) return;
             switch (out.status) {
                 case SUCCESS:
                     finished = true;
@@ -82,10 +94,10 @@ final class SdjtuExamQuery {
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
-        running = SdjtuStudySync.start(activity, host, SdjtuAcademicPages.Feature.EXAMS, request,
+        running = SdjtuStudySync.start(activity, host, SdjtuAcademicPages.Feature.EXAMS, request, requestGuard,
                 new SdjtuStudySync.Callback() {
             @Override public void onSuccess(JSONObject data) {
-                if (finished) return;
+                if (!current()) return;
                 if (!early) {
                     first = data;
                     term = data.optString("term");
@@ -100,7 +112,7 @@ final class SdjtuExamQuery {
             }
 
             @Override public void onFailure(String message, boolean loginRequired) {
-                if (finished) return;
+                if (!current()) return;
                 if (!early && !loginRequired) {
                     firstFailure = message;
                     term = running.submittedTerm();
